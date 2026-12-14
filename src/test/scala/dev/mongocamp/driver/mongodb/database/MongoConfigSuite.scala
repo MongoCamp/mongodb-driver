@@ -66,4 +66,11 @@ class MongoConfigSuite extends FunSuite {
     val shortDescription = "{hosts=[localhost:270007], mode=SINGLE, requiredClusterType=UNKNOWN, serverSelectionTimeout='5000 ms'}"
     assertEquals(config.clientSettings.getClusterSettings.getShortDescription, shortDescription)
   }
+
+  test("toString masks the password") {
+    val config = MongoConfig("db", userName = Some("user"), password = Some("s3cret-pw"))
+    assert(!config.toString.contains("s3cret-pw"))
+    assert(config.toString.contains("user"))
+    assertEquals(config.copy(host = "h").password, Some("s3cret-pw"))
+  }
 }

@@ -39,6 +39,19 @@ case class MongoConfig(
   replicaSetName: Option[String] = None,
   serverSelectionTimeoutMS: FiniteDuration = MongoConfig.DefaultServerSelectionTimeout
 ) {
+
+  override def toString: String =
+    "MongoConfig(database=%s, host=%s, port=%d, applicationName=%s, userName=%s, password=%s, authDatabase=%s, replicaSetName=%s)".format(
+      database,
+      host,
+      port,
+      applicationName,
+      userName,
+      password.map(_ => "***"),
+      authDatabase,
+      replicaSetName
+    )
+
   lazy val clientSettings: MongoClientSettings = {
     if (customClientSettings.isDefined) {
       customClientSettings.get
