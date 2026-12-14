@@ -24,7 +24,7 @@ features:
   - title: SQL Support
     details: Support for SQL Queries on MongoDB and JDBC Driver
   - title: DAO Pattern
-    details: Implement the DAO Pattern for simple MongoDB usage [MongoDAO.
+    details: Implement the DAO Pattern for simple MongoDB usage with MongoDAO.
   - title: Pagination
     details: Use Pagination in your MongoDB for a lower RAM needing over large responses.
   - title: GridFS Support
@@ -32,6 +32,8 @@ features:
   - title: Reactive Streams
     details: The MongoDB Scala driver is built upon Reactive Streams.
   - title: Relationships
-    details: Sometimes there is a need for relationsips beetween collections, now you can have it.
+    details: Sometimes there is a need for relationships between collections, now you can have it.
   - title: Lucene Query
     details: Use Apache Lucene Query Language in MongoDb
+  - title: Collection Sync
+    details: Synchronize collections between MongoDB databases.
