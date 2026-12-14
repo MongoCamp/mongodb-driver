@@ -106,16 +106,11 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   def withTransaction[T](block: ClientSession => T): T = {
     val session = client.startSession().result()
     session.startTransaction()
-    try {
-      val result = block(session)
-      awaitVoidPublisher(session.commitTransaction())
-      result
-    }
-    catch {
-      case ex: Exception =>
+    try DatabaseProvider.runTransaction(
+        block(session),
+        awaitVoidPublisher(session.commitTransaction()),
         awaitVoidPublisher(session.abortTransaction())
-        throw ex
-    }
+      )
     finally session.close()
   }
 
@@ -295,6 +290,21 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 object DatabaseProvider {
   val ObjectIdKey         = "_id"
   val CollectionSeparator = ":"
+
+  private[mongodb] def runTransaction[T](block: => T, commit: => Unit, abort: => Unit): T = {
+    val result =
+      try block
+      catch {
+        case ex: Exception =>
+          try abort
+          catch {
+            case abortError: Exception => ex.addSuppressed(abortError)
+          }
+          throw ex
+      }
+    commit
+    result
+  }
 
   def apply(config: MongoConfig): DatabaseProvider = {
     new DatabaseProvider(config)
