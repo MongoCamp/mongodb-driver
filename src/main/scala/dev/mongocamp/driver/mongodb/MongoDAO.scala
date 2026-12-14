@@ -159,5 +159,5 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   def importJsonFile(uri: URI): SingleObservable[BulkWriteResult] = importJsonFile(uri.toURL)
 
-  override def toString: String = "%s:%s@%s, %s".format(databaseName, collectionName, provider.config, super.toString)
+  override def toString: String = "%s:%s".format(databaseName, collectionName)
 }
