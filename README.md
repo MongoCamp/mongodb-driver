@@ -1,8 +1,10 @@
 # Mongocamp MongoDB Driver
 
-![Maven Central](https://img.shields.io/maven-central/v/dev.mongocamp/mongodb-driver_2.13)
+[![CI](https://github.com/MongoCamp/mongodb-driver/actions/workflows/main_test_release.yml/badge.svg)](https://github.com/MongoCamp/mongodb-driver/actions/workflows/main_test_release.yml)
+![Maven Central (Scala 2.13)](https://img.shields.io/maven-central/v/dev.mongocamp/mongodb-driver_2.13)
+![Maven Central (Scala 3)](https://img.shields.io/maven-central/v/dev.mongocamp/mongodb-driver_3)
 
-A library for easy usage of the mongo-scala-driver (5.1.xa). Full MongoDB Functionality in Scala with a few lines of code.
+A library for easy usage of the mongo-scala-driver (5.x). Full MongoDB Functionality in Scala with a few lines of code.
 
 ## MongoDB Support
 We currently testing with '4.4', '5.0', '6.0', '7.0' '8.0' and '8.2'.
@@ -15,11 +17,17 @@ We currently testing with '4.4', '5.0', '6.0', '7.0' '8.0' and '8.2'.
 * DAO Pattern for collection
 * DAO Pattern for GridFS
 * GridFS: Upload from InputStream, Download to OutputStream
-* Implicit conversions for Document, Bson, ObjectID ...
+* Conversions for Document, Bson (e.g. `Map` to `Bson`)
 * Reactive Streams Support
 * Json loading from File, Conversion to plain Json
 * Local Server Support [mongo-java-server](https://github.com/bwaldvogel/mongo-java-server)
-* Collection Sync
+* Collection Sync (`MongoSyncer`)
+* SQL queries and JDBC driver
+* Lucene query language
+* Pagination
+* Relationships between collections
+* JSON schema analysis
+* Circe-based case class conversion
 * ...
 
 ## Documentation
@@ -32,85 +40,72 @@ Scala 3 artifacts are built against the current Scala 3 LTS (3.9.x), Scala 2.13 
 Projects on Scala 3.9 or newer can use the Scala 3 artifacts.
 See [Scala Compatibility](https://mongodb-driver.mongocamp.dev/documentation/scala-compatibility.html) for the Scala versions of each release.
 
-## CI
-
-
-## Download
-
 ## Licence
 
-[Apache 2 License](https://github.com/mongocamp/mongocamp-driver-mongodb/blob/master/LICENSE).
+[Apache 2 License](https://github.com/MongoCamp/mongodb-driver/blob/main/LICENSE).
 
 
 ## Usage
 
-Add following lines to your build.sbt (replace x.x with the actual Version)
+Add following lines to your build.sbt (replace x.x with the actual Version). `%%` selects the `_2.13` or `_3` artifact matching your Scala version.
 
-```
-
+```scala
 libraryDependencies += "dev.mongocamp" %% "mongodb-driver" % "3.x.x"
-
 ```
 
 Define MongoDB Connection and [DAO](https://en.wikipedia.org/wiki/Data_access_object) objects for automatic case class conversion.
+The Circe-based codecs for case classes are derived automatically with `import dev.mongocamp.driver.mongodb._`.
 
 ```scala
-
-import java.util.Date
-
-import dev.mongocamp.driver.mongodb.MongoDAO
-import dev.mongocamp.driver.mongodb.database.DatabaseProvider
-import org.bson.codecs.configuration.CodecRegistries._
-import org.mongodb.scala.bson.ObjectId
-import org.mongodb.scala.bson.codecs.Macros._
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import java.util.Date
+import org.mongodb.scala.bson.ObjectId
 
-/**
- * import mongodb restaurants sample data
- */
-object RestaurantDatabase {
-
+object RestaurantDemoDatabase {
   case class Address(street: String, building: String, zipcode: String, coord: List[Double])
-
   case class Grade(date: Date, grade: String, score: Int)
-
   case class Restaurant(restaurant_id: String, name: String, borough: String, cuisine: String, grades: List[Grade], address: Address, _id: ObjectId = new ObjectId())
 
-  val provider = DatabaseProvider.fromPath("dev.mongocamp")
+  // reads the configuration from the path "mongodb" of your application.conf
+  val provider: DatabaseProvider = DatabaseProvider.fromPath()
 
   object RestaurantDAO extends MongoDAO[Restaurant](provider, "restaurants")
-
 }
-
-
 ```
 
-Import the database object and execute some find and CRUD functions on the DAO object ...
+The provider is configured in your `application.conf` (path `mongodb`):
+
+```hocon
+mongodb {
+  host = "localhost"
+  port = 27017
+  database = "restaurants"
+}
+```
+
+Import the database object and execute some find and CRUD functions on the DAO object. The DAO methods return Observables, the helpers `result()`, `resultList()` and `resultOption()` wait for the result ...
 
 ```scala
-import dev.mongocamp.driver.mongodb.demo.restaurant.RestaurantDemoDatabase._
 import dev.mongocamp.driver.mongodb._
 
 trait RestaurantDemoDatabaseFunctions {
+  import RestaurantDemoDatabase._
 
-  /**
-   * single result with implicit conversion to Entity Option
-   */
-  def findRestaurantByName(name: String): Option[Restaurant] = RestaurantDAO.find("name", name)
+  def findRestaurantByName(name: String): Option[Restaurant] = RestaurantDAO.find("name", name).resultOption()
 
-  def restaurantsSize: Long = RestaurantDAO.count()
+  def restaurantsSize: Long = RestaurantDAO.count().result()
 
-  /**
-   * result with implicit conversion to List of Entities
-   */
-  def findAllRestaurants(filterValues: Map[String, Any] = Map()): List[Restaurant] = RestaurantDAO.find(filterValues)
+  def findAllRestaurants(filterValues: Map[String, Any] = Map()): List[Restaurant] = RestaurantDAO.find(filterValues).resultList()
+}
 ```
 
+Opt-in: if you want the former implicit blocking conversion of Observables, mix in `dev.mongocamp.driver.MongoImplicits`.
 
 Use the mongodb functions in your app ...
 
 ```scala
- object RestaurantDemoApp extends App with RestaurantDemoDatabaseFunctions {
+object RestaurantDemoApp extends App with RestaurantDemoDatabaseFunctions {
 
   // find specific restaurant by name as Option Result
   val restaurant = findRestaurantByName("Dj Reynolds Pub And Restaurant")
@@ -125,30 +120,21 @@ Use the mongodb functions in your app ...
   val restaurants = findAllRestaurants(filter)
 
   restaurants.sortBy(r => r.name).foreach(r => println(r.name))
-
 }
-
 ```
 
-Write some spec tests ...
+Write some tests ([munit](https://scalameta.org/munit/)) ...
 
 ```scala
-import dev.mongocamp.driver.mongodb.demo.restaurant.RestaurantDemoDatabase._
-import org.specs2.mutable.Specification
+import dev.mongocamp.driver.mongodb.demo.RestaurantDemoDatabase._
 
-class RestaurantDemoSpec extends Specification with RestaurantDemoDatabaseFunctions {
+class RestaurantDemoSuite extends munit.FunSuite with RestaurantDemoDatabaseFunctions {
 
-  "RestaurantDemo" should {
-
-    "find restaurant by name in" in {
-
-      val restaurantSearch = findRestaurantByName("Dj Reynolds Pub And Restaurant")
-      restaurantSearch must beSome[Restaurant]
-      val restaurant = restaurantSearch.get
-      restaurant.borough must be equalTo "Manhattan"
-    }
+  test("find restaurant by name") {
+    val restaurant = findRestaurantByName("Dj Reynolds Pub And Restaurant")
+    assert(restaurant.isDefined)
+    assertEquals(restaurant.get.borough, "Manhattan")
   }
-
 }
 ```
 
@@ -156,7 +142,7 @@ class RestaurantDemoSpec extends Specification with RestaurantDemoDatabaseFuncti
 ```shell
 docker rm -f mongodb;
 docker run -d --publish 27017:27017 --name mongodb  mongocamp/mongodb:latest;
-sbt "cleanFull; +testFull" 
+sbt +testFull
 ```
 
 ## Supporters
