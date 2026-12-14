@@ -277,7 +277,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 
   def cachedCollectionNames(): List[String] = cachedMongoDAOMap.keys.toList
 
-  case class DocumentDao(provider: DatabaseProvider, collectionName: String) extends MongoDAO[Document](this, collectionName)
+  case class DocumentDao(provider: DatabaseProvider, collectionName: String) extends MongoDAO[Document](provider, collectionName)
 
   private def awaitVoidPublisher[T](publisher: Publisher[T]): Unit = {
     val promise = Promise[Unit]()

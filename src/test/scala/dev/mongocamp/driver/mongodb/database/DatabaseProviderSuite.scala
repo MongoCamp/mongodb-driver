@@ -39,6 +39,16 @@ class DatabaseProviderSuite extends BasePersonSuite {
     assertEquals(count, 200L)
   }
 
+  test("DocumentDao uses the provider it was constructed with") {
+    val other = DatabaseProvider(MongoConfig("other_db_for_dao_test"))
+    try {
+      val dao = new provider.DocumentDao(other, "dao_provider_test")
+      assertEquals(dao.databaseName, "other_db_for_dao_test")
+      assertEquals(dao.collection.namespace.getDatabaseName, "other_db_for_dao_test")
+    }
+    finally other.closeClient()
+  }
+
   test("must evaluate buildInfo") {
     val result: Document = provider.runCommand(Map("buildInfo" -> 1)).result()
     val double: Double   = result.getDouble("ok")
