@@ -5,6 +5,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.exception.MongoCampPaginationException
 import java.util.concurrent.TimeUnit
 import org.mongodb.scala.bson.conversions.Bson
+import org.mongodb.scala.bson.BsonArray
 import org.mongodb.scala.bson.Document
 import org.mongodb.scala.model.Aggregates
 import scala.concurrent.duration.Duration
@@ -36,30 +37,14 @@ case class MongoPaginatedAggregation[A <: Any](
 
     val skip = (page - 1) * rows
 
-    val listOfMetaData: List[Bson] = List(Map("$count" -> AggregationKeyMetaDataTotal))
-    val listOfPaging: List[Bson]   = List(Map("$skip" -> skip), Map("$limit" -> rows))
-
-    val pipeline =
-      aggregationPipeline ++ List(
-        Aggregates.facet(new Facet(AggregationKeyMetaData, listOfMetaData.asJava), new Facet(AggregationKeyData, listOfPaging.asJava))
-      )
-
+    val pipeline   = aggregationPipeline :+ facetStage(skip, rows)
     val dbResponse = dao.Raw.findAggregated(pipeline, allowDiskUse).result(maxWait)
 
-    val count: Long = dbResponse
-      .get(AggregationKeyMetaData)
-      .get
-      .asArray()
-      .asScala
-      .headOption
-      .map(
-        v => v.asDocument().get(AggregationKeyMetaDataTotal).asNumber().longValue()
-      )
-      .getOrElse(0)
+    val count: Long = totalFrom(dbResponse.get(AggregationKeyMetaData).get.asArray())
 
     val allPages = Math.ceil(count.toDouble / rows).toInt
     val list = dbResponse
-      .get("data")
+      .get(AggregationKeyData)
       .get
       .asArray()
       .asScala
@@ -70,26 +55,22 @@ case class MongoPaginatedAggregation[A <: Any](
     PaginationResult(list.toList, PaginationInfo(count, rows, page, allPages))
   }
 
-  def countResult: Long = {
+  private def facetStage(skip: Int, limit: Int): Bson = {
     val listOfMetaData: List[Bson] = List(Map("$count" -> AggregationKeyMetaDataTotal))
-    val listOfPaging: List[Bson]   = List(Map("$skip" -> 0), Map("$limit" -> 1))
-
-    val pipeline = aggregationPipeline ++ List(
-      Aggregates.facet(new Facet(AggregationKeyMetaData, listOfMetaData.asJava), new Facet(AggregationKeyData, listOfPaging.asJava))
-    )
-    val dbResponse = dao.Raw.findAggregated(pipeline, allowDiskUse).result(maxWait)
-    val count: Long = dbResponse
-      .get(AggregationKeyMetaData)
-      .get
-      .asArray()
-      .asScala
-      .headOption
-      .map(
-        v => v.asDocument().get(AggregationKeyMetaDataTotal).asNumber().longValue()
-      )
-      .getOrElse(0)
-
-    count
+    val listOfPaging: List[Bson]   = List(Map("$skip" -> skip), Map("$limit" -> limit))
+    Aggregates.facet(new Facet(AggregationKeyMetaData, listOfMetaData.asJava), new Facet(AggregationKeyData, listOfPaging.asJava))
   }
+
+  private[pagination] def countPipeline: Seq[Bson] = aggregationPipeline :+ (Map("$count" -> AggregationKeyMetaDataTotal): Bson)
+
+  def countResult: Long =
+    dao.Raw
+      .findAggregated(countPipeline, allowDiskUse)
+      .resultOption(maxWait)
+      .map(_.get(AggregationKeyMetaDataTotal).map(_.asNumber().longValue()).getOrElse(0L))
+      .getOrElse(0L)
+
+  private def totalFrom(metadata: BsonArray): Long =
+    metadata.asScala.headOption.map(_.asDocument().get(AggregationKeyMetaDataTotal).asNumber().longValue()).getOrElse(0L)
 
 }
