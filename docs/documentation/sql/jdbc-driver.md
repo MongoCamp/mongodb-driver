@@ -24,8 +24,8 @@ Additional settings are passed as `java.util.Properties`.
 | `user` | user name | |
 | `password` | password | |
 | `auth_database` | database used for authentication | `admin` |
-| `appName` | application name sent to the server | `mongodb-driver` |
-| `database` | database to use | |
+| `appName` | application name sent to the server | |
+| `database` | database to use | `admin` |
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/jdbc/JdbcPropertiesSuite.scala#jdbc-properties
 

@@ -48,7 +48,7 @@ We extend the User case class with the Relations trait and add relation specific
 
 ## Caching
 
-Related records are cached by `RelationCache`. The cache implementation can be exchanged by assigning
+Relationships with `useCache = true` cache related records in `RelationCache`. The cache implementation can be exchanged by assigning
 your own implementation of the `RelationCaching` trait (`addCachedValue`, `getCachedValue`, `hasCachedValue`, `removeCachedValue`).
 
 ```scala
