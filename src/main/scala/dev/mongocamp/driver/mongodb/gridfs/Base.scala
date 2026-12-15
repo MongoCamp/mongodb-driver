@@ -55,7 +55,7 @@ abstract class Base extends LazyLogging {
   }
 
   def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = 1204 * 256): Observable[ObjectId] = {
-    upload(fileName, GridFSStreamObservable(file.newInputStream, chunkSizeBytes), metadata, chunkSizeBytes)
+    upload(fileName, GridFSStreamObservable(() => file.newInputStream, chunkSizeBytes), metadata, chunkSizeBytes)
   }
 
   def download(oid: ObjectId): GridFSDownloadObservable = gridfsBucket.downloadToObservable(oid)
