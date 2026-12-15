@@ -39,7 +39,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   val name: String = provider.guessName(collectionName)
 
-  val collection: MongoCollection[Document] = provider.collection(collectionName)
+  def collection: MongoCollection[Document] = provider.collection(collectionName)
 
   def topologyType(): Observable[TopologyType.TopologyType] = provider.topologyType()
 
