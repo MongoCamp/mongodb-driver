@@ -14,7 +14,9 @@ class SyncSuite extends FunSuite {
     UniversityDatabase.LocalTestServer = LocalServer.fromPath("unit.test.local.mongo.server")
 
   override def afterAll(): Unit = {
+    // #region sync-terminate
     TestSync.mongoSyncer.terminate()
+    // #endregion sync-terminate
     UniversityDatabase.LocalTestServer.shutdown()
   }
 
@@ -22,11 +24,13 @@ class SyncSuite extends FunSuite {
     var result: MongoSyncResult = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
     assert(result.acknowleged)
     TestSync.insertIntoSource(CountMedium, TestCollectionSourceTargetName)
+    // #region sync-run
     result = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
     assert(result.acknowleged)
     assertEquals(result.synced, 500)
     assertEquals(result.countBefore, 0)
     assertEquals(result.countAfter, 500)
+    // #endregion sync-run
     assertEquals(TestSync.targetCount(TestCollectionSourceTargetName), 500L)
     result = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
     assert(result.acknowleged)
