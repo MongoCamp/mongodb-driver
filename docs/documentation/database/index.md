@@ -7,7 +7,7 @@ A `DatabaseProvider` instance holds the `MongoClient`, databases and collections
 The database provider uses the database named in the `MongoConfig` by default.
 Access to multiple databases is supported on the same client. For different MongoDB servers you have to use different providers.
 
-For synchronizing data between two MongoDB servers see the Sync documentation.
+For synchronizing data between two MongoDB servers see the [Sync documentation](../sync.md).
 
 ## DatabaseProvider
 DatabaseProvider is the central repository for the MongoClient, databases and collections.
