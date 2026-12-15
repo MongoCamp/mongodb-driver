@@ -5,6 +5,19 @@ import scala.collection.mutable.ArrayBuffer
 
 class SelectJDBCSuite extends BaseJdbcSuite {
 
+  test("LIKE with prepared statement parameter containing a quote") {
+    val insert = connection.createStatement()
+    insert.executeUpdate("delete from like_quote_jdbc where name like 'O%'")
+    insert.executeUpdate("insert into like_quote_jdbc (name) values ('O''Neil Jr')")
+    val ps = connection.prepareStatement("select * from like_quote_jdbc where name like ?")
+    ps.setString(1, "O'Neil%")
+    val result = ps.executeQuery()
+    var count  = 0
+    while (result.next()) count += 1
+    assertEquals(count, 1)
+    connection.createStatement().executeUpdate("delete from like_quote_jdbc where name like 'O%'")
+  }
+
   test("execute simple select") {
     val stmt        = connection.createStatement()
     val result      = stmt.executeQuery("select id, guid, name, age, balance from people where age < 30 order by id asc")

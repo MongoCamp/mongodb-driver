@@ -41,3 +41,7 @@ The signature is `run(provider: DatabaseProvider, allowDiskUsage: Boolean = true
 | SQL can't be parsed | `java.sql.SQLException` |
 | More than one statement in the SQL string | `IllegalArgumentException` ("only one statement is supported") |
 | Statement type is not supported (see [supported statements](index.md#supported-statements)) | `SqlCommandNotSupportedException` |
+
+## LIKE
+
+`LIKE` is translated to an anchored, case-insensitive regular expression that has to match the whole value: `%` matches any sequence of characters (consecutive `%` collapse to one), `_` matches exactly one character and all other characters, including regex metacharacters like `.` or `(`, are matched literally. `NOT LIKE` negates the match. The right side has to be a string literal or a parameter, otherwise an `IllegalArgumentException` is thrown.
