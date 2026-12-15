@@ -8,17 +8,20 @@ import scala.collection.mutable
 
 case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syncOperations: List[MongoSyncOperation] = List()) {
 
-  implicit private lazy val ThrowableFormat: io.circe.Decoder[Throwable] = {
-    (c: HCursor) =>
-      // not really needed only for decoder must exists
-      ???
-  }
+  // reads the message from the object form ({"message": ...}) or from a plain string, a missing or null message gives an empty message
+  private def readMessage(c: HCursor): String =
+    c.downField("message")
+      .as[Option[String]]
+      .toOption
+      .flatten
+      .orElse(c.as[String].toOption)
+      .getOrElse("")
 
-  implicit private lazy val ExceptionFormat: io.circe.Decoder[Exception] = {
-    (c: HCursor) =>
-      // not really needed only for decoder must exists
-      ???
-  }
+  implicit private lazy val ThrowableFormat: io.circe.Decoder[Throwable] =
+    (c: HCursor) => Right(MongoSyncException(readMessage(c)))
+
+  implicit private lazy val ExceptionFormat: io.circe.Decoder[Exception] =
+    (c: HCursor) => Right(new Exception(readMessage(c)))
 
   // todo: check if this is correct
 //  private val registry     = fromProviders(classOf[MongoSyncResult])

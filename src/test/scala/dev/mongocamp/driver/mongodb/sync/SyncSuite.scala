@@ -161,4 +161,63 @@ class SyncSuite extends FunSuite {
     intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = 0))
     intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = -5))
   }
+
+  test("sync log with an exception can be read back") {
+    val dao    = TestSync.mongoSyncer.MongoSyncResultDAO
+    val marker = "sync-log-exception-test"
+    try {
+      dao.insertOne(MongoSyncResult(marker, exception = Some(new RuntimeException("sync boom")))).result()
+      val raw = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName).find(equal("collectionName", marker)).resultList().head
+      assertEquals(raw.get("exception").get.asDocument().getString("message").getValue, "sync boom")
+      val log = dao.find(equal("collectionName", marker)).resultList()
+      assert(log.exists(_.exception.exists(_.getMessage.contains("sync boom"))))
+    }
+    finally dao.deleteMany(equal("collectionName", marker)).result()
+  }
+
+  test("sync log with an exception without message can be read back") {
+    val dao    = TestSync.mongoSyncer.MongoSyncResultDAO
+    val marker = "sync-log-exception-null-message-test"
+    try {
+      dao.insertOne(MongoSyncResult(marker, exception = Some(new RuntimeException()))).result()
+      val log = dao.find(equal("collectionName", marker)).resultList()
+      assertEquals(log.size, 1)
+      assert(log.head.exception.isDefined)
+    }
+    finally dao.deleteMany(equal("collectionName", marker)).result()
+  }
+
+  test("sync log decodes exceptions stored as plain string, without message and with null message") {
+    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
+    val coll    = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
+    val markers = List("sync-log-raw-plain", "sync-log-raw-missing", "sync-log-raw-null")
+    def raw(marker: String, exception: org.bson.BsonValue) =
+      org.mongodb.scala.bson.collection.immutable.Document(
+        "collectionName" -> marker,
+        "syncDate"       -> new java.util.Date(),
+        "acknowleged"    -> false,
+        "synced"         -> -1,
+        "countBefore"    -> -1,
+        "countAfter"     -> -1,
+        "syncTime"       -> -1L,
+        "exception"      -> exception
+      )
+    def message(marker: String): String =
+      dao.find(equal("collectionName", marker)).resultList().head.exception.get.getMessage
+    try {
+      coll
+        .insertMany(
+          List(
+            raw(markers(0), org.mongodb.scala.bson.BsonString("plain")),
+            raw(markers(1), org.mongodb.scala.bson.BsonDocument("className" -> "x")),
+            raw(markers(2), org.mongodb.scala.bson.BsonDocument("message" -> org.mongodb.scala.bson.BsonNull()))
+          )
+        )
+        .result()
+      assertEquals(message(markers(0)), "plain")
+      assertEquals(message(markers(1)), "")
+      assertEquals(message(markers(2)), "")
+    }
+    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+  }
 }
