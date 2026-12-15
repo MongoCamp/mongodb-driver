@@ -46,6 +46,17 @@ val document = Converter.toDocument(Base())
 // )
 ```
 
+### updateDocumentValue
+
+```scala
+val updated = BsonConverter.updateDocumentValue(document, "address.zip", 12345)
+```
+
+* Works on a copy, the input document is never modified.
+* BSON types of all other values (Int32/Int64, Date, ObjectId, Decimal128, ...) are preserved.
+* Dot notation creates missing parent documents.
+* If a parent key exists but is not a document (e.g. a string), an `IllegalArgumentException` is thrown instead of silently replacing the value.
+
 ## Document extensions
 
 The package import `dev.mongocamp.driver.mongodb._` adds helper methods to `Document`, for example
