@@ -83,7 +83,7 @@ def dropIndex(keys: Bson, options: DropIndexOptions = new DropIndexOptions()): S
 // Simple Index delete
 def dropIndexForName(name: String, options: DropIndexOptions = new DropIndexOptions()): SingleObservable[Unit]
 
-// Read indexes
+// Read indexes (indexList, indexForName and hasIndexForField throw on read errors or timeouts)
 def listIndexes: ListIndexesObservable[Map[String, Any]]
 def indexList(): List[MongoIndex]
 def indexForName(name: String): Option[MongoIndex]

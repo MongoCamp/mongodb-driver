@@ -22,3 +22,7 @@ val database: MongoDatabase = provider.database()
 // Infos for all collections in the default database
 val collectionInfos: List[CollectionInfo] = provider.collectionInfos()
 ```
+
+## Index information
+Reading index information (`indexList()`, `indexForName()`, `hasIndexForField()`) throws an exception, for example a `TimeoutException`, if the indexes cannot be read.
+An empty list or `false` is only returned if the collection really has no matching index. Wrap the call in `Try` if you need a fallback.

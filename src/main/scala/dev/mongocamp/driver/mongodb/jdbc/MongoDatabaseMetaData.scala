@@ -2,6 +2,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
+import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
 import dev.mongocamp.driver.mongodb.BuildInfo
@@ -10,6 +11,7 @@ import dev.mongocamp.driver.mongodb.GenericObservable
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.sql.RowIdLifetime
 import java.sql.Types
 import org.mongodb.scala.bson.collection.immutable.Document
@@ -22,6 +24,13 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   private lazy val semVer          = new Semver(BuildInfo.version)
   private lazy val jdbcSemVer      = new Semver("4.2.0")
   private lazy val DatabaseNameKey = "mongodb"
+
+  private[jdbc] def readIndexes(read: => List[MongoIndex]): List[MongoIndex] =
+    try read
+    catch {
+      case e: SQLException => throw e
+      case e: Exception    => throw new SQLException(s"reading the indexes failed: ${e.getMessage}", e)
+    }
 
   override def allProceduresAreCallable() = false
 
@@ -427,7 +436,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = {
     val dao           = connection.getDatabaseProvider.dao(s"$schema$CollectionSeparator$table")
-    val uniqueIndices = dao.indexList().filter(_.unique)
+    val uniqueIndices = readIndexes(dao.indexList()).filter(_.unique)
     val pkDocuments = uniqueIndices.map(
       i =>
         Map("TABLE_CAT" -> DatabaseNameKey, "TABLE_SCHEM" -> schema, "TABLE_NAME" -> table, "COLUMN_NAME" -> i.fields.head, "KEY_SEQ" -> 0, "PK_NAME" -> i.name)
@@ -532,8 +541,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
           .map(
             table => {
               val dao = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
-              dao
-                .indexList()
+              readIndexes(dao.indexList())
                 .map(
                   index => {
                     val fields = index.fields
