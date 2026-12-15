@@ -12,7 +12,7 @@ Possible Metadata types:
 * Map
 * Scala Case Class
 
-The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file.
+The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file and defaults to 256 KiB (`1024 * 256` bytes).
 
 ### From a file
 

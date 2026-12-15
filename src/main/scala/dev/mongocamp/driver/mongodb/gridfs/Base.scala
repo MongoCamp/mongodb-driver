@@ -19,6 +19,10 @@ import org.mongodb.scala.WriteConcern
 import scala.concurrent.duration.Duration
 import scala.concurrent.Await
 
+object Base {
+  val DefaultChunkSize: Int = 1024 * 256
+}
+
 abstract class Base extends LazyLogging {
 
   protected def gridfsBucket: GridFSBucket
@@ -43,7 +47,7 @@ abstract class Base extends LazyLogging {
 
   def readConcern: ReadConcern = gridfsBucket.readConcern
 
-  def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int = 1024 * 256): Observable[ObjectId] = {
+  def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int = Base.DefaultChunkSize): Observable[ObjectId] = {
     val metadataDocument = {
       metadata match {
         case document: Document => document
@@ -54,7 +58,7 @@ abstract class Base extends LazyLogging {
     gridfsBucket.uploadFromObservable(fileName, source, options)
   }
 
-  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = 1204 * 256): Observable[ObjectId] = {
+  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = Base.DefaultChunkSize): Observable[ObjectId] = {
     upload(fileName, GridFSStreamObservable(() => file.newInputStream, chunkSizeBytes), metadata, chunkSizeBytes)
   }
 
