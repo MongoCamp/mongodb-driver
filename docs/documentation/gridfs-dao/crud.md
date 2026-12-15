@@ -49,7 +49,7 @@ def findById(oid: ObjectId): GridFSFindObservable
 def findByMetadataValue(key: String, value: Any): GridFSFindObservable
 ```
 
-`findByMetadataValue` prefixes the key with `metadata.` if it does not start with `metadata`.
+The optional `limit` restricts the number of returned files, `0` (default) means no limit. `findByMetadataValue` prefixes the key with `metadata.` if it does not start with `metadata`.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-find{scala}
 
