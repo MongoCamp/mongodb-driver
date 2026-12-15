@@ -138,4 +138,45 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("code:20141319T224427", """{"code": {"$eq": "20141319T224427"}}""")
   }
 
+  test("field names starting with $ are rejected") {
+    intercept[IllegalArgumentException](toJson("$comment:x", "name"))
+    intercept[IllegalArgumentException](toJson("-$comment:x", "name"))
+    intercept[IllegalArgumentException](toJson("x", "$where"))
+  }
+
+  test("operator-like field in range/prefix/wildcard/phrase queries is rejected") {
+    intercept[IllegalArgumentException](toJson("$where:a*"))
+    intercept[IllegalArgumentException](toJson("$where:*a"))
+    intercept[IllegalArgumentException](toJson("-$where:a*"))
+    intercept[IllegalArgumentException](toJson("$expr:[1 TO 2]"))
+    intercept[IllegalArgumentException](toJson("-$expr:[1 TO 2]"))
+    intercept[IllegalArgumentException](toJson("$x:\"a b\""))
+  }
+
+  test("a dollar sign in a dotted path segment is rejected") {
+    intercept[IllegalArgumentException](toJson("a.$where:x"))
+    intercept[IllegalArgumentException](toJson("$a.b:x"))
+    intercept[IllegalArgumentException](toJson("a.$expr:[1 TO 2]"))
+  }
+
+  test("operator-like field in fuzzy, regexp and boosted queries is rejected") {
+    intercept[IllegalArgumentException](toJson("$where:x~"))
+    intercept[IllegalArgumentException](toJson("$where:/x/"))
+    intercept[IllegalArgumentException](toJson("$where:x^2"))
+  }
+
+  test("empty field names and empty path segments are rejected") {
+    intercept[IllegalArgumentException](toJson("x", ""))
+    intercept[IllegalArgumentException](toJson("a..b:x"))
+    intercept[IllegalArgumentException](toJson("a.:x"))
+  }
+
+  test("dotted field names are still accepted") {
+    assertQuery("address.city:Berlin", """{"address.city": {"$eq": "Berlin"}}""")
+  }
+
+  test("non numeric values fall back to string") {
+    assertQuery("name:abc", """{"name": {"$eq": "abc"}}""")
+  }
+
 }

@@ -18,6 +18,7 @@ import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
 import scala.util.Try
+import scala.util.control.NonFatal
 
 object LuceneQueryConverter extends LazyLogging {
 
@@ -31,6 +32,29 @@ object LuceneQueryConverter extends LazyLogging {
     finally analyzer.close()
   }
 
+  // lucene field names become mongo keys, a $-prefixed segment would inject operators such as $where or $expr
+  private def safeField(field: String): String = {
+    if (field == null || field.isEmpty || field.split("\\.", -1).exists(segment => segment.isEmpty || segment.startsWith("$"))) {
+      throw new IllegalArgumentException(s"Invalid field name <$field>: must not be empty or contain empty segments or segments starting with '$$'")
+    }
+    field
+  }
+
+  // query types without a conversion are ignored, but their field is validated like the converted ones
+  private def validateFieldOfOtherQuery(query: Query): Unit = {
+    query match {
+      case q: FuzzyQuery  => safeField(q.getTerm.field())
+      case q: RegexpQuery => safeField(q.getField)
+      case q: BoostQuery  => validateFieldOfOtherQuery(q.getQuery)
+      case q: TermQuery      => safeField(q.getTerm.field())
+      case q: TermRangeQuery => safeField(q.getField)
+      case q: PrefixQuery    => safeField(q.getField)
+      case q: WildcardQuery  => safeField(q.getField)
+      case q: PhraseQuery    => safeField(q.getField)
+      case _              =>
+    }
+  }
+
   private def getMongoDbSearchMap(query: Query, negated: Boolean, searchWithValueAndString: Boolean): Map[String, Any] = {
     val searchMapResponse = mutable.Map[String, Any]()
     query match {
@@ -41,6 +65,7 @@ object LuceneQueryConverter extends LazyLogging {
       case query: WildcardQuery           => appendWildCardQueryToSearchMap(negated, searchMapResponse, query)
       case query: PhraseQuery             => appendPhraseQueryToSearchMap(negated, searchMapResponse, query, searchWithValueAndString)
       case a: Any =>
+        validateFieldOfOtherQuery(a)
         val simpleNameOption = Option(a.getClass.getSimpleName).filterNot(
           s => s.trim.equalsIgnoreCase("")
         )
@@ -116,6 +141,7 @@ object LuceneQueryConverter extends LazyLogging {
     termRangeQuery: TermRangeQuery,
     searchWithValueAndString: Boolean
   ): Unit = {
+    val rangeField       = safeField(termRangeQuery.getField)
     val lowerBoundString = new String(termRangeQuery.getLowerTerm.bytes)
     val lowerBound       = checkAndConvertValue(lowerBoundString)
     val upperBoundString = new String(termRangeQuery.getUpperTerm.bytes)
@@ -129,19 +155,19 @@ object LuceneQueryConverter extends LazyLogging {
       if (searchWithStringValue) {
         searchMapResponse.put(
           "$and",
-          List(Map(termRangeQuery.getField -> Map("$not" -> inRangeSearch)), Map(termRangeQuery.getField -> Map("$not" -> inRangeStringSearch)))
+          List(Map(rangeField -> Map("$not" -> inRangeSearch)), Map(rangeField -> Map("$not" -> inRangeStringSearch)))
         )
       }
       else {
-        searchMapResponse.put(termRangeQuery.getField, Map("$not" -> inRangeSearch))
+        searchMapResponse.put(rangeField, Map("$not" -> inRangeSearch))
       }
     }
     else {
       if (searchWithStringValue) {
-        searchMapResponse.put("$or", List(Map(termRangeQuery.getField -> inRangeSearch), Map(termRangeQuery.getField -> inRangeStringSearch)))
+        searchMapResponse.put("$or", List(Map(rangeField -> inRangeSearch), Map(rangeField -> inRangeStringSearch)))
       }
       else {
-        searchMapResponse.put(termRangeQuery.getField, inRangeSearch)
+        searchMapResponse.put(rangeField, inRangeSearch)
       }
     }
   }
@@ -159,7 +185,7 @@ object LuceneQueryConverter extends LazyLogging {
     else {
       val text           = if (termText.contains("*")) unescape(termText) else termText
       val convertedValue = checkAndConvertValue(text)
-      val field          = termQuery.getTerm.field()
+      val field          = safeField(termQuery.getTerm.field())
       if (negated) {
         if (!searchWithValueAndString || convertedValue == text) {
           searchMapResponse.put(field, Map("$ne" -> convertedValue))
@@ -180,7 +206,7 @@ object LuceneQueryConverter extends LazyLogging {
   }
 
   private def appendPrefixQueryToSearchMap(negated: Boolean, searchMapResponse: mutable.Map[String, Any], query: PrefixQuery): Unit = {
-    val listOfSearches: List[Bson] = List(Map(query.getField -> anchoredRegexQuery(s"${literalToRegex(query.getPrefix.text())}(.*?)")))
+    val listOfSearches: List[Bson] = List(Map(safeField(query.getField) -> anchoredRegexQuery(s"${literalToRegex(query.getPrefix.text())}(.*?)")))
     if (negated) {
       searchMapResponse.put("$nor", listOfSearches)
     }
@@ -192,10 +218,10 @@ object LuceneQueryConverter extends LazyLogging {
   private def appendWildCardQueryToSearchMap(negated: Boolean, searchMapResponse: mutable.Map[String, Any], query: WildcardQuery): Unit = {
     val regexQuery = wildcardRegexQuery(query.getTerm.text())
     if (negated) {
-      searchMapResponse.put(query.getField, Map("$not" -> regexQuery))
+      searchMapResponse.put(safeField(query.getField), Map("$not" -> regexQuery))
     }
     else {
-      searchMapResponse.put(query.getField, regexQuery)
+      searchMapResponse.put(safeField(query.getField), regexQuery)
     }
   }
 
@@ -287,7 +313,7 @@ object LuceneQueryConverter extends LazyLogging {
       response
     }
     catch {
-      case _: Throwable =>
+      case NonFatal(_) =>
         s
     }
   }
