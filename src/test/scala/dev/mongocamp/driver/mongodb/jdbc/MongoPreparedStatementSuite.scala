@@ -63,14 +63,14 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val rs = connection.createStatement().executeQuery("select _id from id_detect_jdbc where user_id = 'u1'")
     assertEquals(rs.next(), true)
     assert(columnNames(rs).contains("_id"))
-    assert(rs.getString("_id") != null)
+    assert(rs.getString("_id").nonEmpty)
   }
 
   test("select qualified id_detect_jdbc._id keeps _id") {
     prepareIdCollection()
     val rs = connection.createStatement().executeQuery("select id_detect_jdbc._id, user_id from id_detect_jdbc where user_id = 'u1'")
     assertEquals(rs.next(), true)
-    assert(rs.getString("_id") != null)
+    assert(rs.getString("_id").nonEmpty)
   }
 
   test("select _ID (upper case) keeps _id") {

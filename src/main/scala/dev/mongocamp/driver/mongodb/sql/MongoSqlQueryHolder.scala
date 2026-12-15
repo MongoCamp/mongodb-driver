@@ -253,6 +253,7 @@ class MongoSqlQueryHolder {
 
   def getKeysFromSelect: List[String] = keysFromSelect.toList
 
+  // a qualified or nested suffix match (e.g. `x._id`) is intentionally treated as the field itself
   def selectsField(name: String): Boolean =
     keysFromSelect.exists(
       key => key.equalsIgnoreCase(name) || key.substring(key.lastIndexOf('.') + 1).equalsIgnoreCase(name)
