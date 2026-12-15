@@ -6,13 +6,16 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 import scala.runtime.AbstractFunction2
 
 case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
+  /** true while at least one subscription of this observable is active (subscribed and not yet completed, failed or cancelled) */
   val isPublishing = new AtomicBoolean(false)
+  private val activeSubscriptions = new AtomicInteger(0)
 
   @deprecated("no longer used, every emission gets its own buffer", "3.3.6")
   lazy val buffer: Array[Byte] = new Array[Byte](bufferSize)
@@ -28,6 +31,7 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       subscription.reject(new IllegalStateException("The input stream of this GridFSStreamObservable is already consumed, create a new observable for every upload"))
     }
     else {
+      activeSubscriptions.incrementAndGet()
       isPublishing.set(true)
       subscriber.onSubscribe(subscription)
     }
@@ -37,18 +41,27 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
     private val terminated                  = new AtomicBoolean(false)
     private val demand                      = new AtomicLong(0)
     private val wip                         = new AtomicInteger(0)
-    @volatile private var opened: Option[InputStream] = None
+    private val pendingError                = new AtomicReference[Throwable](null)
+    // the eager stream is owned by the subscription from the start, so cancelling before the first request closes it
+    @volatile private var opened: Option[InputStream] = if (openStream.isEmpty) Some(inputStream) else None
 
     private def source: InputStream = opened.getOrElse {
       val stream = openStream.map(open => open()).getOrElse(inputStream)
       opened = Some(stream)
+      // cancelled while the stream was being opened: nobody else will close it
+      if (terminated.get()) {
+        try stream.close()
+        catch {
+          case e: Exception => logger.warn(e.getMessage, e)
+        }
+      }
       stream
     }
 
     // true for the one call that terminates the subscription: the stream is closed exactly once
     private def terminate(closeStream: Boolean): Boolean =
       if (terminated.compareAndSet(false, true)) {
-        isPublishing.set(false)
+        if (activeSubscriptions.decrementAndGet() <= 0) isPublishing.set(false)
         if (closeStream) {
           try opened.foreach(_.close())
           catch {
@@ -83,7 +96,9 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
 
     override def request(n: Long): Unit =
       if (n <= 0) {
-        fail(new IllegalArgumentException("3.9 Rule violation: request must be positive, was " + n))
+        // delivered by the drain loop so that signals stay serialized
+        pendingError.compareAndSet(null, new IllegalArgumentException("3.9 Rule violation: request must be positive, was " + n))
+        drain()
       }
       else {
         demand.getAndUpdate(current => if (Long.MaxValue - current < n) Long.MaxValue else current + n)
@@ -94,8 +109,9 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       if (wip.getAndIncrement() == 0) {
         var missed = 1
         while (missed != 0) {
-          while (!terminated.get() && demand.get() > 0) {
-            emitNext()
+          while (!terminated.get() && (pendingError.get() != null || demand.get() > 0)) {
+            val error = pendingError.getAndSet(null)
+            if (error != null) fail(error) else emitNext()
           }
           missed = wip.addAndGet(-missed)
         }
