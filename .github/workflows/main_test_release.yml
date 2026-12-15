@@ -39,7 +39,7 @@ jobs:
       - name: Run tests
         run: |
           timedatectl
-          sbt +test
+          sbt --server --batch -Dsbt.server.autostart=false '+testFull'
   release:
     needs: test
     runs-on: ubuntu-latest
@@ -73,7 +73,7 @@ jobs:
         run: |
           git config --global user.email "ci@mongocamp.dev"
           git config --global user.name "MongoCamp CI"
-          sbt ci-release
+          sbt --server --batch -Dsbt.server.autostart=false 'ci-release'
 
       - name: Get previous tag
         id: previousTag
