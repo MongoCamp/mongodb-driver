@@ -160,4 +160,61 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(updated.getIntValue("test.test.test.test"), 42)
   }
 
+  test("updateDocumentValue keeps Int64 and Int32 types") {
+    val doc = Document("a" -> 1L, "b" -> 1)
+    val r   = BsonConverter.updateDocumentValue(doc, "c", "x")
+    assert(r.toBsonDocument.get("a").isInt64)
+    assert(r.toBsonDocument.get("b").isInt32)
+  }
+
+  test("updateDocumentValue keeps Date/ObjectId/Decimal128 in nested documents") {
+    val id   = new ObjectId()
+    val date = new Date(1700000000000L)
+    val dec  = BsonDecimal128("12.5")
+    val doc  = Document("n" -> Document("id" -> id, "date" -> date, "dec" -> dec, "l" -> 5L))
+    val r    = BsonConverter.updateDocumentValue(doc, "n.other", "x").toBsonDocument.getDocument("n")
+    assert(r.get("id").isObjectId)
+    assertEquals(r.get("id").asObjectId().getValue, id)
+    assert(r.get("date").isDateTime)
+    assertEquals(r.get("date").asDateTime().getValue, date.getTime)
+    assert(r.get("dec").isDecimal128)
+    assert(r.get("l").isInt64)
+    assertEquals(r.get("other").asString().getValue, "x")
+  }
+
+  test("updateDocumentValue sets nested key and creates missing parents") {
+    val r = BsonConverter.updateDocumentValue(Document(), "x.y.z", 5)
+    assertEquals(r.toBsonDocument.getDocument("x").getDocument("y").getInt32("z").getValue, 5)
+    val r2 = BsonConverter.updateDocumentValue(Document("x" -> Document("keep" -> 1)), "x.y", 2)
+    assertEquals(r2.toBsonDocument.getDocument("x").getInt32("keep").getValue, 1)
+    assertEquals(r2.toBsonDocument.getDocument("x").getInt32("y").getValue, 2)
+  }
+
+  test("updateDocumentValue does not mutate the input document") {
+    val doc = Document("a" -> Document("b" -> 1))
+    BsonConverter.updateDocumentValue(doc, "a.b", 2)
+    BsonConverter.updateDocumentValue(doc, "a.c.d", 3)
+    assertEquals(doc.toBsonDocument.getDocument("a").getInt32("b").getValue, 1)
+    assert(!doc.toBsonDocument.getDocument("a").containsKey("c"))
+  }
+
+  test("updateDocumentValue throws when a parent is not a document") {
+    val doc = Document("a" -> "text")
+    intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b.c", 1))
+    intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b", 1))
+    assertEquals(doc.toBsonDocument.getString("a").getValue, "text")
+  }
+
+  test("documentValueOption resolves nested keys once") {
+    val doc = Document("a" -> Document("b" -> Document("c" -> 7L)))
+    assertEquals(BsonConverter.documentValueOption(doc, "a.b.c"), Some(7L))
+    assertEquals(BsonConverter.documentValueOption(doc, "a.x.c"), None)
+    assertEquals(BsonConverter.documentValueOption(Document("a" -> 1), "a.b"), None)
+  }
+
+  test("converterPlugin is visible across threads") {
+    val field = BsonConverter.getClass.getDeclaredField("converterPlugin")
+    assert(java.lang.reflect.Modifier.isVolatile(field.getModifiers))
+  }
+
 }
