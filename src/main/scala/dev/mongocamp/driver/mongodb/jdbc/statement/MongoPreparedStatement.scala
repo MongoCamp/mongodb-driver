@@ -249,8 +249,10 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       case a: Iterable[Any] =>
         import dev.mongocamp.driver.mongodb.json._
         parameters.put(parameterIndex, new JsonConverter().toJson(a))
-      case _ =>
-        parameters.put(parameterIndex, x.toString)
+      case n @ (_: Number | _: Boolean) =>
+        parameters.put(parameterIndex, n.toString)
+      case other =>
+        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
     }
   }
 
