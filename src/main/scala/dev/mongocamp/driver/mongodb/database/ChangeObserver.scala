@@ -1,22 +1,19 @@
 package dev.mongocamp.driver.mongodb.database
 
+import com.mongodb.client.model.changestream.{ ChangeStreamDocument => JChangeStreamDocument }
 import com.typesafe.scalalogging.LazyLogging
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import scala.util.Failure
-import scala.util.Success
-import scala.util.Try
 import org.mongodb.scala.model.changestream.ChangeStreamDocument
 import org.mongodb.scala.Document
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
+import scala.util.Failure
+import scala.util.Success
+import scala.util.Try
 
-case class ChangeObserver[A](
-  onChangeCallback: ChangeStreamDocument[A] => Unit,
-  onErrorCallback: Throwable => Unit = _ => ()
-) extends Observer[ChangeStreamDocument[A]]
-    with AutoCloseable
-    with LazyLogging {
+/** Shared subscription, cancellation and error handling of change observers. `T` is the element type seen by the reactive stream, `A` the document type of the DAO. */
+abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Unit) extends Observer[T] with AutoCloseable with LazyLogging {
 
   private val subscriptionRef = new AtomicReference[Subscription]()
   private val cancelled       = new AtomicBoolean(false)
@@ -43,10 +40,6 @@ case class ChangeObserver[A](
     }
   }
 
-  override def onNext(changeDocument: ChangeStreamDocument[A]): Unit = {
-    if (!cancelled.get()) onChangeCallback(changeDocument)
-  }
-
   override def onError(throwable: Throwable): Unit = {
     if (!cancelled.get()) {
       logger.error(throwable.getMessage, throwable)
@@ -56,9 +49,31 @@ case class ChangeObserver[A](
 
   override def onComplete(): Unit = {}
 
-  /** Entry point for the DAO adapter. Plain observers receive the raw event (an unchecked cast unless `A` is `Document`). */
-  private[mongodb] def onRawEvent(raw: ChangeStreamDocument[Document], decode: Document => A): Unit =
-    onNext(raw.asInstanceOf[ChangeStreamDocument[A]])
+  /** Entry point for the DAO adapter. `decode` turns a raw document into the DAO's type `A`; `passThrough` is true when `A` is `Document`. */
+  private[mongodb] def onRawEvent(raw: ChangeStreamDocument[Document], decode: Document => A, passThrough: Boolean): Unit
+
+}
+
+case class ChangeObserver[A](
+  onChangeCallback: ChangeStreamDocument[A] => Unit,
+  onErrorCallback: Throwable => Unit = _ => ()
+) extends CancellableChangeObserver[ChangeStreamDocument[A], A](onErrorCallback) {
+
+  override def onNext(changeDocument: ChangeStreamDocument[A]): Unit = {
+    if (!isCancelled) onChangeCallback(changeDocument)
+  }
+
+  /** Delivers a correctly typed `ChangeStreamDocument[A]` whose full documents are decoded; decoding failures go to the error callback. */
+  private[mongodb] override def onRawEvent(raw: ChangeStreamDocument[Document], decode: Document => A, passThrough: Boolean): Unit = {
+    if (!isCancelled) {
+      if (passThrough) onNext(raw.asInstanceOf[ChangeStreamDocument[A]])
+      else
+        Try(ChangeEvent.convert(raw, decode)) match {
+          case Success(converted) => onNext(converted)
+          case Failure(failure)   => onError(failure)
+        }
+    }
+  }
 
 }
 
@@ -70,15 +85,40 @@ object ChangeEvent {
   private[mongodb] def toEvent[A](raw: ChangeStreamDocument[Document], decode: Document => A): ChangeEvent[A] =
     ChangeEvent(raw, Option(raw.getFullDocument).map(decode))
 
+  /** Copies every field of the raw event and decodes the full documents. */
+  private[mongodb] def convert[A](raw: ChangeStreamDocument[Document], decode: Document => A): ChangeStreamDocument[A] =
+    new JChangeStreamDocument[A](
+      raw.getOperationTypeString,
+      raw.getResumeToken,
+      raw.getNamespaceDocument,
+      raw.getNamespaceTypeString,
+      raw.getDestinationNamespaceDocument,
+      Option(raw.getFullDocument).map(decode).getOrElse(null.asInstanceOf[A]),
+      Option(raw.getFullDocumentBeforeChange).map(decode).getOrElse(null.asInstanceOf[A]),
+      raw.getDocumentKey,
+      raw.getClusterTime,
+      raw.getUpdateDescription,
+      raw.getTxnNumber,
+      raw.getLsid,
+      raw.getWallTime,
+      raw.getSplitEvent,
+      raw.getExtraElements
+    )
+
 }
 
-private[mongodb] final class TypedChangeObserver[A](callback: ChangeEvent[A] => Unit, errorCallback: Throwable => Unit)
-    extends ChangeObserver[A](_ => (), errorCallback) {
+/** Observer whose events carry the full document decoded to `A`. Exceptions thrown by the change callback are not caught. */
+final class TypedChangeObserver[A](callback: ChangeEvent[A] => Unit, errorCallback: Throwable => Unit)
+    extends CancellableChangeObserver[ChangeEvent[A], A](errorCallback) {
 
-  override private[mongodb] def onRawEvent(raw: ChangeStreamDocument[Document], decode: Document => A): Unit = {
+  override def onNext(event: ChangeEvent[A]): Unit = {
+    if (!isCancelled) callback(event)
+  }
+
+  private[mongodb] override def onRawEvent(raw: ChangeStreamDocument[Document], decode: Document => A, passThrough: Boolean): Unit = {
     if (!isCancelled) {
       Try(ChangeEvent.toEvent(raw, decode)) match {
-        case Success(event)   => if (!isCancelled) callback(event)
+        case Success(event)   => onNext(event)
         case Failure(failure) => onError(failure)
       }
     }
@@ -88,8 +128,8 @@ private[mongodb] final class TypedChangeObserver[A](callback: ChangeEvent[A] => 
 
 object ChangeObserver {
 
-  /** Creates an observer whose events carry the full document decoded to `A` instead of an unchecked cast. Decoding failures go to `onErrorCallback`. */
-  def typed[A](onChangeCallback: ChangeEvent[A] => Unit, onErrorCallback: Throwable => Unit = _ => ()): ChangeObserver[A] =
+  /** Creates an observer whose events carry the full document decoded to `A`. Decoding failures go to `onErrorCallback`. */
+  def typed[A](onChangeCallback: ChangeEvent[A] => Unit, onErrorCallback: Throwable => Unit = _ => ()): TypedChangeObserver[A] =
     new TypedChangeObserver[A](onChangeCallback, onErrorCallback)
 
 }

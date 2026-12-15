@@ -104,7 +104,7 @@ val observer = ChangeObserver[Person](event => {
 
 ### Typed observer
 
-`ChangeObserver[A]` with `A` other than `Document` is only an unchecked cast of the raw event and fails with a `ClassCastException` as soon as the full document is used. Prefer `ChangeObserver.typed`, which decodes the full document with the DAO's decoder:
+A plain `ChangeObserver[A]` registered on a DAO receives a `ChangeStreamDocument[A]` whose full documents are decoded with the DAO's decoder. `ChangeObserver.typed` gives a `ChangeEvent[A]` that additionally keeps the raw `ChangeStreamDocument[Document]` and exposes the full document as an `Option[A]`:
 
 ```scala
 val observer = ChangeObserver.typed[Person](event => {
@@ -114,7 +114,7 @@ val observer = ChangeObserver.typed[Person](event => {
 PersonDAO.addChangeObserver(observer, FullDocument.UPDATE_LOOKUP)
 ```
 
-A decoding failure is reported to the error callback (second argument) and the event is dropped. `close()`/`cancel()` behave as for every `ChangeObserver`.
+A decoding failure is reported to the error callback (second argument) and the event is dropped, for plain and typed observers alike. Exceptions thrown by your own change callback are not caught. `close()`/`cancel()` behave as for every `ChangeObserver`.
 
 ### Error callback
 

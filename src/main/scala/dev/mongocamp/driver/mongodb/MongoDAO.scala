@@ -57,22 +57,54 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
   }
 
   def addChangeObserver(observer: ChangeObserver[A], fullDocument: FullDocument, pipeline: Seq[Bson], resumeAfter: Option[BsonDocument]): ChangeObserver[A] = {
+    watchChanges(observer, fullDocument, pipeline, resumeAfter)
+    observer
+  }
+
+  def addChangeObserver(observer: TypedChangeObserver[A]): TypedChangeObserver[A] = {
+    coll.watch[Document]().subscribe(changeAdapter(observer))
+    observer
+  }
+
+  def addChangeObserver(observer: TypedChangeObserver[A], fullDocument: FullDocument): TypedChangeObserver[A] = {
+    addChangeObserver(observer, fullDocument, Seq.empty, None)
+  }
+
+  def addChangeObserver(observer: TypedChangeObserver[A], fullDocument: FullDocument, pipeline: Seq[Bson]): TypedChangeObserver[A] = {
+    addChangeObserver(observer, fullDocument, pipeline, None)
+  }
+
+  def addChangeObserver(
+    observer: TypedChangeObserver[A],
+    fullDocument: FullDocument,
+    pipeline: Seq[Bson],
+    resumeAfter: Option[BsonDocument]
+  ): TypedChangeObserver[A] = {
+    watchChanges(observer, fullDocument, pipeline, resumeAfter)
+    observer
+  }
+
+  private def watchChanges(
+    observer: CancellableChangeObserver[_, A],
+    fullDocument: FullDocument,
+    pipeline: Seq[Bson],
+    resumeAfter: Option[BsonDocument]
+  ): Unit = {
     val baseStream  = if (pipeline.nonEmpty) coll.watch[Document](pipeline) else coll.watch[Document]()
     val withFullDoc = baseStream.fullDocument(fullDocument)
     val finalStream = resumeAfter.fold(withFullDoc)(
       token => withFullDoc.resumeAfter(token)
     )
     finalStream.subscribe(changeAdapter(observer))
-    observer
   }
 
-  private[mongodb] def changeAdapter(observer: ChangeObserver[A]): Observer[ChangeStreamDocument[Document]] =
+  private[mongodb] def changeAdapter(observer: CancellableChangeObserver[_, A]): Observer[ChangeStreamDocument[Document]] =
     new Observer[ChangeStreamDocument[Document]] {
       override def onSubscribe(s: Subscription): Unit = observer.onSubscribe(s)
       override def onError(e: Throwable): Unit        = observer.onError(e)
       override def onComplete(): Unit                 = observer.onComplete()
       override def onNext(event: ChangeStreamDocument[Document]): Unit =
-        observer.onRawEvent(event, document => documentToObject(document, decoder))
+        observer.onRawEvent(event, document => documentToObject(document, decoder), ct.runtimeClass == classOf[Document])
     }
 
   def collectionStatus: Observable[CollectionStatus] = {
