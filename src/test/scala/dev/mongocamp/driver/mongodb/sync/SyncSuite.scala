@@ -3,7 +3,11 @@ package dev.mongocamp.driver.mongodb.sync
 import dev.mongocamp.driver.mongodb.server.LocalServer
 import dev.mongocamp.driver.mongodb.sync.TestSync._
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase
+import dev.mongocamp.driver.mongodb._
 import munit.FunSuite
+import org.mongodb.scala.documentToUntypedDocument
+import org.mongodb.scala.model.Filters.equal
+import org.mongodb.scala.model.Updates.set
 
 class SyncSuite extends FunSuite {
 
@@ -53,6 +57,35 @@ class SyncSuite extends FunSuite {
     assertEquals(result.countBefore, 510)
     assertEquals(result.synced, 0)
     assertEquals(TestSync.sourceCount(TestCollectionSourceTargetName), 505L)
+  }
+
+  test("changed documents are replaced in target instead of failing with duplicate key") {
+    val name = TestSync.TestCollectionChangedName
+    TestSync.resetCollection(name)
+    TestSync.insertIntoSource(CountSmall, name)
+    assert(TestSync.mongoSyncer.sync(name).head.acknowleged)
+    val id = TestSync.mongoSyncer.source.dao(name).find().resultList().head.getObjectId("_id")
+    TestSync.mongoSyncer.source.collection(name).updateOne(equal("_id", id), set("string", "Changed")).result()
+    val result = TestSync.mongoSyncer.sync(name).head
+    assert(result.acknowleged)
+    assertEquals(result.exception, None)
+    assertEquals(result.synced, 1)
+    assertEquals(TestSync.mongoSyncer.target.dao(name).find(equal("_id", id)).resultList().head.getString("string"), "Changed")
+    assertEquals(TestSync.targetCount(name), CountSmall.toLong)
+    TestSync.resetCollection(name)
+  }
+
+  // characterization test: already passes before the fix
+  test("sync of unchanged collection reports 0 synced and no error") {
+    val name = TestSync.TestCollectionChangedName
+    TestSync.resetCollection(name)
+    TestSync.insertIntoSource(CountSmall, name)
+    TestSync.mongoSyncer.sync(name)
+    val result = TestSync.mongoSyncer.sync(name).head
+    assert(result.acknowleged)
+    assertEquals(result.exception, None)
+    assertEquals(result.synced, 0)
+    TestSync.resetCollection(name)
   }
 
   test("Collection should be synced two way") {

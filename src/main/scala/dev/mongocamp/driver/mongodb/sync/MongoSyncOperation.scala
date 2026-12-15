@@ -9,17 +9,36 @@ import dev.mongocamp.driver.mongodb.sync.SyncStrategy.SyncStrategy
 import java.util.Date
 import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.documentToUntypedDocument
+import org.mongodb.scala.model.Filters.equal
+import org.mongodb.scala.model.ReplaceOneModel
+import org.mongodb.scala.model.ReplaceOptions
 import org.mongodb.scala.model.Updates._
+import org.mongodb.scala.model.WriteModel
 import org.mongodb.scala.Document
 import scala.concurrent.duration.Duration
+import scala.concurrent.duration.SECONDS
 
+/** Synchronizes one collection between a source and a target database.
+  *
+  * Documents are compared by full content (loaded completely into memory on both sides, so this is meant for small to medium collections). Every
+  * document that is new or differs is written with one `bulkWrite` per sync run as `ReplaceOne` with upsert, so a changed document overwrites its
+  * counterpart in the other database. Deletions are never transferred.
+  *
+  * With [[SyncDirection.TwoWay]] each direction is copied separately: the last writer per direction wins and there is no conflict resolution. If a
+  * document was changed on both sides, the sync does not decide which version is correct.
+  *
+  * All waits use the configured `dev.mongocamp.mongodb.sync.maxWait` (seconds).
+  */
 case class MongoSyncOperation(
   collectionName: String,
   syncDirection: SyncDirection = SyncDirection.SourceToTarget,
+  @deprecated("only SyncAll exists; parameter has no effect", "3.3.6")
   syncStrategy: SyncStrategy = SyncStrategy.SyncAll,
   idColumnName: String = DatabaseProvider.ObjectIdKey
 ) extends LazyLogging
     with Filter {
+
+  private[sync] def maxWaitDuration: Duration = Duration(MongoSyncOperation.MaxWait, SECONDS)
 
   def excecute(source: DatabaseProvider, target: DatabaseProvider): List[MongoSyncResult] =
     try {
@@ -28,16 +47,16 @@ case class MongoSyncOperation(
 
       if (SyncDirection.SourceToTarget == syncDirection) {
         val diff = sourceInfos.diff(targetInfos)
-        List(syncInternal(source, target, targetInfos.size, diff, DefaultMaxWaitDuration))
+        List(syncInternal(source, target, targetInfos.size, diff, maxWaitDuration))
       }
       else if (SyncDirection.TargetToSource == syncDirection) {
         val diff = targetInfos.diff(sourceInfos)
-        List(syncInternal(target, source, sourceInfos.size, diff, DefaultMaxWaitDuration))
+        List(syncInternal(target, source, sourceInfos.size, diff, maxWaitDuration))
       }
       else if (SyncDirection.TwoWay == syncDirection) {
         List(
-          syncInternal(source, target, targetInfos.size, sourceInfos.diff(targetInfos), DefaultMaxWaitDuration),
-          syncInternal(target, source, sourceInfos.size, targetInfos.diff(sourceInfos), DefaultMaxWaitDuration)
+          syncInternal(source, target, targetInfos.size, sourceInfos.diff(targetInfos), maxWaitDuration),
+          syncInternal(target, source, sourceInfos.size, targetInfos.diff(sourceInfos), maxWaitDuration)
         )
       }
       else {
@@ -67,7 +86,14 @@ case class MongoSyncOperation(
         )
         .toSet
       filteredDocumentsToSync = left.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait)
-      right.dao(collectionName).bulkWriteMany(filteredDocumentsToSync).result(maxWait)
+      val requests: List[WriteModel[Document]] = filteredDocumentsToSync
+        .map(
+          doc => ReplaceOneModel(equal(idColumnName, doc(idColumnName)), doc, ReplaceOptions().upsert(true)): WriteModel[Document]
+        )
+        .toList
+      if (requests.nonEmpty) {
+        right.dao(collectionName).bulkWrite(requests).result(maxWait)
+      }
       val update = combine(set(MongoSyncOperation.SyncColumnLastSync, syncDate), set(MongoSyncOperation.SyncColumnLastUpdate, syncDate))
       left.dao(collectionName).updateMany(Map(), update).result(maxWait)
       right.dao(collectionName).updateMany(Map(), update).result(maxWait)

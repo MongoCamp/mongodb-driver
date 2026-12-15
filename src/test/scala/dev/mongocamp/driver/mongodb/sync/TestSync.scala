@@ -8,6 +8,8 @@ object TestSync {
   val TestCollectionSourceTargetName = "sync-test-source-target"
   val TestCollectionTwoWayName       = "sync-test-two-way"
 
+  val TestCollectionChangedName      = "sync-test-changed"
+
   // #region syncer-setup
   val mongoSyncer: MongoSyncer = {
     MongoSyncer.fromPath(sourceConfigPath = "unit.test.mongo", targetConfigPath = "unit.test.mongo.local")
@@ -15,6 +17,7 @@ object TestSync {
 
   mongoSyncer.addOperation(MongoSyncOperation(TestCollectionSourceTargetName, SyncDirection.SourceToTarget))
   mongoSyncer.addOperation(MongoSyncOperation(TestCollectionTwoWayName, SyncDirection.TwoWay))
+  mongoSyncer.addOperation(MongoSyncOperation(TestCollectionChangedName, SyncDirection.SourceToTarget))
   // #endregion syncer-setup
   reset()
 
@@ -40,6 +43,11 @@ object TestSync {
     mongoSyncer.source.dao(collectionName).count().result()
   def targetCount(collectionName: String): Long =
     mongoSyncer.target.dao(collectionName).count().result()
+
+  def resetCollection(collectionName: String): Unit = {
+    mongoSyncer.source.collection(collectionName).drop().result()
+    mongoSyncer.target.collection(collectionName).drop().result()
+  }
 
   def reset(): Unit = {
     mongoSyncer.source.collection(TestCollectionSourceTargetName).drop().result()
