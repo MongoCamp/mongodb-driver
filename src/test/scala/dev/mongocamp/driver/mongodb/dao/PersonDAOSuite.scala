@@ -39,6 +39,13 @@ class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
     assertEquals(columnNames.size, 20)
   }
 
+  test("columnNames of an empty collection is empty") {
+    val dao = new MongoDAO[Document](dev.mongocamp.driver.mongodb.test.TestDatabase.provider, "empty_cols_test") {}
+    dao.drop().result()
+    try assertEquals(dao.columnNames(), List.empty[String])
+    finally dao.drop().result()
+  }
+
   test("support results") {
     val seq: Seq[Person] = PersonDAO.find()
     assertEquals(seq.size, 200)
