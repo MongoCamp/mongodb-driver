@@ -4,80 +4,136 @@ import com.typesafe.scalalogging.LazyLogging
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
+import scala.runtime.AbstractFunction2
 
 case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
   val isPublishing = new AtomicBoolean(false)
-  private val finished = new AtomicBoolean(false)
 
   @deprecated("no longer used, every emission gets its own buffer", "3.3.6")
   lazy val buffer: Array[Byte] = new Array[Byte](bufferSize)
 
+  // set by the lazy factory: every subscription then opens its own stream
+  @volatile private[gridfs] var openStream: Option[() => InputStream] = None
+  // the eager variant wraps one single stream, which only one subscription can consume
+  private val eagerClaimed = new AtomicBoolean(false)
+
   override def subscribe(subscriber: Observer[_ >: ByteBuffer]): Unit = {
-    isPublishing.set(true)
-    subscriber.onSubscribe(GridFSSubscription(subscriber))
+    val subscription = GridFSSubscription(subscriber)
+    if (openStream.isEmpty && !eagerClaimed.compareAndSet(false, true)) {
+      subscription.reject(new IllegalStateException("The input stream of this GridFSStreamObservable is already consumed, create a new observable for every upload"))
+    }
+    else {
+      isPublishing.set(true)
+      subscriber.onSubscribe(subscription)
+    }
   }
 
   case class GridFSSubscription(subscriber: Observer[_ >: ByteBuffer]) extends Subscription {
+    private val terminated                  = new AtomicBoolean(false)
+    private val demand                      = new AtomicLong(0)
+    private val wip                         = new AtomicInteger(0)
+    @volatile private var opened: Option[InputStream] = None
 
-    private def closeQuietly(): Unit =
-      try inputStream.close()
-      catch {
-        case e: Exception => logger.warn(e.getMessage, e)
-      }
+    private def source: InputStream = opened.getOrElse {
+      val stream = openStream.map(open => open()).getOrElse(inputStream)
+      opened = Some(stream)
+      stream
+    }
 
-    override def request(n: Long): Unit = {
-      var remaining = n
-      while (remaining > 0 && isPublishing.get() && !finished.get()) {
-        remaining -= 1
-        try {
-          // a fresh array per emission: consumers may process the buffer asynchronously
-          val chunk = new Array[Byte](bufferSize)
-          val len   = inputStream.read(chunk)
-          if (len >= 0 && isPublishing.get()) {
-            subscriber.onNext(ByteBuffer.wrap(chunk, 0, len))
-          }
-          else if (len < 0) {
-            if (finished.compareAndSet(false, true)) {
-              closeQuietly()
-              subscriber.onComplete()
-            }
+    // true for the one call that terminates the subscription: the stream is closed exactly once
+    private def terminate(closeStream: Boolean): Boolean =
+      if (terminated.compareAndSet(false, true)) {
+        isPublishing.set(false)
+        if (closeStream) {
+          try opened.foreach(_.close())
+          catch {
+            case e: Exception => logger.warn(e.getMessage, e)
           }
         }
-        catch {
-          case e: InterruptedException =>
-            Thread.currentThread.interrupt()
-            fail(e)
-          case t: Throwable =>
-            fail(t)
-        }
+        true
       }
+      else false
+
+    // the stream belongs to an earlier subscription: signal the error without touching it
+    private[gridfs] def reject(t: Throwable): Unit = {
+      terminated.set(true)
+      subscriber.onSubscribe(this)
+      subscriber.onError(t)
     }
 
     private def fail(t: Throwable): Unit =
-      if (finished.compareAndSet(false, true)) {
-        closeQuietly()
+      if (terminate(closeStream = true)) {
         logger.error(t.getMessage, t)
         subscriber.onError(t)
       }
 
-    override def unsubscribe(): Unit =
-      if (isPublishing.getAndSet(false)) {
-        finished.set(true)
-        closeQuietly()
+    private def complete(): Unit =
+      if (terminate(closeStream = true)) {
+        try subscriber.onComplete()
+        catch {
+          // onError must not follow onComplete
+          case t: Throwable => logger.error("subscriber failed in onComplete: " + t.getMessage, t)
+        }
       }
 
-    override def isUnsubscribed: Boolean = !isPublishing.get()
+    override def request(n: Long): Unit =
+      if (n <= 0) {
+        fail(new IllegalArgumentException("3.9 Rule violation: request must be positive, was " + n))
+      }
+      else {
+        demand.getAndUpdate(current => if (Long.MaxValue - current < n) Long.MaxValue else current + n)
+        drain()
+      }
+
+    private def drain(): Unit =
+      if (wip.getAndIncrement() == 0) {
+        var missed = 1
+        while (missed != 0) {
+          while (!terminated.get() && demand.get() > 0) {
+            emitNext()
+          }
+          missed = wip.addAndGet(-missed)
+        }
+      }
+
+    private def emitNext(): Unit =
+      try {
+        // a fresh array per emission: consumers may process the buffer asynchronously
+        val chunk = new Array[Byte](bufferSize)
+        val len   = source.read(chunk)
+        if (len < 0) complete()
+        else if (!terminated.get()) {
+          demand.getAndUpdate(current => if (current == Long.MaxValue) current else current - 1)
+          subscriber.onNext(ByteBuffer.wrap(chunk, 0, len))
+        }
+      }
+      catch {
+        case e: InterruptedException =>
+          Thread.currentThread.interrupt()
+          fail(e)
+        case t: Throwable =>
+          fail(t)
+      }
+
+    override def unsubscribe(): Unit = terminate(closeStream = true)
+
+    override def isUnsubscribed: Boolean = terminated.get()
   }
 }
 
-object GridFSStreamObservable {
+object GridFSStreamObservable extends AbstractFunction2[InputStream, Int, GridFSStreamObservable] {
 
-  /** Creates an observable that opens its stream not before the first read, so an unused or immediately cancelled observable never holds a file handle. */
-  def apply(open: () => InputStream, bufferSize: Int): GridFSStreamObservable =
-    new GridFSStreamObservable(new LazyInputStream(open), bufferSize)
+  /** Creates an observable that opens its stream not before the first request of a subscription, so an unused or immediately cancelled observable never holds a file handle. Every subscription opens its own stream. */
+  def apply(open: () => InputStream, bufferSize: Int): GridFSStreamObservable = {
+    val observable = new GridFSStreamObservable(new LazyInputStream(open), bufferSize)
+    observable.openStream = Some(open)
+    observable
+  }
 
   private class LazyInputStream(open: () => InputStream) extends InputStream {
     private var underlying: Option[InputStream] = None
