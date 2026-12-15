@@ -27,6 +27,10 @@ import scala.concurrent.duration.SECONDS
   * With [[SyncDirection.TwoWay]] each direction is copied separately: the last writer per direction wins and there is no conflict resolution. If a
   * document was changed on both sides, the sync does not decide which version is correct.
   *
+  * Documents to transfer are processed in batches of `batchSize` (default `dev.mongocamp.mongodb.sync.batchSize`, 1000): each batch loads its
+  * documents with one `$in` filter on at most `batchSize` ids and writes them with one `bulkWrite`. This avoids oversized filters, but the diff
+  * still loads both collections completely into memory.
+  *
   * All waits use the configured `dev.mongocamp.mongodb.sync.maxWait` (seconds).
   */
 case class MongoSyncOperation(
@@ -34,9 +38,12 @@ case class MongoSyncOperation(
   syncDirection: SyncDirection = SyncDirection.SourceToTarget,
   @deprecated("only SyncAll exists; parameter has no effect", "3.3.6")
   syncStrategy: SyncStrategy = SyncStrategy.SyncAll,
-  idColumnName: String = DatabaseProvider.ObjectIdKey
+  idColumnName: String = DatabaseProvider.ObjectIdKey,
+  batchSize: Int = MongoSyncOperation.BatchSize
 ) extends LazyLogging
     with Filter {
+
+  require(batchSize > 0, s"batchSize must be greater than 0 but was $batchSize")
 
   private[sync] def maxWaitDuration: Duration = Duration(MongoSyncOperation.MaxWait, SECONDS)
 
@@ -78,34 +85,41 @@ case class MongoSyncOperation(
   ): MongoSyncResult = {
     val start                   = System.currentTimeMillis()
     val syncDate                = new Date()
-    var filteredDocumentsToSync = Seq[Document]()
+    var syncedCount = 0
     if (documentsToSync.nonEmpty) {
-      val idSet: Set[ObjectId] = documentsToSync
-        .map(
-          doc => doc.getObjectId(idColumnName)
-        )
-        .toSet
-      filteredDocumentsToSync = left.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait)
-      val requests: List[WriteModel[Document]] = filteredDocumentsToSync
-        .map(
-          doc => ReplaceOneModel(equal(idColumnName, doc(idColumnName)), doc, ReplaceOptions().upsert(true)): WriteModel[Document]
-        )
-        .toList
-      if (requests.nonEmpty) {
-        right.dao(collectionName).bulkWrite(requests).result(maxWait)
+      documentsToSync.grouped(batchSize).foreach {
+        batch =>
+          val idSet: Set[ObjectId] = batch.map(doc => doc.getObjectId(idColumnName)).toSet
+          MongoSyncOperation.batchListener(idSet.size)
+          val filtered: Seq[Document] = left.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait)
+          val requests: List[WriteModel[Document]] = filtered
+            .map(
+              doc => ReplaceOneModel(equal(idColumnName, doc(idColumnName)), doc, ReplaceOptions().upsert(true)): WriteModel[Document]
+            )
+            .toList
+          if (requests.nonEmpty) {
+            right.dao(collectionName).bulkWrite(requests).result(maxWait)
+          }
+          syncedCount += filtered.size
       }
       val update = combine(set(MongoSyncOperation.SyncColumnLastSync, syncDate), set(MongoSyncOperation.SyncColumnLastUpdate, syncDate))
       left.dao(collectionName).updateMany(Map(), update).result(maxWait)
       right.dao(collectionName).updateMany(Map(), update).result(maxWait)
     }
     val countAfter: Int = right.dao(collectionName).count().result(maxWait).toInt
-    MongoSyncResult(collectionName, syncDate, acknowleged = true, filteredDocumentsToSync.size, countBefore, countAfter, (System.currentTimeMillis() - start))
+    MongoSyncResult(collectionName, syncDate, acknowleged = true, syncedCount, countBefore, countAfter, (System.currentTimeMillis() - start))
   }
 }
 
 object MongoSyncOperation extends ConfigHelper {
   val MaxWaitDefault = 600
   val MaxWait: Int   = intConfig(configPath = "dev.mongocamp.mongodb.sync", key = "maxWait", default = MaxWaitDefault)
+
+  val BatchSizeDefault = 1000
+  val BatchSize: Int   = intConfig(configPath = "dev.mongocamp.mongodb.sync", key = "batchSize", default = BatchSizeDefault)
+
+  // test hook: called with the number of ids of every batch before its `$in` query is issued
+  @volatile private[sync] var batchListener: Int => Unit = _ => ()
 
   val SyncColumnLastSync: String   = stringConfig(configPath = "dev.mongocamp.mongodb.sync", key = "syncColumnLastSync", default = "_lastSync").get
   val SyncColumnLastUpdate: String = stringConfig(configPath = "dev.mongocamp.mongodb.sync", key = "syncColumnLastUpdate", default = "_lastUpdate").get

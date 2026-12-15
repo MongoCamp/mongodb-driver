@@ -120,4 +120,45 @@ class SyncSuite extends FunSuite {
     assertEquals(result.synced, 0)
     assertEquals(TestSync.sourceCount(TestCollectionTwoWayName), 510L)
   }
+
+  private val BatchCollection = "sync-test-batches"
+
+  private def runBatchSync(batchSize: Int, count: Int, sizes: java.util.concurrent.ConcurrentLinkedQueue[Int]): MongoSyncResult = {
+    TestSync.resetCollection(BatchCollection)
+    try {
+      val docs = (1 to count).map(i => org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "n" -> i))
+      TestSync.mongoSyncer.source.collection(BatchCollection).insertMany(docs).result()
+      MongoSyncOperation.batchListener = size => sizes.add(size)
+      MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = batchSize)
+        .excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target)
+        .head
+    }
+    finally MongoSyncOperation.batchListener = _ => ()
+  }
+
+  test("sync of more documents than one batch works and reports correct counts") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      val result = runBatchSync(100, 2500, sizes)
+      assert(result.acknowleged)
+      assertEquals(result.synced, 2500)
+      assertEquals(result.countAfter, 2500)
+      assertEquals(TestSync.targetCount(BatchCollection), 2500L)
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
+  test("each batch issues a $in filter of at most batchSize ids") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      runBatchSync(100, 250, sizes)
+      assertEquals(sizes.toArray.toList.map(_.asInstanceOf[Int]), List(100, 100, 50))
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
+  test("batchSize must be positive") {
+    intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = 0))
+    intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = -5))
+  }
 }
