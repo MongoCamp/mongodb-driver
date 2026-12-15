@@ -4,6 +4,7 @@ import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.database.MongoIndex
+import dev.mongocamp.driver.mongodb.exception.MongoCampDecodingException
 import io.circe.syntax._
 import io.circe.Decoder
 import org.mongodb.scala.bson.conversions.Bson
@@ -24,16 +25,24 @@ import scala.reflect.ClassTag
 abstract class Base[A](implicit classTag: ClassTag[A]) extends LazyLogging {
 
   def documentToObject[A](document: Document, decoder: Decoder[A]): A = {
+    // the method type parameter shadows the class-level A; the cast is safe because callers pass the DAO's own decoder
+    decodeDocument(document, decoder.asInstanceOf[Decoder[Any]]).asInstanceOf[A]
+  }
+
+  private def decodeDocument(document: Document, decoder: Decoder[Any]): Any = {
     if (classTag.runtimeClass == classOf[Document]) {
-      document.asInstanceOf[A]
+      document
     }
     else {
       val helperMap = BsonConverter.asMap(document)
-      val response  = decoder.decodeJson(helperMap.asJson)
-      if (response.isLeft) {
-        logger.error(s"Error decoding document to object: ${response.swap.getOrElse("")}")
+      decoder.decodeJson(helperMap.asJson) match {
+        case Right(value) => value
+        case Left(failure) =>
+          throw new MongoCampDecodingException(
+            s"Error decoding document to ${classTag.runtimeClass.getSimpleName}: ${failure.getMessage}",
+            failure
+          )
       }
-      response.getOrElse(null.asInstanceOf[A])
     }
   }
 
