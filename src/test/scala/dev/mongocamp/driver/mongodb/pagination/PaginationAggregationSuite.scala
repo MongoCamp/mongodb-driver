@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.pagination
 
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
@@ -81,6 +82,37 @@ class PaginationAggregationSuite extends BasePersonSuite {
     assertEquals(page.paginationInfo.pagesCount, 0L)
 
     assertEquals(page.databaseObjects.size, 0)
+  }
+
+  // characterization
+  test("countResult returns 0 for pipeline without matches") {
+    val pagination = MongoPaginatedAggregation(PersonDAO, List(filter(equal("name", "no-such-person"))))
+    assertEquals(pagination.countResult, 0L)
+  }
+
+  // characterization
+  test("countResult equals paginate total for the full collection") {
+    val pagination = MongoPaginatedAggregation(PersonDAO, List[Bson]())
+    val total      = PersonDAO.count().result()
+    assert(total > 0L)
+    assertEquals(pagination.countResult, total)
+    assertEquals(pagination.paginate(1, 10).paginationInfo.allCount, total)
+  }
+
+  // characterization
+  test("paginate with page beyond last returns empty list and correct total") {
+    val pagination = MongoPaginatedAggregation(PersonDAO, List(filterStage))
+    val page       = pagination.paginate(1000, 10)
+    assertEquals(page.databaseObjects.size, 0)
+    assertEquals(page.paginationInfo.allCount, 98L)
+    assertEquals(pagination.countResult, 98L)
+  }
+
+  test("countResult pipeline ends with $count and has no $facet") {
+    val pipeline = MongoPaginatedAggregation(PersonDAO, List(filterStage)).countPipeline
+    val json     = pipeline.map(_.toBsonDocument.toJson)
+    assert(json.last.contains("$count"), json.last)
+    assert(!json.exists(_.contains("$facet")), json.toString)
   }
 
 }
