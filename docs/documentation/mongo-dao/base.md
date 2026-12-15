@@ -128,3 +128,16 @@ def importJsonFile(file: better.files.File): SingleObservable[BulkWriteResult]
 def importJsonFile(url: java.net.URL): SingleObservable[BulkWriteResult]
 def importJsonFile(uri: java.net.URI): SingleObservable[BulkWriteResult]
 ```
+
+### Decoding Errors
+
+If a document cannot be decoded into the DAO's type, the observable fails with a `MongoCampDecodingException`. The circe `DecodingFailure` is available as the cause. Documents are never silently replaced by `null`.
+
+```scala
+try {
+  PersonDAO.find().resultList()
+}
+catch {
+  case e: MongoCampDecodingException => println(e.getCause)
+}
+```
