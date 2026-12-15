@@ -9,6 +9,8 @@ import java.sql.DriverPropertyInfo
 import java.util.logging.Logger
 import java.util.Properties
 import org.mongodb.scala.ConnectionString
+import org.mongodb.scala.MongoClientSettings
+import org.mongodb.scala.MongoCredential
 import org.mongodb.scala.ServerAddress
 import scala.jdk.CollectionConverters._
 
@@ -35,6 +37,11 @@ class MongoJdbcDriver extends java.sql.Driver {
 
     val hostList: List[ServerAddress] = connectionString.getHosts.asScala.toList.map(MongoConfig.extractServerAddressFromString)
 
+    val settingsBuilder = MongoClientSettings.builder().applyConnectionString(connectionString)
+    if (connectionString.getCredential == null) {
+      username.foreach(user => settingsBuilder.credential(MongoCredential.createCredential(user, authDb, password.getOrElse("").toCharArray)))
+    }
+
     val provider = DatabaseProvider(
       MongoConfig(
         database,
@@ -44,7 +51,8 @@ class MongoJdbcDriver extends java.sql.Driver {
         username,
         password,
         authDb,
-        serverAddressList = hostList
+        serverAddressList = hostList,
+        customClientSettings = Some(settingsBuilder.build())
       )
     )
     new MongoJdbcConnection(provider)
