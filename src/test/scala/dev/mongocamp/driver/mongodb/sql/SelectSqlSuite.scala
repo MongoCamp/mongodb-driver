@@ -10,8 +10,12 @@ import org.mongodb.scala.documentToUntypedDocument
 class SelectSqlSuite extends BasePersonSuite {
 
   test("simple sql") {
+    // #region initialize-query-holder
     val queryConverter = MongoSqlQueryHolder("select id, guid, name, age, balance from people where age < 30 order by id asc")
+    // #endregion initialize-query-holder
+    // #region query-holder-run
     val selectResponse = queryConverter.run(TestDatabase.provider).resultList()
+    // #endregion query-holder-run
     assertEquals(selectResponse.size, 99)
     assertEquals(selectResponse.head.getInteger("age").toInt, 25)
     assertEquals(selectResponse.head.getString("guid"), "a17be99a-8913-4bb6-8f14-16d4fa1b3559")
@@ -20,7 +24,9 @@ class SelectSqlSuite extends BasePersonSuite {
   test("simple sql with schema") {
     val queryConverter = MongoSqlQueryHolder("select * from `mongocamp-unit-test`.`people`")
     val selectResponse = queryConverter.run(TestDatabase.provider).resultList()
+    // #region extract-collection
     assertEquals(queryConverter.getCollection, "mongocamp-unit-test:people")
+    // #endregion extract-collection
     assertEquals(selectResponse.size, 200)
     assertEquals(selectResponse.head.getString("name"), "Cheryl Hoffman")
     assertEquals(selectResponse.head.getLong("id").toInt, 0)
@@ -55,8 +61,12 @@ class SelectSqlSuite extends BasePersonSuite {
     val selectResponse = queryConverter.run(TestDatabase.provider).resultList()
     assertEquals(selectResponse.head.getInteger("anz").toInt, 99)
     assertEquals(queryConverter.getCollection, "people")
+    // #region select-keys
     assertEquals(queryConverter.getKeysFromSelect, List("anz"))
+    // #endregion select-keys
+    // #region has-function-call
     assertEquals(queryConverter.hasFunctionCallInSelect, true)
+    // #endregion has-function-call
   }
 
   test("simple select all sql") {
