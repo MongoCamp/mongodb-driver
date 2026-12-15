@@ -1,7 +1,7 @@
 package dev.mongocamp.driver.mongodb.relation
 
 object RelationCache extends RelationCaching {
-  var relationCaching: RelationCaching = new BoundedTtlRelationCache
+  @volatile var relationCaching: RelationCaching = new BoundedTtlRelationCache
 
   override def addCachedValue(key: String, value: AnyRef): Unit =
     relationCaching.addCachedValue(key, value)

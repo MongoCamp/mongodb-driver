@@ -8,6 +8,8 @@ import io.circe.Decoder
 
 case class OneToOneRelationship[A](dao: MongoDAO[A], daoKey: String, useCache: Boolean = false) extends Relationship {
 
+  override lazy val id: String = "OneToOne:%s:%s:%s".format(dao.databaseName, dao.name, daoKey)
+
   def relatedRecord(value: Any): Option[A] = {
     if (!useCache) {
       dao.find(daoKey, value).resultOption()
