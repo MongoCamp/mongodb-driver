@@ -6,6 +6,7 @@ import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.mongodb.scala.documentToUntypedDocument
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.mongodb.scala.Document
@@ -76,8 +77,8 @@ class DatabaseProviderSuite extends BasePersonSuite {
   }
 
   private class CountingProvider extends DatabaseProvider(MongoConfig("counting_provider_test")) {
-    val created                                      = new AtomicInteger(0)
-    val clients: java.util.concurrent.ConcurrentLinkedQueue[MongoClient] = new java.util.concurrent.ConcurrentLinkedQueue[MongoClient]()
+    val created                = new AtomicInteger(0)
+    val clients                = new ConcurrentLinkedQueue[MongoClient]()
     override protected def createClient(): MongoClient = {
       created.incrementAndGet()
       Thread.sleep(20)
@@ -97,7 +98,7 @@ class DatabaseProviderSuite extends BasePersonSuite {
       val threads = 16
       val ready   = new CountDownLatch(threads)
       val start   = new CountDownLatch(1)
-      val seen    = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+      val seen    = new ConcurrentLinkedQueue[Int]()
       val workers = (1 to threads).map {
         _ =>
           val t = new Thread(new Runnable {
@@ -139,20 +140,45 @@ class DatabaseProviderSuite extends BasePersonSuite {
     finally p.closeAll()
   }
 
+  private def runConcurrently[T](threads: Int)(body: => T): List[T] = {
+    val ready   = new CountDownLatch(threads)
+    val start   = new CountDownLatch(1)
+    val results = new ConcurrentLinkedQueue[T]()
+    val workers = (1 to threads).map {
+      _ =>
+        val t = new Thread(new Runnable {
+          override def run(): Unit = {
+            ready.countDown()
+            start.await()
+            results.add(body)
+          }
+        })
+        t.start()
+        t
+    }
+    assert(ready.await(10, TimeUnit.SECONDS))
+    start.countDown()
+    workers.foreach((w: Thread) => w.join(10000))
+    assert(workers.forall((w: Thread) => !w.isAlive))
+    results.toArray.toList.asInstanceOf[List[T]]
+  }
+
   test("concurrent dao() calls return one stable instance (characterization)") {
     val p = new CountingProvider
     try {
-      val results = new java.util.concurrent.ConcurrentLinkedQueue[AnyRef]()
-      val workers = (1 to 8).map {
-        _ =>
-          val t = new Thread(new Runnable {
-            override def run(): Unit = results.add(p.dao("x"))
-          })
-          t.start()
-          t
-      }
-      workers.foreach((w: Thread) => w.join(10000))
-      assertEquals(results.toArray.map(System.identityHashCode).toSet.size, 1)
+      val results = runConcurrently(8)(System.identityHashCode(p.dao("x")))
+      assertEquals(results.size, 8)
+      assertEquals(results.toSet.size, 1)
+    }
+    finally p.closeAll()
+  }
+
+  test("concurrent database() calls return one stable instance (characterization)") {
+    val p = new CountingProvider
+    try {
+      val results = runConcurrently(8)(System.identityHashCode(p.database("y")))
+      assertEquals(results.size, 8)
+      assertEquals(results.toSet.size, 1)
     }
     finally p.closeAll()
   }
