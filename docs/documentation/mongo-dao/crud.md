@@ -16,6 +16,8 @@ def insertMany(values: Seq[A], options: InsertManyOptions): Observable[InsertMan
 
 ## Update
 
+Methods that need the `_id` of the value (`replaceOne(value)`, `deleteOne(value)`) throw an `IllegalArgumentException` if it is missing.
+
 ```scala
 // Replace by _id (reads _id from the value itself)
 def replaceOne(value: A): Observable[UpdateResult]

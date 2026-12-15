@@ -25,6 +25,14 @@ import scala.reflect.ClassTag
 
 abstract class Crud[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extends Search[A] {
 
+  protected def idFilter(value: A): Bson = {
+    val oid = Converter
+      .toDocument(value)
+      .get(DatabaseProvider.ObjectIdKey)
+      .getOrElse(throw new IllegalArgumentException("Document has no _id"))
+    equal(DatabaseProvider.ObjectIdKey, oid)
+  }
+
   // create
   def insertOne(value: A): Observable[InsertOneResult] = {
     coll.insertOne(Converter.toDocument(value))
@@ -66,25 +74,17 @@ abstract class Crud[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extends 
   }
 
   def bulkWriteMany(values: Seq[A], ordered: Boolean = true): SingleObservable[BulkWriteResult] = {
-    val requests: ArrayBuffer[WriteModel[Document]] = ArrayBuffer()
-    values.foreach(
-      value => requests.append(InsertOneModel(Converter.toDocument(value)))
-    )
-    bulkWrite(requests.toList, ordered)
+    bulkWriteMany(values, BulkWriteOptions().ordered(ordered))
   }
 
   // update
 
   def replaceOne(value: A): Observable[UpdateResult] = {
-    val document = Converter.toDocument(value)
-    val oid      = document.get(DatabaseProvider.ObjectIdKey).get
-    coll.replaceOne(equal(DatabaseProvider.ObjectIdKey, oid), document)
+    coll.replaceOne(idFilter(value), Converter.toDocument(value))
   }
 
   def replaceOne(value: A, options: ReplaceOptions): Observable[UpdateResult] = {
-    val document = Converter.toDocument(value)
-    val oid      = document.get(DatabaseProvider.ObjectIdKey).get
-    coll.replaceOne(equal(DatabaseProvider.ObjectIdKey, oid), document, options)
+    coll.replaceOne(idFilter(value), Converter.toDocument(value), options)
   }
 
   def replaceOne(filter: Bson, value: A): Observable[UpdateResult] = {
@@ -126,8 +126,7 @@ abstract class Crud[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extends 
   }
 
   def deleteOne(value: A): Observable[DeleteResult] = {
-    val oid = Converter.toDocument(value).get(DatabaseProvider.ObjectIdKey).get
-    coll.deleteOne(equal(DatabaseProvider.ObjectIdKey, oid))
+    coll.deleteOne(idFilter(value))
   }
 
   def deleteMany(filter: Bson): Observable[DeleteResult] = {
