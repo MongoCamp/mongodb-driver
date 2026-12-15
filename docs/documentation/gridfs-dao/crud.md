@@ -62,10 +62,12 @@ def download(oid: ObjectId): GridFSDownloadObservable
 def download(id: ObjectId, file: better.files.File): GridFSStreamObserver
 def download(oid: ObjectId, outputStream: java.io.OutputStream): GridFSStreamObserver
 def downloadFileResult(id: ObjectId, file: better.files.File): Long
+def downloadFileResult(id: ObjectId, file: better.files.File, maxWait: Duration): Long
 def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream): Long
+def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration): Long
 ```
 
-`downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes.
+`downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes. They wait at most `maxWait` (the variants without `maxWait` use the configured `maxWait`, 10 seconds). Stream errors (for example a failing `OutputStream`) are thrown as an exception and a download that does not finish in time throws a `TimeoutException`.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-download{scala}
 
