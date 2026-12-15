@@ -1,0 +1,56 @@
+package dev.mongocamp.driver.mongodb.jdbc
+
+import dev.mongocamp.driver.mongodb.jdbc.statement.SqlParameterRenderer
+
+class SqlParameterRendererSuite extends munit.FunSuite {
+
+  test("stringLiteral escapes single quotes") {
+    assertEquals(SqlParameterRenderer.stringLiteral("O'Brien"), "'O''Brien'")
+  }
+
+  test("stringLiteral keeps backslash and maps null to NULL") {
+    assertEquals(SqlParameterRenderer.stringLiteral("a\\b"), "'a\\b'")
+    assertEquals(SqlParameterRenderer.stringLiteral(null), "NULL")
+  }
+
+  test("injection payload stays a single literal") {
+    val sql = SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ?", Map(1 -> SqlParameterRenderer.stringLiteral("x' OR '1'='1")))
+    assertEquals(sql, "SELECT * FROM t WHERE a = 'x'' OR ''1''=''1'")
+  }
+
+  test("question mark inside literal is not a placeholder") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = 'what?' AND b = ?", Map(1 -> "5")), "SELECT * FROM t WHERE a = 'what?' AND b = 5")
+  }
+
+  test("question mark inside double quoted identifier is not a placeholder") {
+    assertEquals(SqlParameterRenderer.bind("SELECT \"a?\" FROM t WHERE b = ?", Map(1 -> "5")), "SELECT \"a?\" FROM t WHERE b = 5")
+  }
+
+  test("question mark in line comment is skipped") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t -- ?\nWHERE a = ?", Map(1 -> "5")), "SELECT * FROM t -- ?\nWHERE a = 5")
+  }
+
+  test("question mark in block comment is skipped") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t /* ? */ WHERE a = ?", Map(1 -> "5")), "SELECT * FROM t /* ? */ WHERE a = 5")
+  }
+
+  test("escaped quote inside literal does not end the literal") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = 'it''s ?' AND b = ?", Map(1 -> "5")), "SELECT * FROM t WHERE a = 'it''s ?' AND b = 5")
+  }
+
+  test("value containing question mark is not re-substituted") {
+    val sql = SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(1 -> "'a?b'", 2 -> "7"))
+    assertEquals(sql, "SELECT * FROM t WHERE a = 'a?b' AND b = 7")
+  }
+
+  test("comment sequences inside a bound string value stay inside the literal") {
+    val lit1 = SqlParameterRenderer.stringLiteral("x' -- ")
+    val lit2 = SqlParameterRenderer.stringLiteral("/* y")
+    val sql  = SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(1 -> lit1, 2 -> lit2))
+    assertEquals(sql, "SELECT * FROM t WHERE a = 'x'' -- ' AND b = '/* y'")
+  }
+
+  test("missing parameter stays a question mark") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(2 -> "1")), "SELECT * FROM t WHERE a = ? AND b = 1")
+  }
+}
