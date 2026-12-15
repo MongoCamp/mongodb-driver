@@ -459,4 +459,11 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getBinaryStream("id"), null)
   }
 
+  test("closing a result set twice is a no-op") {
+    val resultSet = initializeResultSet()
+    resultSet.close()
+    resultSet.close()
+    assert(resultSet.isClosed)
+  }
+
 }

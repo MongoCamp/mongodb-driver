@@ -193,6 +193,43 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(connection.isClosed, true)
   }
 
+  test("closing a connection twice is a no-op") {
+    val c = new MongoJdbcDriver().connect(
+      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      new Properties()
+    )
+    c.close()
+    c.close()
+    assert(c.isClosed)
+  }
+
+  test("closing a statement twice is a no-op") {
+    val c = new MongoJdbcDriver().connect(
+      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      new Properties()
+    )
+    try {
+      val statement = c.createStatement()
+      statement.close()
+      statement.close()
+      assert(statement.isClosed)
+    }
+    finally c.close()
+  }
+
+  test("using a closed statement still throws SQLException") {
+    val c = new MongoJdbcDriver().connect(
+      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      new Properties()
+    )
+    try {
+      val statement = c.createStatement()
+      statement.close()
+      intercept[java.sql.SQLException](statement.executeQuery("select 1"))
+    }
+    finally c.close()
+  }
+
   private def withConfig[T](url: String, props: Properties = new Properties())(f: dev.mongocamp.driver.mongodb.database.MongoConfig => T): T = {
     val c = new MongoJdbcDriver().connect(url, props)
     try f(c.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.config)
