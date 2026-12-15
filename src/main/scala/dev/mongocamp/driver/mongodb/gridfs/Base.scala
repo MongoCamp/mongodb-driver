@@ -4,6 +4,7 @@ import better.files.File
 import com.mongodb.client.gridfs.model.GridFSUploadOptions
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.Converter
+import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import org.mongodb.scala.bson.ObjectId
@@ -15,6 +16,8 @@ import org.mongodb.scala.Observable
 import org.mongodb.scala.ReadConcern
 import org.mongodb.scala.ReadPreference
 import org.mongodb.scala.WriteConcern
+import scala.concurrent.duration.Duration
+import scala.concurrent.Await
 
 abstract class Base extends LazyLogging {
 
@@ -59,7 +62,9 @@ abstract class Base extends LazyLogging {
 
   def download(id: ObjectId, file: File): GridFSStreamObserver = download(id, file.newOutputStream)
 
-  def downloadFileResult(id: ObjectId, file: File): Long = streamObserverResult(download(id, file))
+  def downloadFileResult(id: ObjectId, file: File): Long = downloadFileResult(id, file, DefaultMaxWaitDuration)
+
+  def downloadFileResult(id: ObjectId, file: File, maxWait: Duration): Long = streamObserverResult(download(id, file), maxWait)
 
   def download(oid: ObjectId, outputStream: OutputStream): GridFSStreamObserver = {
     val observable: GridFSDownloadObservable = gridfsBucket.downloadToObservable(oid)
@@ -68,11 +73,12 @@ abstract class Base extends LazyLogging {
     observer
   }
 
-  def downloadStreamResult(id: ObjectId, outputStream: OutputStream): Long = streamObserverResult(download(id, outputStream))
+  def downloadStreamResult(id: ObjectId, outputStream: OutputStream): Long = downloadStreamResult(id, outputStream, DefaultMaxWaitDuration)
 
-  protected def streamObserverResult(observer: GridFSStreamObserver): Long = {
-    while (!observer.completed.get) {}
-    observer.resultLength.get()
-  }
+  def downloadStreamResult(id: ObjectId, outputStream: OutputStream, maxWait: Duration): Long =
+    streamObserverResult(download(id, outputStream), maxWait)
+
+  private[mongodb] def streamObserverResult(observer: GridFSStreamObserver, maxWait: Duration = DefaultMaxWaitDuration): Long =
+    Await.result(observer.done, maxWait)
 
 }

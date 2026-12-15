@@ -4,9 +4,47 @@ import better.files.File
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.model.ImageMetadata
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.TimeoutException
 import org.bson.types.ObjectId
+import scala.concurrent.duration._
 
 class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
+
+  override def munitTimeout: Duration = 30.seconds
+
+  object DownloadFilesDAO extends GridFSDAO(provider, "download_wait_test")
+
+  private def withDownloadFile(body: ObjectId => Unit): Unit = {
+    val file = File(ImageDAOSourcePath + "scala-logo.png")
+    val oid  = DownloadFilesDAO.insertOne(file.name, file.newInputStream).result()
+    try body(oid)
+    finally DownloadFilesDAO.drop().result(60)
+  }
+
+  test("download with failing OutputStream terminates with an error instead of hanging") {
+    withDownloadFile { oid =>
+      val failing = new OutputStream { def write(b: Int): Unit = throw new IOException("disk full") }
+      val error = intercept[IOException](DownloadFilesDAO.downloadStreamResult(oid, failing, 5.seconds))
+      assertEquals(error.getMessage, "disk full")
+    }
+  }
+
+  test("download result length equals file length") {
+    withDownloadFile { oid =>
+      val out    = new ByteArrayOutputStream()
+      val length = DownloadFilesDAO.downloadStreamResult(oid, out)
+      assertEquals(length, File(ImageDAOSourcePath + "scala-logo.png").size)
+      assertEquals(out.size().toLong, length)
+    }
+  }
+
+  test("streamObserverResult times out with TimeoutException when no data arrives") {
+    val observer = GridFSStreamObserver(new ByteArrayOutputStream())
+    intercept[TimeoutException](DownloadFilesDAO.streamObserverResult(observer, 200.millis))
+  }
 
   test("find file") {
     val fileName = "scala-logo.jpg"
