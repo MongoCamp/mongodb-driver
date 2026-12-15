@@ -44,15 +44,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
   def topologyType(): Observable[TopologyType.TopologyType] = provider.topologyType()
 
   def addChangeObserver(observer: ChangeObserver[A]): ChangeObserver[A] = {
-    coll
-      .watch[Document]()
-      .subscribe(new Observer[ChangeStreamDocument[Document]] {
-        override def onSubscribe(s: Subscription): Unit = observer.onSubscribe(s)
-        override def onError(e: Throwable): Unit        = observer.onError(e)
-        override def onComplete(): Unit                 = observer.onComplete()
-        override def onNext(event: ChangeStreamDocument[Document]): Unit =
-          observer.onNext(event.asInstanceOf[ChangeStreamDocument[A]])
-      })
+    coll.watch[Document]().subscribe(changeAdapter(observer))
     observer
   }
 
@@ -70,15 +62,18 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     val finalStream = resumeAfter.fold(withFullDoc)(
       token => withFullDoc.resumeAfter(token)
     )
-    finalStream.subscribe(new Observer[ChangeStreamDocument[Document]] {
+    finalStream.subscribe(changeAdapter(observer))
+    observer
+  }
+
+  private[mongodb] def changeAdapter(observer: ChangeObserver[A]): Observer[ChangeStreamDocument[Document]] =
+    new Observer[ChangeStreamDocument[Document]] {
       override def onSubscribe(s: Subscription): Unit = observer.onSubscribe(s)
       override def onError(e: Throwable): Unit        = observer.onError(e)
       override def onComplete(): Unit                 = observer.onComplete()
       override def onNext(event: ChangeStreamDocument[Document]): Unit =
-        observer.onNext(event.asInstanceOf[ChangeStreamDocument[A]])
-    })
-    observer
-  }
+        observer.onRawEvent(event, document => documentToObject(document, decoder))
+    }
 
   def collectionStatus: Observable[CollectionStatus] = {
     provider

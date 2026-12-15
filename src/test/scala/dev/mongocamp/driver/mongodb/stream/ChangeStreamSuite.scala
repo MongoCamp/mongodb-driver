@@ -4,16 +4,21 @@ import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.database.ChangeObserver
+import dev.mongocamp.driver.mongodb.exception.MongoCampDecodingException
+import dev.mongocamp.driver.mongodb.model.Friend
 import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import org.bson.BsonDocument
 import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.changestream.FullDocument
 import org.mongodb.scala.model.Aggregates
 import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.Updates.set
+import org.mongodb.scala.Document
+import org.bson.BsonDocument
+import com.mongodb.client.model.changestream.{ ChangeStreamDocument => JChangeStreamDocument }
+import dev.mongocamp.driver.mongodb.database.ChangeEvent
 
 class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
 
@@ -39,6 +44,56 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
     if (c == 0) logger.warn(s"Skipping stream assertion (requires replica set for event delivery): $msg")
     else assert(c >= 1, msg)
   }
+
+  object FriendDAO extends MongoDAO[Friend](provider, "friends")
+
+  private def fakeEvent(fullDocument: Document): JChangeStreamDocument[Document] =
+    new JChangeStreamDocument[Document](
+      "insert", new BsonDocument(), new BsonDocument(), null, null, fullDocument, null, new BsonDocument(), null, null, null, null, null, null, null
+    )
+
+  test("adapter forwards Document events unchanged") {
+    val received = new AtomicReference[AnyRef]()
+    val observer = ChangeObserver[Document](e => received.set(e))
+    val event    = fakeEvent(Document("name" -> "a"))
+    PersonDocumentDAO.changeAdapter(observer).onNext(event)
+    assert(received.get() eq event)
+  }
+
+  test("typed adapter decodes full document") {
+    val received = new AtomicReference[ChangeEvent[Friend]]()
+    val observer = ChangeObserver.typed[Friend](e => received.set(e))
+    val event    = fakeEvent(Document("id" -> 7L, "name" -> "Anna"))
+    FriendDAO.changeAdapter(observer).onNext(event)
+    assertEquals(received.get().fullDocument, Some(Friend(7L, "Anna")))
+    assert(received.get().raw eq event)
+  }
+
+  test("typed adapter yields None when full document is absent") {
+    val received = new AtomicReference[ChangeEvent[Friend]]()
+    val observer = ChangeObserver.typed[Friend](e => received.set(e))
+    FriendDAO.changeAdapter(observer).onNext(fakeEvent(null))
+    assertEquals(received.get().fullDocument, None)
+  }
+
+  test("typed adapter routes decode failure to error callback") {
+    val received = new AtomicInteger(0)
+    val errors   = new AtomicReference[Throwable]()
+    val observer = ChangeObserver.typed[Friend](_ => received.incrementAndGet(), e => errors.set(e))
+    FriendDAO.changeAdapter(observer).onNext(fakeEvent(Document("id" -> "not-a-number")))
+    assertEquals(received.get(), 0)
+    assert(errors.get().isInstanceOf[MongoCampDecodingException])
+  }
+
+  test("typed observer receives no events after close") {
+    val received = new AtomicInteger(0)
+    val observer = ChangeObserver.typed[Friend](_ => received.incrementAndGet())
+    observer.close()
+    FriendDAO.changeAdapter(observer).onNext(fakeEvent(Document("id" -> 1L, "name" -> "x")))
+    assertEquals(received.get(), 0)
+    assert(observer.isCancelled)
+  }
+
 
   test("closed observer receives no further change events") {
     withChangeStreamSupport {
