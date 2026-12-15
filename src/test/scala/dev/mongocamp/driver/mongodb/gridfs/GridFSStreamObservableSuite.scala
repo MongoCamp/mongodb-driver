@@ -208,4 +208,25 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     assertEquals(observer.buffers.size, count)
     assert(observer.completed)
   }
+
+  test("subscribe, unsubscribe before any request, the eager stream is closed") {
+    val in         = new CloseTrackingInputStream(bytes(16))
+    val observable = GridFSStreamObservable(in, 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    observer.subscription.unsubscribe()
+    assert(in.closed.get())
+  }
+
+  test("isPublishing reflects active subscriptions") {
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val first      = new CollectingObserver
+    val second     = new CollectingObserver
+    observable.subscribe(first)
+    observable.subscribe(second)
+    first.subscription.unsubscribe()
+    assert(observable.isPublishing.get())
+    second.subscription.unsubscribe()
+    assert(!observable.isPublishing.get())
+  }
 }
