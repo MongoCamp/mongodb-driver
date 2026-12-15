@@ -44,7 +44,6 @@ See [Scala Compatibility](https://mongodb-driver.mongocamp.dev/documentation/sca
 
 [Apache 2 License](https://github.com/MongoCamp/mongodb-driver/blob/main/LICENSE).
 
-
 ## Usage
 
 Add following lines to your build.sbt (replace x.x with the actual Version). `%%` selects the `_2.13` or `_3` artifact matching your Scala version.
@@ -83,6 +82,8 @@ mongodb {
   database = "restaurants"
 }
 ```
+
+All examples in this section share one package (`dev.mongocamp.driver.mongodb.demo`): the later snippets use `RestaurantDemoDatabase` from the first one.
 
 Import the database object and execute some find and CRUD functions on the DAO object. The DAO methods return Observables, the helpers `result()`, `resultList()` and `resultOption()` wait for the result ...
 
@@ -150,8 +151,4 @@ sbt +testFull
 JetBrains is supporting this open source project with:
 
 [![Intellij IDEA](http://www.jetbrains.com/img/logos/logo_intellij_idea.png)](http://www.jetbrains.com/idea/)
-
-
-
-
 

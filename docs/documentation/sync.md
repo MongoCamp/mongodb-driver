@@ -26,6 +26,7 @@ The syncer exposes `source` and `target` as `DatabaseProvider`, so you can acces
 
 `sync(collectionName)` runs the operation registered for the collection and returns a `List[MongoSyncResult]`. For an unknown collection name the result contains an empty `MongoSyncResult` for that name.
 `syncAll()` runs all registered operations.
+With `SyncDirection.TwoWay` an operation returns two `MongoSyncResult` entries, one per direction.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/sync/SyncSuite.scala#sync-run{scala}
 
@@ -57,7 +58,7 @@ Defaults are defined in the `reference.conf` of the library:
 
 | Key                                           | Default            | Description                                              |
 |-----------------------------------------------|--------------------|----------------------------------------------------------|
-| `dev.mongocamp.mongodb.sync.maxWait`          | `600`              | Maximum wait time in seconds for the sync operations.    |
+| `dev.mongocamp.mongodb.sync.maxWait`          | `600`              | Maximum wait time in seconds when loading the collections to compare. |
 | `dev.mongocamp.mongodb.sync.syncColumnLastSync`   | `_lastSync`    | Field that stores the time of the last sync.             |
 | `dev.mongocamp.mongodb.sync.syncColumnLastUpdate` | `_lastUpdate`  | Field that stores the time of the last update.           |
 | `dev.mongocamp.mongodb.sync.writeSyncLogOnMaster` | `false`        | Write the sync results to the sync log collection.       |

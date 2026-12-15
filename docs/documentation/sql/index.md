@@ -23,7 +23,7 @@ The driver also supports a [JDBC driver](jdbc-driver.md) to use the SQL queries 
 | `DROP DATABASE` | no | is parsed, but not executed |
 | Subselects | no | |
 
-Every other statement throws a `SqlCommandNotSupportedException`.
+Other statement types throw a `SqlCommandNotSupportedException`.
 
 ## Supported SELECT features
 

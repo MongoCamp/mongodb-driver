@@ -51,6 +51,8 @@ val customServer     = LocalServer.fromPath("unit.test.local.mongo.server")
 The defaults of `ServerConfig` are host `localhost`, port `28018`, server name `local-mongodb-server` and the in-memory backend.
 
 ```scala
+import dev.mongocamp.driver.mongodb.server.{H2BackendConfig, LocalServer, ServerBackend, ServerConfig}
+
 val h2FileServer = LocalServer(
   ServerConfig(
     port = 28028,

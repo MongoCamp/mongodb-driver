@@ -68,35 +68,35 @@ It is used for DatabaseProvider creation.
 
 `database` is required. An empty string counts as not set.
 
-| Key                       | Description                                                                                                                                                                                                  | Default value     |
-|:--------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------|
-| database                  | default database to use (required)                                                                                                                                                                           |                   |
-| host                      |                                                                                                                                                                                                              | 127.0.0.1         |
-| port                      |                                                                                                                                                                                                              | 27017             |
-| userName                  | used for authentication, only applied together with `password`                                                                                                                                              |                   |
-| password                  | used for authentication, only applied together with `userName`                                                                                                                                              |                   |
-| authDatabase              | database used for authentication                                                                                                                                                                             | admin             |
-| applicationName           |                                                                                                                                                                                                              | mongocampdb-app   |
-| replicaSetName            | name of the replica set                                                                                                                                                                                      |                   |
-| serverSelectionTimeoutMS  | how long the driver waits for a suitable server (e.g. a new primary during replica set failover) before giving up. Accepts Typesafe Config duration syntax (`30s`, `"1 minute"`, or a plain number treated as milliseconds) | 30000 ms          |
-| compressors               | list of compressors: `snappy`, `zlib`, `zstd` (unknown values are ignored)                                                                                                                                   | empty             |
-| additionalServerAddresses | list of additional servers as `"host:port"`                                                                                                                                                                  | empty             |
-| pool.maxConnectionIdleTime | maximum idle time of a pooled connection in seconds                                                                                                                                                         | 60                |
-| pool.maxSize              | maximum number of connections                                                                                                                                                                                | 50                |
-| pool.minSize              | minimum number of connections                                                                                                                                                                                | 0                 |
-| pool.maintenanceInitialDelay | initial delay of the pool maintenance                                                                                                                                                                     | 0                 |
+| Key                          | Description                                                                                                                                                                                                                 | Default value   |
+|:-----------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------|
+| database                     | default database to use (required)                                                                                                                                                                                          |                 |
+| host                         |                                                                                                                                                                                                                             | 127.0.0.1       |
+| port                         |                                                                                                                                                                                                                             | 27017           |
+| userName                     | used for authentication, only applied together with `password`                                                                                                                                                              |                 |
+| password                     | used for authentication, only applied together with `userName`                                                                                                                                                              |                 |
+| authDatabase                 | database used for authentication                                                                                                                                                                                            | admin           |
+| applicationName              |                                                                                                                                                                                                                             | mongocampdb-app |
+| replicaSetName               | name of the replica set                                                                                                                                                                                                     |                 |
+| serverSelectionTimeoutMS     | how long the driver waits for a suitable server (e.g. a new primary during replica set failover) before giving up. Accepts Typesafe Config duration syntax (`30s`, `"1 minute"`, or a plain number treated as milliseconds) | 30000 ms        |
+| compressors                  | list of compressors: `snappy`, `zlib`, `zstd` (unknown values are ignored)                                                                                                                                                  | empty           |
+| additionalServerAddresses    | list of additional servers as `"host:port"`                                                                                                                                                                                 | empty           |
+| pool.maxConnectionIdleTime   | maximum idle time of a pooled connection in seconds                                                                                                                                                                         | 60              |
+| pool.maxSize                 | maximum number of connections                                                                                                                                                                                               | 50              |
+| pool.minSize                 | minimum number of connections                                                                                                                                                                                               | 0               |
+| pool.maintenanceInitialDelay | initial delay of the pool maintenance in seconds                                                                                                                                                                            | 0               |
 
 ### Constructor-only parameters
 
 These parameters can only be set when creating `MongoConfig` in code.
 
-| Parameter              | Description                                                         | Default value      |
-|:-----------------------|:--------------------------------------------------------------------|:-------------------|
-| poolOptions            | `MongoPoolOptions`, the code equivalent of the `pool` keys          | MongoPoolOptions() |
-| connectionPoolListener | list of `ConnectionPoolListener`                                    | List.empty         |
-| commandListener        | list of `CommandListener`                                           | List.empty         |
-| customClientSettings   | complete `MongoClientSettings`                                      | None               |
-| serverAddressList      | list of `ServerAddress`, the code equivalent of `additionalServerAddresses` | List.empty |
+| Parameter              | Description                                                                 | Default value      |
+|:-----------------------|:----------------------------------------------------------------------------|:-------------------|
+| poolOptions            | `MongoPoolOptions`, the code equivalent of the `pool` keys                  | MongoPoolOptions() |
+| connectionPoolListener | list of `ConnectionPoolListener`                                            | List.empty         |
+| commandListener        | list of `CommandListener`                                                   | List.empty         |
+| customClientSettings   | complete `MongoClientSettings`                                              | None               |
+| serverAddressList      | list of `ServerAddress`, the code equivalent of `additionalServerAddresses` | List.empty         |
 
 ```scala
 val config = MongoConfig(
