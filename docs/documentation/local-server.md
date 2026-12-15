@@ -44,7 +44,7 @@ val customServer     = LocalServer.fromPath("unit.test.local.mongo.server")
 | `port` | `28018` | Port the server binds to. |
 | `backend` | none | Required for `fromPath`. `memory` or `h2` (case-insensitive), any other value results in `memory`. |
 | `h2.inMemory` | none | Only read if `backend = h2`. `true` for H2 in-memory, `false` for H2 file based. |
-| `h2.path` | none | File path for the H2 file based mode. Without a path a temporary file is used. |
+| `h2.path` | none | File path for the H2 file based mode. Without a path a temporary file is used and removed on `shutdown()`; a configured path is never deleted. |
 
 ### Programmatic setup
 
