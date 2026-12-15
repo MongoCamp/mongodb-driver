@@ -253,7 +253,10 @@ class MongoSqlQueryHolder {
 
   def getKeysFromSelect: List[String] = keysFromSelect.toList
 
-  def selectsField(name: String): Boolean = keysFromSelect.contains(name)
+  def selectsField(name: String): Boolean =
+    keysFromSelect.exists(
+      key => key.equalsIgnoreCase(name) || key.substring(key.lastIndexOf('.') + 1).equalsIgnoreCase(name)
+    )
 
   def hasFunctionCallInSelect: Boolean = keepOneDocument
 
