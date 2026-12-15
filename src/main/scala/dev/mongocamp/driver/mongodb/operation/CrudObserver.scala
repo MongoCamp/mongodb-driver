@@ -1,10 +1,7 @@
 package dev.mongocamp.driver.mongodb.operation
 
 import com.typesafe.scalalogging.LazyLogging
-import dev.mongocamp.driver.mongodb.database.DatabaseProvider
-import dev.mongocamp.driver.mongodb.Converter
 import org.mongodb.scala.bson.conversions.Bson
-import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.result.DeleteResult
 import org.mongodb.scala.result.InsertManyResult
 import org.mongodb.scala.result.InsertOneResult
@@ -22,11 +19,8 @@ trait CrudObserver[A] extends Crud[A] {
   def replaceValue(value: A, observer: Observer[UpdateResult] = new SimpleObserver[UpdateResult]): Unit =
     replaceOne(value).subscribe(observer)
 
-  def deleteValue(value: A, observer: Observer[DeleteResult] = new SimpleObserver[DeleteResult]): Unit = {
-    val oid    = Converter.toDocument(value).get(DatabaseProvider.ObjectIdKey).get
-    val filter = equal(DatabaseProvider.ObjectIdKey, oid)
-    deleteOne(filter).subscribe(observer)
-  }
+  def deleteValue(value: A, observer: Observer[DeleteResult] = new SimpleObserver[DeleteResult]): Unit =
+    deleteOne(value).subscribe(observer)
 
   def deleteValues(filter: Bson, observer: Observer[DeleteResult] = new SimpleObserver[DeleteResult]): Unit =
     deleteMany(filter).subscribe(observer)

@@ -2,11 +2,37 @@ package dev.mongocamp.driver.mongodb.operation
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.model.Person
+import dev.mongocamp.driver.mongodb.MongoDAO
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import dev.mongocamp.driver.mongodb.Sort._
 import dev.mongocamp.driver.MongoImplicits
 
 class SearchSuite extends BasePersonSuite with MongoImplicits {
+
+  private object LimitDao extends MongoDAO[org.mongodb.scala.Document](provider, "search-limit-test")
+
+  test("find with limit Int.MaxValue returns all, limit 2 returns 2, with skip (characterization)") {
+    LimitDao.drop().result()
+    try {
+      LimitDao.insertMany((1 to 5).map(i => org.mongodb.scala.Document("_id" -> i))).result()
+      val byId = org.mongodb.scala.Document("_id" -> 1)
+      assertEquals(LimitDao.find(sort = byId, limit = Int.MaxValue).resultList().size, 5)
+      assertEquals(LimitDao.find(sort = byId, limit = 0).resultList().size, 5)
+      assertEquals(LimitDao.find(sort = byId, limit = 2).resultList().size, 2)
+      assertEquals(LimitDao.find(sort = byId, limit = 2, skip = 1).resultList().size, 2)
+      assertEquals(LimitDao.find(sort = byId, limit = Int.MaxValue, skip = 3).resultList().size, 2)
+      val session = provider.client.startSession().result()
+      try {
+        val d = org.mongodb.scala.Document()
+        assertEquals(LimitDao.find(session, d, byId, d, Int.MaxValue, 0).resultList().size, 5)
+        assertEquals(LimitDao.find(session, d, byId, d, 2, 0).resultList().size, 2)
+        assertEquals(LimitDao.find(session, d, byId, d, 2, 1).resultList().size, 2)
+        assertEquals(LimitDao.find(session, d, byId, d, Int.MaxValue, 3).resultList().size, 2)
+      }
+      finally session.close()
+    }
+    finally LimitDao.drop().result()
+  }
 
   test("support findAll") {
     val findAllResult: List[Person] = PersonDAO.find()
