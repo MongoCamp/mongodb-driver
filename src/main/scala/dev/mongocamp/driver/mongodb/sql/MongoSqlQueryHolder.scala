@@ -148,7 +148,7 @@ class MongoSqlQueryHolder {
     Option(sqlTable).map(_.getFullyQualifiedName.replace(".", CollectionSeparator).replace("'", "").replace("\"", "").replace("`", "")).orNull
   }
 
-  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true): Observable[Document] = {
+  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] = {
     sqlCommandType match {
       case SQLCommandType.Insert =>
         provider
@@ -167,7 +167,9 @@ class MongoSqlQueryHolder {
           )
 
       case SQLCommandType.Select =>
-        val originalObservable = provider.dao(getCollection).findAggregated(aggregatePipeline.toList, allowDiskUsage)
+        // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
+        val pipeline           = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
+        val originalObservable = provider.dao(getCollection).findAggregated(pipeline, allowDiskUsage)
         originalObservable
 
       case SQLCommandType.Update =>
