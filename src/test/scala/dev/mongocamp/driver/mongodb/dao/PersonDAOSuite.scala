@@ -15,6 +15,20 @@ import scala.concurrent.Future
 
 class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
 
+  test("DAO keeps working after provider.closeClient()") {
+    val p = DatabaseProvider(MongoConfig.fromPath("unit.test.mongo"))
+    object Dao extends MongoDAO[Document](p, "dao_reconnect_test")
+    try {
+      Dao.insertOne(Document("a" -> 1)).result()
+      p.closeClient()
+      assertEquals(Dao.count().result(), 1L)
+    }
+    finally {
+      Dao.drop().result()
+      p.closeClient()
+    }
+  }
+
   test("support count") {
     val count: Long = PersonDAO.count()
     assertEquals(count, 200L)

@@ -45,6 +45,8 @@ Simply call Raw on your DAO Object.
 
 ## Base Functions
 
+A DAO resolves its collection from the provider on every call, so it keeps working after `provider.closeClient()`: the next operation transparently uses the new client.
+
 ### Drop
 
 Drop Collection.
