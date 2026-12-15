@@ -43,13 +43,13 @@ def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = 
 The find functions return a `GridFSFindObservable`.
 
 ```scala
-def find(filter: Bson = Document(), sort: Bson = Document(), limit: Int = 0): GridFSFindObservable
+def find(filter: Bson = Document(), sort: Bson = Document(), limit: Int): GridFSFindObservable
 def find(key: String, value: Any): GridFSFindObservable
 def findById(oid: ObjectId): GridFSFindObservable
 def findByMetadataValue(key: String, value: Any): GridFSFindObservable
 ```
 
-`findByMetadataValue` prefixes the key with `metadata.` if it is not already present.
+`findByMetadataValue` prefixes the key with `metadata.` if it does not start with `metadata`.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-find{scala}
 
@@ -92,7 +92,7 @@ A file is deleted by its `ObjectId`.
 def deleteOne(id: ObjectId): Observable[Unit]
 ```
 
-There is no conversion from `String` for the id. To pass a `GridFSFile` where an `ObjectId` is expected, activate the opt-in `MongoImplicits`.
+A `String` id is converted to an `ObjectId` by the implicit from `import dev.mongocamp.driver.mongodb._`. A `GridFSFile` can be passed where an `ObjectId` is expected only with the opt-in `MongoImplicits`.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-rename-delete{scala}
 
