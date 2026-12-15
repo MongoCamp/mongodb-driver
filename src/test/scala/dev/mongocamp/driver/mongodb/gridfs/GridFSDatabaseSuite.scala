@@ -9,6 +9,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.TimeoutException
 import org.bson.types.ObjectId
+import org.mongodb.scala.Document
 import scala.concurrent.duration._
 
 class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
@@ -44,6 +45,29 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
   test("streamObserverResult times out with TimeoutException when no data arrives") {
     val observer = GridFSStreamObserver(new ByteArrayOutputStream())
     intercept[TimeoutException](DownloadFilesDAO.streamObserverResult(observer, 200.millis))
+  }
+
+  object LimitFilesDAO extends GridFSDAO(provider, "limit_chunk_test")
+
+  test("gridfs find respects limit") {
+    val file = File(ImageDAOSourcePath + "scala-logo.png")
+    try {
+      (1 to 3).foreach(_ => LimitFilesDAO.insertOne(file.name, file.newInputStream).result())
+      assertEquals(LimitFilesDAO.find(Document(), Document(), 2).resultList().size, 2)
+      assertEquals(LimitFilesDAO.find(Document(), Document(), 0).resultList().size, 3)
+    }
+    finally LimitFilesDAO.drop().result(60)
+  }
+
+  test("gridfs default chunk size is 256 KiB") {
+    val file = File(ImageDAOSourcePath + "scala-logo.png")
+    try {
+      val oid  = LimitFilesDAO.insertOne(file.name, file.newInputStream).result()
+      assertEquals(LimitFilesDAO.findById(oid).result().getChunkSize, 1024 * 256)
+      val oid2 = LimitFilesDAO.uploadFile(file.name, file).result()
+      assertEquals(LimitFilesDAO.findById(oid2).result().getChunkSize, 1024 * 256)
+    }
+    finally LimitFilesDAO.drop().result(60)
   }
 
   test("find file") {
