@@ -55,6 +55,8 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   private var _sql: String              = null
   private var _lastResultSet: ResultSet = null
   private var _lastUpdateCount: Int     = -1
+  private var _maxRows: Int             = 0
+  private var _fetchSize: Int           = -1
   private lazy val parameters           = mutable.Map[Int, String]()
 
   override def execute(sql: String): Boolean = {
@@ -79,7 +81,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     }
     try {
       val queryHolder = MongoSqlQueryHolder(sql)
-      var response    = queryHolder.run(connection.getDatabaseProvider).results(getQueryTimeout)
+      var response    = queryHolder.run(connection.getDatabaseProvider, maxRows = _maxRows).results(getQueryTimeout)
       if (response.isEmpty && queryHolder.hasFunctionCallInSelect) {
         val emptyDocument = mutable.Map[String, Any]()
         queryHolder.getKeysFromSelect.foreach(
@@ -413,11 +415,16 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def getMaxRows: Int = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    _maxRows
   }
 
   override def setMaxRows(max: Int): Unit = {
     checkClosed()
+    if (max < 0) {
+      throw new SQLException("maxRows must not be negative")
+    }
+    _maxRows = max
   }
 
   override def setEscapeProcessing(enable: Boolean): Unit = {
@@ -469,10 +476,16 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     ResultSet.FETCH_FORWARD
   }
 
-  override def setFetchSize(rows: Int): Unit = {}
+  override def setFetchSize(rows: Int): Unit = {
+    checkClosed()
+    if (rows < 0) {
+      throw new SQLException("fetchSize must not be negative")
+    }
+    _fetchSize = rows
+  }
 
   override def getFetchSize: Int = {
-    -1
+    _fetchSize
   }
 
   override def getResultSetConcurrency: Int = {

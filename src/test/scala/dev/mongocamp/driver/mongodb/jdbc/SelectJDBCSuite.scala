@@ -5,6 +5,43 @@ import scala.collection.mutable.ArrayBuffer
 
 class SelectJDBCSuite extends BaseJdbcSuite {
 
+  private def countRows(rs: ResultSet): Int = {
+    var count = 0
+    while (rs.next()) count += 1
+    count
+  }
+
+  test("setMaxRows limits the result set") {
+    val stmt = connection.createStatement()
+    stmt.setMaxRows(3)
+    assertEquals(countRows(stmt.executeQuery("select * from people")), 3)
+  }
+
+  test("setMaxRows(0) means unlimited") {
+    val stmt = connection.createStatement()
+    stmt.setMaxRows(0)
+    assertEquals(countRows(stmt.executeQuery("select * from people where age < 30")), 99)
+  }
+
+  test("maxRows does not raise an explicit smaller LIMIT") {
+    val stmt = connection.createStatement()
+    stmt.setMaxRows(10)
+    assertEquals(countRows(stmt.executeQuery("select * from people order by id asc limit 2")), 2)
+  }
+
+  test("getMaxRows returns the configured value") {
+    val stmt = connection.createStatement()
+    assertEquals(stmt.getMaxRows, 0)
+    stmt.setMaxRows(7)
+    assertEquals(stmt.getMaxRows, 7)
+  }
+
+  test("getFetchSize returns the configured value") {
+    val stmt = connection.createStatement()
+    stmt.setFetchSize(25)
+    assertEquals(stmt.getFetchSize, 25)
+  }
+
   test("LIKE with prepared statement parameter containing a quote") {
     val insert = connection.createStatement()
     insert.executeUpdate("delete from like_quote_jdbc where name like 'O%'")
