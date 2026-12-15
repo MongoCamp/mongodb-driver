@@ -74,6 +74,22 @@ def bulkWriteMany(values: Seq[A], ordered: Boolean = true): SingleObservable[Bul
 def bulkWriteMany(values: Seq[A], options: BulkWriteOptions): SingleObservable[BulkWriteResult]
 ```
 
+## Import JSON Files
+
+```scala
+def importJsonFile(file: File): SingleObservable[BulkWriteResult]
+def importJsonFile(url: URL): SingleObservable[BulkWriteResult]
+def importJsonFile(uri: URI): SingleObservable[BulkWriteResult]
+```
+
+The file contains one JSON document per line (blank lines are skipped but counted in the reported line number).
+
+- The import is all-or-nothing with respect to parsing: every line is parsed before anything is written. If a line is malformed, nothing is imported and an `IllegalArgumentException` with the line number is thrown (cause: the parse exception).
+- A nonexistent file throws a `FileNotFoundException`.
+- An empty file yields a successful, acknowledged `BulkWriteResult` with 0 inserted documents without a server call.
+- The whole file is read into memory before it is written, so keep the file size in mind for very large imports.
+- A failure of the bulk write on the server (for example a duplicate key) can still leave a partial import, because the write is not wrapped in a transaction.
+
 ## Transaction Overloads
 
 Every write method also accepts a `ClientSession` as the last argument so it can participate in a `withTransaction` block. See [Transactions](../database/transactions.md) for full details.
