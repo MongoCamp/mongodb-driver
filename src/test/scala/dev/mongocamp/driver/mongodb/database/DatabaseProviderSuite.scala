@@ -5,7 +5,11 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.mongodb.scala.documentToUntypedDocument
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.mongodb.scala.Document
+import org.mongodb.scala.MongoClient
 
 class DatabaseProviderSuite extends BasePersonSuite {
 
@@ -69,6 +73,88 @@ class DatabaseProviderSuite extends BasePersonSuite {
   test("must evaluate topologyType") {
     val topologyType: TopologyType.TopologyType = provider.topologyType().result()
     assertEquals(topologyType, TopologyType.Standalone)
+  }
+
+  private class CountingProvider extends DatabaseProvider(MongoConfig("counting_provider_test")) {
+    val created                                      = new AtomicInteger(0)
+    val clients: java.util.concurrent.ConcurrentLinkedQueue[MongoClient] = new java.util.concurrent.ConcurrentLinkedQueue[MongoClient]()
+    override protected def createClient(): MongoClient = {
+      created.incrementAndGet()
+      Thread.sleep(20)
+      val c = super.createClient()
+      clients.add(c)
+      c
+    }
+    def closeAll(): Unit = {
+      closeClient()
+      clients.forEach(_.close())
+    }
+  }
+
+  test("concurrent client access creates exactly one MongoClient") {
+    val p = new CountingProvider
+    try {
+      val threads = 16
+      val ready   = new CountDownLatch(threads)
+      val start   = new CountDownLatch(1)
+      val seen    = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+      val workers = (1 to threads).map {
+        _ =>
+          val t = new Thread(new Runnable {
+            override def run(): Unit = {
+              ready.countDown()
+              start.await()
+              seen.add(System.identityHashCode(p.client))
+            }
+          })
+          t.start()
+          t
+      }
+      assert(ready.await(10, TimeUnit.SECONDS))
+      start.countDown()
+      workers.foreach((w: Thread) => w.join(10000))
+      assert(workers.forall((w: Thread) => !w.isAlive))
+      assertEquals(p.created.get(), 1)
+      assertEquals(seen.size(), threads)
+    }
+    finally p.closeAll()
+  }
+
+  test("closeClient on a provider that never created a client does not create one") {
+    val p = new CountingProvider
+    p.closeClient()
+    assertEquals(p.created.get(), 0)
+    assert(p.isClosed)
+  }
+
+  test("provider can be used again after closeClient (characterization)") {
+    val p = new CountingProvider
+    try {
+      p.client
+      p.closeClient()
+      assert(p.isClosed)
+      p.client
+      assertEquals(p.created.get(), 2)
+    }
+    finally p.closeAll()
+  }
+
+  test("concurrent dao() calls return one stable instance (characterization)") {
+    val p = new CountingProvider
+    try {
+      val results = new java.util.concurrent.ConcurrentLinkedQueue[AnyRef]()
+      val workers = (1 to 8).map {
+        _ =>
+          val t = new Thread(new Runnable {
+            override def run(): Unit = results.add(p.dao("x"))
+          })
+          t.start()
+          t
+      }
+      workers.foreach((w: Thread) => w.join(10000))
+      assertEquals(results.toArray.map(System.identityHashCode).toSet.size, 1)
+    }
+    finally p.closeAll()
   }
 
 }
