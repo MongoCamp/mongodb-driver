@@ -5,7 +5,11 @@ import dev.mongocamp.driver.mongodb.relation.RelationCache._
 import dev.mongocamp.driver.mongodb.MongoDAO
 
 abstract class Relationship {
-  val id: String = hashCode().toString
+  def dao: MongoDAO[_]
+
+  def daoKey: String
+
+  lazy val id: String = "%s:%s:%s".format(dao.databaseName, dao.name, daoKey)
 
   def removeFromCache(value: Any): Unit = {
     val key = "%s_%s".format(id, value)
