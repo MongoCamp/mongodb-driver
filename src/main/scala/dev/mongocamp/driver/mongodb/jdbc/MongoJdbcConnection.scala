@@ -74,8 +74,10 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   }
 
   override def close(): Unit = {
-    super.close()
-    databaseProvider.client.close()
+    if (!isClosed) {
+      super.close()
+      databaseProvider.client.close()
+    }
   }
 
   override def getMetaData: DatabaseMetaData = new MongoDatabaseMetaData(this)
