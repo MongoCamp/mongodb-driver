@@ -24,7 +24,7 @@ Additional settings are passed as `java.util.Properties`.
 | `user` | user name | |
 | `password` | password | |
 | `auth_database` | database used for authentication | `admin` |
-| `appName` | application name sent to the server | |
+| `appName` | application name sent to the server (URL option `appName` wins) | `mongocampdb-app` |
 | `database` | database to use | `admin` |
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/jdbc/JdbcPropertiesSuite.scala#jdbc-properties
@@ -38,7 +38,7 @@ The most default sql statements are supported, but because the difference betwee
 :::
 
 ### Connection URL
-The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, so its options are applied: `tls`, `authSource`, `replicaSet`, timeouts such as `serverSelectionTimeoutMS`, credentials in the URL (`jdbc:mongodb://user:password@host:27017/db`) and `mongodb+srv://` hosts. The `user` and `password` properties are only used when the URL contains no credentials.
+The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, so its options are applied: `tls`, `authSource`, `replicaSet`, timeouts such as `serverSelectionTimeoutMS`, credentials in the URL (`jdbc:mongodb://user:password@host:27017/db`) and `mongodb+srv://` hosts. The `user` and `password` properties (both required) are only used when the URL contains no credentials. For those credentials the authentication database is the URL option `authSource`, then the `auth_database` property, then `admin`. Without pool options in the URL the library defaults apply (max pool size 50, max idle time 60s); the `appName` URL option wins over the `appName` property (default `mongocampdb-app`).
 
 ### Prepared Statements
 Parameters set with `setString` or `setObject(String)` are escaped as SQL string literals (a single quote is written as two single quotes), so a value can never end the literal and change the statement. A `?` inside a string literal, a quoted identifier or a comment (`--`, `/* */`) is not treated as a placeholder, and a `?` inside a bound value is not substituted again.

@@ -193,8 +193,52 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(connection.isClosed, true)
   }
 
-  private def settingsOf(url: String, props: Properties = new Properties()) =
-    new MongoJdbcDriver().connect(url, props).asInstanceOf[MongoJdbcConnection].getDatabaseProvider.config.clientSettings
+  private def withConfig[T](url: String, props: Properties = new Properties())(f: dev.mongocamp.driver.mongodb.database.MongoConfig => T): T = {
+    val c = new MongoJdbcDriver().connect(url, props)
+    try f(c.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.config)
+    finally c.close()
+  }
+
+  private def settingsOf(url: String, props: Properties = new Properties()) = withConfig(url, props)(_.clientSettings)
+
+  private def credProps(user: String, password: Option[String], authDb: Option[String] = None): Properties = {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser, user)
+    password.foreach(props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword, _))
+    authDb.foreach(props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthDatabase, _))
+    props
+  }
+
+  test("ApplicationName property and default application name are kept") {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.ApplicationName, "my-app")
+    assertEquals(settingsOf("jdbc:mongodb://localhost:27017/db", props).getApplicationName, "my-app")
+    assertEquals(settingsOf("jdbc:mongodb://localhost:27017/db").getApplicationName, "mongocampdb-app")
+    assertEquals(settingsOf("jdbc:mongodb://localhost:27017/db?appName=urlApp", props).getApplicationName, "urlApp")
+  }
+
+  test("URL authSource applies to credentials from properties, then authDatabase property, then admin") {
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db?authSource=authdb", credProps("u", Some("p"), Some("propdb"))).getCredential.getSource, "authdb")
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db?AUTHSOURCE=authdb", credProps("u", Some("p"))).getCredential.getSource, "authdb")
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", Some("p"), Some("propdb"))).getCredential.getSource, "propdb")
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", Some("p"))).getCredential.getSource, "admin")
+  }
+
+  test("user property without password creates no credential") {
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", None)).getCredential, null)
+  }
+
+  test("pool defaults are kept unless URL overrides them") {
+    val defaults = settingsOf("jdbc:mongodb://localhost/db").getConnectionPoolSettings
+    assertEquals(defaults.getMaxSize, 50)
+    assertEquals(defaults.getMinSize, 0)
+    assertEquals(defaults.getMaxConnectionIdleTime(java.util.concurrent.TimeUnit.SECONDS), 60L)
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db?maxPoolSize=7").getConnectionPoolSettings.getMaxSize, 7)
+  }
+
+  test("user name from URL credentials is exposed in the config") {
+    assertEquals(withConfig("jdbc:mongodb://u:p@localhost/db")(_.userName), Some("u"))
+  }
 
   test("connect applies tls, authSource, replicaSet and credentials from URL") {
     val s = settingsOf("jdbc:mongodb://u:p%40ss@localhost:27017/db?tls=true&authSource=authdb&replicaSet=rs0")

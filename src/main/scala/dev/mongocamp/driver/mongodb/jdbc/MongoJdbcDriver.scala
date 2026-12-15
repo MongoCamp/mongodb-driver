@@ -4,7 +4,9 @@ import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.BuildInfo
+import com.mongodb.connection.ConnectionPoolSettings
 import java.sql.Connection
+import java.util.concurrent.TimeUnit
 import java.sql.DriverPropertyInfo
 import java.util.logging.Logger
 import java.util.Properties
@@ -37,9 +39,31 @@ class MongoJdbcDriver extends java.sql.Driver {
 
     val hostList: List[ServerAddress] = connectionString.getHosts.asScala.toList.map(MongoConfig.extractServerAddressFromString)
 
-    val settingsBuilder = MongoClientSettings.builder().applyConnectionString(connectionString)
-    if (connectionString.getCredential == null) {
-      username.foreach(user => settingsBuilder.credential(MongoCredential.createCredential(user, authDb, password.getOrElse("").toCharArray)))
+    val urlAuthSource = MongoJdbcDriver.queryOption(connectionUrl, "authSource").filter(_.trim.nonEmpty)
+    val effectiveAuthDb = urlAuthSource.getOrElse(authDb)
+    val appName = Option(connectionString.getApplicationName).filter(_.trim.nonEmpty)
+      .orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.ApplicationName)).filter(_.trim.nonEmpty))
+      .getOrElse(MongoConfig.DefaultApplicationName)
+
+    // library pool defaults first, so options from the URL (maxPoolSize, ...) win in applyConnectionString
+    val settingsBuilder = MongoClientSettings
+      .builder()
+      .applyToConnectionPoolSettings(
+        (b: ConnectionPoolSettings.Builder) =>
+          b.maxConnectionIdleTime(MongoConfig.DefaultPoolMaxConnectionIdleTime.toLong, TimeUnit.SECONDS)
+            .maxSize(MongoConfig.DefaultPoolMaxSize)
+            .minSize(MongoConfig.DefaultPoolMinSize)
+            .maintenanceInitialDelay(MongoConfig.DefaultPoolMaintenanceInitialDelay.toLong, TimeUnit.SECONDS)
+      )
+      .applyConnectionString(connectionString)
+    if (connectionString.getApplicationName == null) {
+      settingsBuilder.applicationName(appName)
+    }
+    val urlCredential = Option(connectionString.getCredential)
+    if (urlCredential.isEmpty) {
+      for (user <- username; pw <- password) {
+        settingsBuilder.credential(MongoCredential.createCredential(user, effectiveAuthDb, pw.toCharArray))
+      }
     }
 
     val provider = DatabaseProvider(
@@ -47,10 +71,10 @@ class MongoJdbcDriver extends java.sql.Driver {
         database,
         hostList.headOption.map(_.getHost).getOrElse(MongoConfig.DefaultHost),
         hostList.headOption.map(_.getPort).getOrElse(MongoConfig.DefaultPort),
-        Option(connectionString.getApplicationName).filter(_.trim.nonEmpty).getOrElse(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.ApplicationName)),
-        username,
-        password,
-        authDb,
+        appName,
+        urlCredential.map(_.getUserName).orElse(username),
+        if (urlCredential.isDefined) None else password,
+        effectiveAuthDb,
         serverAddressList = hostList,
         customClientSettings = Some(settingsBuilder.build())
       )
@@ -72,4 +96,18 @@ class MongoJdbcDriver extends java.sql.Driver {
   override def jdbcCompliant(): Boolean = true
 
   override def getParentLogger: Logger = null
+}
+
+object MongoJdbcDriver {
+  private[jdbc] def queryOption(url: String, key: String): Option[String] = {
+    val idx = url.indexOf('?')
+    if (idx < 0) None
+    else
+      url.substring(idx + 1).split('&').toList.flatMap { kv =>
+        kv.split("=", 2) match {
+          case Array(k, v) if k.equalsIgnoreCase(key) => Some(java.net.URLDecoder.decode(v, "UTF-8"))
+          case _                                      => None
+        }
+      }.headOption
+  }
 }
