@@ -14,19 +14,10 @@ Furthermore, if your files are all smaller than the 16 MB BSON Document Size lim
 
 ## Usage
 
-A [MongoDatabase](http://mongodb.github.io/mongo-scala-driver/2.3/scaladoc/org/mongodb/scala/MongoDatabase.html) and a bucket name is needed.
+A `DatabaseProvider` and a bucket name are required. There is no default bucket name.
+
+The files of a bucket are stored in the collections `<bucket>.files` and `<bucket>.chunks`.
 
 ### Create DAO
 
-```scala
-/**
-* use bucket name fs
-*/
-object ImageFilesDAO extends GridFSDAO(database)
-
-/**
-* use bucket name images
-*/
-object ImageFilesDAO extends GridFSDAO(database, "images")
-
-```
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/test/TestDatabase.scala#gridfs-dao{scala}

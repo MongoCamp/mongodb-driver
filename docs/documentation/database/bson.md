@@ -46,6 +46,14 @@ val document = Converter.toDocument(Base())
 // )
 ```
 
+## Document extensions
+
+The package import `dev.mongocamp.driver.mongodb._` adds helper methods to `Document`, for example
+`asPlainMap`, `asPlainJson`, `getValueOption`, `getValue`, `getStringValue`, `getLongValue`, `getIntValue`,
+`getDoubleValue` and `getDateValue`.
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/database/DocumentExtensionsSuite.scala#document-extensions
+
 ## Plugins
 
 ### Example
