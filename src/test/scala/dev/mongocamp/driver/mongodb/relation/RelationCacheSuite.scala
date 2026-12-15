@@ -1,0 +1,83 @@
+package dev.mongocamp.driver.mongodb.relation
+
+import com.github.benmanes.caffeine.cache.Ticker
+import dev.mongocamp.driver.mongodb.test.TestDatabase.PersonDAO
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import scala.concurrent.duration._
+
+class RelationCacheSuite extends munit.FunSuite {
+
+  private val sameThread: java.util.concurrent.Executor = new java.util.concurrent.Executor {
+    override def execute(command: Runnable): Unit = command.run()
+  }
+
+  test("cache size stays bounded by maxEntries") {
+    val cache = new BoundedTtlRelationCache(2, executor = sameThread)
+    (1 to 50).foreach(i => cache.addCachedValue("k" + i, "v" + i))
+    cache.cleanUp()
+    assert(cache.estimatedSize <= 2L, cache.estimatedSize)
+  }
+
+  test("entries expire after ttl") {
+    var now    = 0L
+    val ticker = new Ticker { override def read(): Long = now }
+    val cache  = new BoundedTtlRelationCache(10, 1.second, ticker, sameThread)
+    cache.addCachedValue("a", "va")
+    assert(cache.hasCachedValue("a"))
+    now += 2.seconds.toNanos
+    assert(!cache.hasCachedValue("a"))
+    assertEquals(cache.getCachedValueOption[String]("a"), None)
+  }
+
+  test("concurrent put/get does not corrupt the cache") {
+    val maxEntries = 100L
+    val cache      = new BoundedTtlRelationCache(maxEntries)
+    val pool       = Executors.newFixedThreadPool(8)
+    val errors     = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+    (1 to 8).foreach {
+      t =>
+        pool.submit(new Runnable {
+          override def run(): Unit =
+            try
+              (1 to 10000).foreach {
+                i =>
+                  val key = "k" + ((i * t) % 500)
+                  cache.addCachedValue(key, key)
+                  cache.getCachedValueOption[String](key).foreach(v => assertEquals(v, key))
+                  if (i % 7 == 0) cache.removeCachedValue(key)
+              }
+            catch { case e: Throwable => errors.add(e) }
+        })
+    }
+    pool.shutdown()
+    assert(pool.awaitTermination(60, TimeUnit.SECONDS))
+    assert(errors.isEmpty, errors.peek())
+    cache.cleanUp()
+    assert(cache.estimatedSize <= maxEntries)
+  }
+
+  test("relationship id is stable and independent of hashCode") {
+    val a = OneToOneRelationship(PersonDAO, "k")
+    val b = OneToOneRelationship(PersonDAO, "k")
+    assertEquals(a.id, b.id)
+    assertEquals(a.id, "%s:%s:%s".format(PersonDAO.databaseName, PersonDAO.name, "k"))
+    assertNotEquals(a.id, OneToOneRelationship(PersonDAO, "other").id)
+  }
+
+  test("useCache defaults to false") {
+    assertEquals(OneToOneRelationship(PersonDAO, "id").useCache, false)
+    assertEquals(OneToManyRelationship(PersonDAO, "id").useCache, false)
+  }
+
+  test("getCachedValueOption returns None for missing key") {
+    val cache = new BoundedTtlRelationCache(10, executor = sameThread)
+    assertEquals(cache.getCachedValueOption[String]("missing"), None)
+    cache.addCachedValue("x", "y")
+    assertEquals(cache.getCachedValueOption[String]("x"), Some("y"))
+  }
+
+  test("default relation cache is bounded") {
+    assert(RelationCache.relationCaching.isInstanceOf[BoundedTtlRelationCache])
+  }
+}

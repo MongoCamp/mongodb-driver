@@ -39,8 +39,8 @@ object RelationDemoDatabase {
 
   // #region user_dao
   object UserDAO extends MongoDAO[User](provider, "user") {
-    lazy val loginRelation: OneToOneRelationship[Login]           = OneToOneRelationship(LoginDAO, "id")
-    lazy val friendsRelation: OneToManyRelationship[SimplePerson] = OneToManyRelationship(SimplePersonDAO, "userId")
+    lazy val loginRelation: OneToOneRelationship[Login]           = OneToOneRelationship(LoginDAO, "id", useCache = true)
+    lazy val friendsRelation: OneToManyRelationship[SimplePerson] = OneToManyRelationship(SimplePersonDAO, "userId", useCache = true)
   }
   // #endregion user_dao
 
