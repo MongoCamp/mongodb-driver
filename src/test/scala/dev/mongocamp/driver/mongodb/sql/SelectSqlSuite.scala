@@ -9,6 +9,51 @@ import org.mongodb.scala.documentToUntypedDocument
 
 class SelectSqlSuite extends BasePersonSuite {
 
+  private def likeCount(sql: String): Int = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().size
+
+  test("LIKE matches with percent wildcard") {
+    assertEquals(likeCount("select * from people where name like 'Massey%'"), 1)
+  }
+
+  test("LIKE is anchored") {
+    assertEquals(likeCount("select * from people where name like 'Sears'"), 0)
+    assertEquals(likeCount("select * from people where name like '%Sears'"), 1)
+  }
+
+  test("LIKE underscore matches exactly one char") {
+    assertEquals(likeCount("select * from people where name like 'Mass_y Sears'"), 1)
+    assertEquals(likeCount("select * from people where name like 'Mass__y Sears'"), 0)
+  }
+
+  test("LIKE escapes regex metacharacters") {
+    assertEquals(likeCount("select * from people where name like '%.%'"), 0)
+    assertEquals(likeCount("select * from people where name like '(a|b)%'"), 0)
+  }
+
+  test("NOT LIKE") {
+    val total = likeCount("select * from people")
+    assertEquals(likeCount("select * from people where name not like 'Massey%'"), total - 1)
+  }
+
+  test("LIKE with many percent signs completes quickly (no ReDoS)") {
+    val start = System.currentTimeMillis()
+    assertEquals(likeCount("select * from people where name like '%%%%%%%%%%%%%%%%%%%%x'"), 0)
+    assert(System.currentTimeMillis() - start < 2000)
+  }
+
+  test("likeToRegex collapses percent runs, maps underscore and escapes the rest") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%%_.b"), "^a.*.\\.b$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("O'Neil%"), "^O'Neil.*$")
+  }
+
+  test("LIKE uses the unescaped literal (doubled quote)") {
+    TestDatabase.provider.dao("like-quote-test").drop().resultList()
+    MongoSqlQueryHolder("insert into `like-quote-test` (name) values ('O''Neil Jr')").run(TestDatabase.provider).resultList()
+    assertEquals(likeCount("select * from `like-quote-test` where name like 'O''Neil%'"), 1)
+    assertEquals(likeCount("select * from `like-quote-test` where name like 'O''Nei_ Jr'"), 1)
+    TestDatabase.provider.dao("like-quote-test").drop().resultList()
+  }
+
   test("simple sql") {
     // #region initialize-query-holder
     val queryConverter = MongoSqlQueryHolder("select id, guid, name, age, balance from people where age < 30 order by id asc")

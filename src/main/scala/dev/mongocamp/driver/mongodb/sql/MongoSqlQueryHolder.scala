@@ -5,6 +5,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
+import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import dev.mongocamp.driver.mongodb.sql.SQLCommandType.SQLCommandType
 import java.sql.SQLException
 import java.time.LocalDate
@@ -363,7 +364,11 @@ class MongoSqlQueryHolder {
           val functionName = if (e.isNot) "$nin" else "$in"
           queryMap.put(e.getLeftExpression.toString, Map(functionName -> value))
         case e: LikeExpression =>
-          val value = Map("$regex" -> e.getRightExpression.toString.replace("%", "(.*?)"), "$options" -> "i")
+          val pattern = e.getRightExpression match {
+            case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
+            case _                                           => throw new IllegalArgumentException("LIKE requires a string literal")
+          }
+          val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern), "$options" -> "i")
           if (e.isNot) {
             queryMap.put(e.getLeftExpression.toString, Map("$not" -> value))
           }
@@ -866,6 +871,22 @@ class MongoSqlQueryHolder {
 }
 
 object MongoSqlQueryHolder {
+
+  // SQL LIKE: consecutive % collapse to one .* (avoids catastrophic backtracking), _ matches one char, everything else is literal
+  private[sql] def likeToRegex(pattern: String): String = {
+    val builder = new StringBuilder("^")
+    var previousWasPercent = false
+    pattern.foreach {
+      case '%' =>
+        if (!previousWasPercent) builder.append(".*")
+        previousWasPercent = true
+      case c =>
+        previousWasPercent = false
+        builder.append(if (c == '_') "." else RegexEscape.literal(c))
+    }
+    builder.append("$").toString
+  }
+
 
   def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = {
     try {

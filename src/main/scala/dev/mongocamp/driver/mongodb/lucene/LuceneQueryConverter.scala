@@ -3,6 +3,7 @@ package dev.mongocamp.driver.mongodb.lucene
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.exception.NotSupportedException
+import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -213,8 +214,6 @@ object LuceneQueryConverter extends LazyLogging {
     Map("$regex" -> pattern, "$options" -> options)
   }
 
-  private val regexMetaChars = "\\.[]{}()+-|^$/*?"
-
   private val escapeChar = '\\'
 
   // the wildcard value has to match the whole value like in lucene, the search is case-insensitive and . matches line breaks
@@ -222,9 +221,7 @@ object LuceneQueryConverter extends LazyLogging {
 
   private def wildcardRegexQuery(value: String): Map[String, String] = anchoredRegexQuery(wildcardToRegex(value))
 
-  private def literalToRegex(value: String): String = value.map(literalCharToRegex).mkString
-
-  private def literalCharToRegex(c: Char): String = if (regexMetaChars.contains(c)) s"\\$c" else c.toString
+  private def literalToRegex(value: String): String = RegexEscape.literal(value)
 
   private def wildcardTokens(value: String): List[Either[Char, Char]] = {
     val tokens = ArrayBuffer[Either[Char, Char]]()
@@ -254,7 +251,7 @@ object LuceneQueryConverter extends LazyLogging {
     wildcardTokens(value).map {
       case Left('*') => "(.*?)"
       case Left('?') => "."
-      case token     => literalCharToRegex(token.merge)
+      case token     => RegexEscape.literal(token.merge)
     }.mkString
   }
 
