@@ -1,6 +1,8 @@
 package dev.mongocamp.driver.mongodb.database
 
 import munit.FunSuite
+import org.mongodb.scala.ConnectionString
+import org.mongodb.scala.MongoClientSettings
 import scala.concurrent.duration.FiniteDuration
 import scala.concurrent.duration.SECONDS
 
@@ -72,5 +74,41 @@ class MongoConfigSuite extends FunSuite {
     assert(!config.toString.contains("s3cret-pw"))
     assert(config.toString.contains("user"))
     assertEquals(config.copy(host = "h").password, Some("s3cret-pw"))
+  }
+
+  test("tls is disabled by default") {
+    assert(!MongoConfig("db").clientSettings.getSslSettings.isEnabled)
+  }
+
+  test("tls can be enabled") {
+    assert(MongoConfig("db", tls = true).clientSettings.getSslSettings.isEnabled)
+  }
+
+  test("tlsAllowInvalidHostnames is applied") {
+    assert(MongoConfig("db", tls = true, tlsAllowInvalidHostnames = true).clientSettings.getSslSettings.isInvalidHostNameAllowed)
+  }
+
+  test("tlsAllowInvalidHostnames has no effect without tls") {
+    val ssl = MongoConfig("db", tlsAllowInvalidHostnames = true).clientSettings.getSslSettings
+    assert(!ssl.isEnabled)
+    assert(!ssl.isInvalidHostNameAllowed)
+  }
+
+  test("tls from a connection string is not weakened by the default tls flag") {
+    val custom = MongoClientSettings.builder().applyConnectionString(new ConnectionString("mongodb://localhost/?tls=true")).build()
+    val config = MongoConfig("db", customClientSettings = Some(custom))
+    assert(config.tls == false)
+    assert(config.clientSettings.getSslSettings.isEnabled)
+  }
+
+  test("fromPath reads tls keys") {
+    val config = MongoConfig.fromPath("config.test.tls.mongo")
+    assert(config.tls)
+    assert(config.tlsAllowInvalidHostnames)
+    assert(config.clientSettings.getSslSettings.isEnabled)
+    assert(config.clientSettings.getSslSettings.isInvalidHostNameAllowed)
+    val plain = MongoConfig.fromPath("config.test.mongo")
+    assert(!plain.tls)
+    assert(!plain.tlsAllowInvalidHostnames)
   }
 }
