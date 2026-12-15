@@ -1,7 +1,7 @@
 package dev.mongocamp.driver.mongodb.database
 
 import com.mongodb.client.model.TimeSeriesGranularity
-import com.typesafe.scalalogging.LazyLogging
+import com.typesafe.scalalogging.Logger
 import dev.mongocamp.driver.mongodb._
 import java.util.concurrent.TimeUnit
 import org.bson.BsonDocument
@@ -20,7 +20,9 @@ import scala.concurrent.duration._
 import scala.concurrent.Await
 import scala.concurrent.Promise
 
-class DatabaseProvider(val config: MongoConfig) extends Serializable with LazyLogging {
+class DatabaseProvider(val config: MongoConfig) extends Serializable {
+  @transient private lazy val providerLogger = Logger(classOf[DatabaseProvider])
+
   private val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
   private val cachedMongoDAOMap = new TrieMap[String, MongoDAO[Document]]()
   @volatile private var cachedClient: Option[MongoClient] = None
@@ -93,7 +95,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable with LazyLo
           dao(collectionName).compact.result(maxWaitPerCollection)
         catch {
           case e: MongoCommandException =>
-            logger.warn(s"compact of collection '$collectionName' in database '$databaseName' failed: ${e.getMessage}")
+            providerLogger.debug(s"compact of collection '$collectionName' in database '$databaseName' failed: ${e.getMessage}")
             None
         }
       }
@@ -109,7 +111,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable with LazyLo
   }
 
   def database(databaseName: String = DefaultDatabaseName): MongoDatabase = {
-    cachedDatabaseMap.getOrElseUpdate(databaseName, client.getDatabase(databaseName))
+    cachedDatabaseMap.getOrElse(databaseName, synchronized(cachedDatabaseMap.getOrElseUpdate(databaseName, client.getDatabase(databaseName))))
   }
 
   def withTransaction[T](block: ClientSession => T): T = {
@@ -271,7 +273,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable with LazyLo
   }
 
   def dao(collectionName: String): MongoDAO[Document] = {
-    cachedMongoDAOMap.getOrElseUpdate(collectionName, DocumentDao(this, collectionName))
+    cachedMongoDAOMap.getOrElse(collectionName, synchronized(cachedMongoDAOMap.getOrElseUpdate(collectionName, DocumentDao(this, collectionName))))
   }
 
   def cachedDatabaseNames(): List[String] = cachedDatabaseMap.keys.toList
