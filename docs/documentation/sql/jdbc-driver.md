@@ -37,5 +37,8 @@ The driver can be used to migrate your database with Liquibase, see `LiquibaseJd
 The most default sql statements are supported, but because the difference between MongoDb and SQL the driver can't support SQL statements with subselects. 
 :::
 
+### Connection URL
+The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, so its options are applied: `tls`, `authSource`, `replicaSet`, timeouts such as `serverSelectionTimeoutMS`, credentials in the URL (`jdbc:mongodb://user:password@host:27017/db`) and `mongodb+srv://` hosts. The `user` and `password` properties are only used when the URL contains no credentials.
+
 ### Prepared Statements
 Parameters set with `setString` or `setObject(String)` are escaped as SQL string literals (a single quote is written as two single quotes), so a value can never end the literal and change the statement. A `?` inside a string literal, a quoted identifier or a comment (`--`, `/* */`) is not treated as a placeholder, and a `?` inside a bound value is not substituted again.

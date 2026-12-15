@@ -192,4 +192,50 @@ class ConnectionSuite extends BaseJdbcSuite {
     connection.close()
     assertEquals(connection.isClosed, true)
   }
+
+  private def settingsOf(url: String, props: Properties = new Properties()) =
+    new MongoJdbcDriver().connect(url, props).asInstanceOf[MongoJdbcConnection].getDatabaseProvider.config.clientSettings
+
+  test("connect applies tls, authSource, replicaSet and credentials from URL") {
+    val s = settingsOf("jdbc:mongodb://u:p%40ss@localhost:27017/db?tls=true&authSource=authdb&replicaSet=rs0")
+    assert(s.getSslSettings.isEnabled)
+    assertEquals(s.getCredential.getSource, "authdb")
+    assertEquals(s.getCredential.getUserName, "u")
+    assertEquals(new String(s.getCredential.getPassword), "p@ss")
+    assertEquals(s.getClusterSettings.getRequiredReplicaSetName, "rs0")
+  }
+
+  test("properties user/password are used when URL has no credentials") {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser, "propUser")
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword, "propPw")
+    val s = settingsOf("jdbc:mongodb://localhost:27017/db", props)
+    assertEquals(s.getCredential.getUserName, "propUser")
+    assertEquals(new String(s.getCredential.getPassword), "propPw")
+  }
+
+  test("URL credentials take precedence over properties") {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser, "propUser")
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword, "propPw")
+    assertEquals(settingsOf("jdbc:mongodb://u:p@localhost:27017/db", props).getCredential.getUserName, "u")
+  }
+
+  test("connection without tls option stays plain") {
+    val s = settingsOf("jdbc:mongodb://localhost:27017/db")
+    assert(!s.getSslSettings.isEnabled)
+    assertEquals(s.getCredential, null)
+  }
+
+  test("URL timeouts are applied") {
+    val s = settingsOf("jdbc:mongodb://localhost:27017/db?serverSelectionTimeoutMS=1234&retryWrites=false")
+    assertEquals(s.getClusterSettings.getServerSelectionTimeout(java.util.concurrent.TimeUnit.MILLISECONDS), 1234L)
+    assertEquals(s.getRetryWrites, false)
+  }
+
+  test("mongodb+srv URL is accepted") {
+    val d = new MongoJdbcDriver()
+    assert(d.acceptsURL("jdbc:mongodb+srv://cluster.example.com/db"))
+    assert(d.acceptsURL("mongodb+srv://cluster.example.com/db"))
+  }
 }
