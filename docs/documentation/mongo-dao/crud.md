@@ -88,6 +88,7 @@ The file contains one JSON document per line (blank lines are skipped but counte
 
 - The import is all-or-nothing with respect to parsing: every line is parsed before anything is written. If a line is malformed, nothing is imported and an `IllegalArgumentException` with the line number is thrown (cause: the parse exception).
 - A nonexistent file throws a `FileNotFoundException`.
+- `importJsonFile(url)` and `importJsonFile(uri)` also accept `http(s):` and `jar:` URLs. Non-`file:` content is copied to a temporary file that is deleted after the import, even if the import fails.
 - An empty file yields a successful, acknowledged `BulkWriteResult` with 0 inserted documents without a server call.
 - The whole file is read into memory before it is written, so keep the file size in mind for very large imports.
 - A failure of the bulk write on the server (for example a duplicate key) can still leave a partial import, because the write is not wrapped in a transaction.

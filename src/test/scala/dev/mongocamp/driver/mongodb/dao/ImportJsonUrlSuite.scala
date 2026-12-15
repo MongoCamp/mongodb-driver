@@ -115,4 +115,35 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     missing.delete()
     intercept[java.io.FileNotFoundException](allOrNothingDao.importJsonFile(missing))
   }
+
+  private def importTempFiles(): Set[String] = {
+    val dir = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"))
+    val ds  = java.nio.file.Files.newDirectoryStream(dir, "mongodb-driver-import*")
+    try {
+      val it = ds.iterator()
+      Iterator.continually(it).takeWhile(_.hasNext).map(_.next().getFileName.toString).toSet
+    }
+    finally ds.close()
+  }
+
+  test("importJsonFile(url) removes the temp file even if the import fails") {
+    val server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("localhost", 0), 0)
+    server.createContext(
+      "/bad.json",
+      exchange => {
+        val bytes = "{ \"name\" : ".getBytes("UTF-8")
+        exchange.sendResponseHeaders(200, bytes.length.toLong)
+        exchange.getResponseBody.write(bytes)
+        exchange.close()
+      }
+    )
+    server.start()
+    try {
+      val before = importTempFiles()
+      val port   = server.getAddress.getPort
+      intercept[IllegalArgumentException](allOrNothingDao.importJsonFile(new java.net.URL(s"http://localhost:$port/bad.json")))
+      assertEquals(importTempFiles() -- before, Set.empty[String])
+    }
+    finally server.stop(0)
+  }
 }
