@@ -24,7 +24,7 @@ export default defineConfig({
         },
 
         editLink: {
-            pattern: 'https://github.com/MongoCamp/mongodb-driver/edit/master/docs/:path',
+            pattern: 'https://github.com/MongoCamp/mongodb-driver/edit/main/docs/:path',
             text: 'Edit this page on GitHub'
         },
 
@@ -62,7 +62,8 @@ function nav() {
                 {text: 'Collection', link: '/documentation/collection/'},
                 {text: 'Sync', link: '/documentation/sync'},
                 {text: 'LocalServer', link: '/documentation/local-server'},
-                {text: 'SQL', link: '/documentation/sql'}
+                {text: 'Scala Compatibility', link: '/documentation/scala-compatibility'},
+                {text: 'SQL', link: '/documentation/sql/'}
             ]
         },
         {
@@ -95,13 +96,13 @@ function sidebarDocumentation() {
             collapsed: true,
             items: [
                 {text: 'Introduction', link: '/documentation/database/'},
-                {text: 'Mongo Config', link: 'documentation/database/config'},
-                {text: 'DatabaseProvider', link: 'documentation/database/provider'},
+                {text: 'Mongo Config', link: '/documentation/database/config'},
+                {text: 'DatabaseProvider', link: '/documentation/database/provider'},
                 {text: 'Transactions', link: '/documentation/database/transactions'},
                 {text: 'Collection Management', link: '/documentation/database/collections'},
-                {text: 'Reactive Streams', link: 'documentation/database/reactive-streams'},
-                {text: 'Bson', link: 'documentation/database/bson'},
-                {text: 'Relationships', link: 'documentation/database/relationships'},
+                {text: 'Reactive Streams', link: '/documentation/database/reactive-streams'},
+                {text: 'Bson', link: '/documentation/database/bson'},
+                {text: 'Relationships', link: '/documentation/database/relationships'},
                 {text: 'Lucene Query', link: '/documentation/database/lucene'}
             ]
         },
@@ -143,7 +144,14 @@ function sidebarDocumentation() {
             ]
         },
         {
-            text: 'SQL', items: [
+            text: 'Sync',
+            link: '/documentation/sync'
+        },
+        {
+            text: 'SQL',
+            link: '/documentation/sql/',
+            items: [
+                {text: 'Introduction', link: '/documentation/sql/'},
                 {text: 'Query Holder', link: '/documentation/sql/queryholder'},
                 {text: 'JDBC driver', link: '/documentation/sql/jdbc-driver'},
             ],
@@ -152,15 +160,11 @@ function sidebarDocumentation() {
         },
         {
             text: 'Known Issues',
-            link: '/documentation/known-issues', items: [
+            link: '/documentation/known-issues/', items: [
                 {text: 'Json Converter', link: '/documentation/known-issues/json-converter'},
             ],
             collapsible: true,
             collapsed: true,
-        },
-        {
-            text: 'Sync',
-            link: '/documentation/sync'
         },
         {
             text: 'LocalServer',
