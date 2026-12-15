@@ -31,5 +31,7 @@ const version = computed(() => pkg.version.replace('.snapshot', '-SNAPSHOT'))
 </template>
 
 <style scoped>
-
+.scala-binary-select {
+  margin-bottom: 1rem;
+}
 </style>
