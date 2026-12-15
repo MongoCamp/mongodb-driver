@@ -40,6 +40,27 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
     else assert(c >= 1, msg)
   }
 
+  test("closed observer receives no further change events") {
+    withChangeStreamSupport {
+      val receivedCount = new AtomicInteger(0)
+      val observer      = ChangeObserver[Person](
+        _ => receivedCount.incrementAndGet()
+      )
+
+      PersonDAO.addChangeObserver(observer)
+      Thread.sleep(300)
+      observer.close()
+      assert(observer.isCancelled)
+
+      val target = PersonDAO.find().resultList().head
+      PersonDAO.updateOne(equal("guid", target.guid), set("favoriteFruit", "stream-closed-plum")).result()
+      Thread.sleep(500)
+      assertEquals(receivedCount.get(), 0)
+
+      PersonDAO.updateOne(equal("guid", target.guid), set("favoriteFruit", target.favoriteFruit)).result()
+    }
+  }
+
   test("addChangeObserver(observer) subscribes to collection changes") {
     withChangeStreamSupport {
       val receivedCount = new AtomicInteger(0)

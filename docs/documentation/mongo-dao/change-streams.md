@@ -101,3 +101,27 @@ val observer = ChangeObserver[Person](event => {
   println(s"Resume   : ${event.getResumeToken}")
 })
 ```
+
+### Error callback
+
+Stream errors are always logged. Pass a second argument to also react to them:
+
+```scala
+val observer = ChangeObserver[Person](
+  event => println(event.getOperationType),
+  error => println(s"Change stream failed: ${error.getMessage}")
+)
+```
+
+### Stopping a stream
+
+`ChangeObserver` implements `AutoCloseable`. Call `close()` (or `cancel()`) to unsubscribe from the change stream:
+
+```scala
+PersonDAO.addChangeObserver(observer)
+// ...
+observer.close()
+observer.isCancelled // true
+```
+
+`close()` is idempotent and thread-safe. If it is called before the subscription has been established, the stream is cancelled as soon as it arrives. No callbacks (neither change nor error) are invoked after `close()`.
