@@ -37,3 +37,4 @@ features:
     details: Use Apache Lucene Query Language in MongoDb
   - title: Collection Sync
     details: Synchronize collections between MongoDB databases.
+    link: /documentation/sync

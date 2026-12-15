@@ -15,6 +15,7 @@ Scala 3 (3.9.x LTS) and Scala 2.13 artifacts are published. See [Scala Compatibi
 * [Relationships](database/relationships.md)
 * [SQL and JDBC](sql/index.md) support
 * [Lucene](database/lucene.md) query language
+* [Collection sync](sync.md) between two MongoDB servers
 * [Pagination](collection/pagination.md)
 * [Schema analysis](collection/analyse-schema.md)
 

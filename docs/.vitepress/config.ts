@@ -60,6 +60,7 @@ function nav() {
                 {text: 'MongoDAO', link: '/documentation/mongo-dao/'},
                 {text: 'GridFsDAO', link: '/documentation/gridfs-dao/'},
                 {text: 'Collection', link: '/documentation/collection/'},
+                {text: 'Sync', link: '/documentation/sync'},
                 {text: 'LocalServer', link: '/documentation/local-server'},
                 {text: 'SQL', link: '/documentation/sql'}
             ]
@@ -156,6 +157,10 @@ function sidebarDocumentation() {
             ],
             collapsible: true,
             collapsed: true,
+        },
+        {
+            text: 'Sync',
+            link: '/documentation/sync'
         },
         {
             text: 'LocalServer',
