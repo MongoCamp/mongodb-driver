@@ -27,6 +27,7 @@ import java.sql.Ref
 import java.sql.ResultSet
 import java.sql.ResultSetMetaData
 import java.sql.RowId
+import java.sql.SQLException
 import java.sql.SQLWarning
 import java.sql.SQLXML
 import java.sql.Time
@@ -59,38 +60,27 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def execute(sql: String): Boolean = {
     checkClosed()
-    if (sql != null) {
-      try {
-        val response = MongoSqlQueryHolder(sql).run(connection.getDatabaseProvider).results(getQueryTimeout)
-        true
-      }
-      catch {
-        case e: Exception =>
-          false
-      }
+    if (sql == null) {
+      throw new SQLException("sql must not be null")
     }
-    else {
-      false
+    try {
+      MongoSqlQueryHolder(sql).run(connection.getDatabaseProvider).results(getQueryTimeout)
+      true
+    }
+    catch {
+      case e: SQLException => throw e
+      case e: Exception    => throw new SQLException(e.getMessage, e)
     }
   }
 
   override def executeQuery(sql: String): ResultSet = {
     checkClosed()
-    val queryHolder: MongoSqlQueryHolder =
-      try MongoSqlQueryHolder(sql)
-      catch {
-        case e: java.sql.SQLException =>
-          logger.error(e.getMessage, e)
-          null
-        case e: SqlCommandNotSupportedException =>
-          logger.error(e.getMessage, e)
-          null
-      }
-    if (queryHolder == null) {
-      new MongoDbResultSet(null, List.empty, 0)
+    if (sql == null) {
+      throw new SQLException("sql must not be null")
     }
-    else {
-      var response = queryHolder.run(connection.getDatabaseProvider).results(getQueryTimeout)
+    try {
+      val queryHolder = MongoSqlQueryHolder(sql)
+      var response    = queryHolder.run(connection.getDatabaseProvider).results(getQueryTimeout)
       if (response.isEmpty && queryHolder.hasFunctionCallInSelect) {
         val emptyDocument = mutable.Map[String, Any]()
         queryHolder.getKeysFromSelect.foreach(
@@ -102,7 +92,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       val collectionName = Option(queryHolder.getCollection).map(
         c => connection.getDatabaseProvider.dao(c)
       )
-      if (!sql.toLowerCase().contains("_id")) {
+      if (!queryHolder.selectsField("_id")) {
         response = response.map(
           doc => {
             val newDoc = doc - "_id"
@@ -113,6 +103,10 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       val resultSet = new MongoDbResultSet(collectionName.orNull, response.toList, getQueryTimeout, queryHolder.getKeysFromSelect)
       _lastResultSet = resultSet
       resultSet
+    }
+    catch {
+      case e: SQLException => throw e
+      case e: Exception    => throw new SQLException(e.getMessage, e)
     }
   }
 
