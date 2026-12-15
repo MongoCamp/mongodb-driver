@@ -6,7 +6,7 @@ Source and target are described by two [MongoConfig](database/config.md) paths i
 ## Setup
 
 `MongoSyncer.fromPath` takes the config path of the source and of the target. Every collection to synchronize is registered with `addOperation` (one operation per collection name, a later one replaces an earlier one).
-A `MongoSyncOperation` is defined by the collection name, a `SyncDirection` and the id column (`idColumnName`, default `_id`).
+A `MongoSyncOperation` is defined by the collection name, a `SyncDirection`, the id column (`idColumnName`, default `_id`) and the `batchSize` (see [Batches](#batches)).
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/sync/TestSync.scala#syncer-setup{scala}
 
@@ -20,7 +20,17 @@ The syncer exposes `source` and `target` as `DatabaseProvider`, so you can acces
 | `TargetToSource` | Documents of the target are synced to the source. |
 | `TwoWay`         | Documents are synced in both directions.         |
 
-`MongoSyncOperation` also has a `syncStrategy` parameter, which currently only accepts `SyncStrategy.SyncAll`.
+Every new or changed document is written with `ReplaceOne` and `upsert`, so a changed document overwrites its counterpart completely. Deletions are never transferred.
+
+The `syncStrategy` parameter of `MongoSyncOperation` is deprecated and has no effect: only `SyncStrategy.SyncAll` exists.
+
+::: warning TwoWay
+Both directions are copied one after the other, the last writer per direction wins and there is no conflict resolution. If a document was changed on both sides, the sync does not decide which version is correct, and a change made only in the target may be reverted by the following run.
+:::
+
+### Batches
+
+Documents that need to be copied are read with a `$in` filter and written with one `bulkWrite` per batch of `batchSize` documents. The default is the config `dev.mongocamp.mongodb.sync.batchSize` (`1000`), the value must be greater than 0. This avoids oversized filters, but both collections are still loaded completely into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
 
 ## Run a sync
 
@@ -59,6 +69,7 @@ Defaults are defined in the `reference.conf` of the library:
 | Key                                           | Default            | Description                                              |
 |-----------------------------------------------|--------------------|----------------------------------------------------------|
 | `dev.mongocamp.mongodb.sync.maxWait`          | `600`              | Maximum wait time in seconds when loading the collections to compare. |
+| `dev.mongocamp.mongodb.sync.batchSize`        | `1000`             | Number of documents per batch, must be greater than 0.   |
 | `dev.mongocamp.mongodb.sync.syncColumnLastSync`   | `_lastSync`    | Field that stores the time of the last sync.             |
 | `dev.mongocamp.mongodb.sync.syncColumnLastUpdate` | `_lastUpdate`  | Field that stores the time of the last update.           |
 | `dev.mongocamp.mongodb.sync.writeSyncLogOnMaster` | `false`        | Write the sync results to the sync log collection.       |
@@ -71,5 +82,6 @@ Example `application.conf`:
 ## Notes
 
 * After a sync the fields `_lastSync` and `_lastUpdate` (see configuration) are set in both collections when documents were synced.
-* The comparison loads the documents of both collections into memory.
+* The comparison loads the documents of both collections into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
 * The id column must contain `ObjectId` values. The default `idColumnName` is `_id`.
+* With a custom `idColumnName`, a document whose `_id` differs from the `_id` of the counterpart with the same id value fails with MongoDB's immutable `_id` error, because the counterpart is replaced including its `_id`.

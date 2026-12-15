@@ -48,7 +48,7 @@ We extend the User case class with the Relations trait and add relation specific
 
 ## Caching
 
-Caching is opt-in: relationships with `useCache = true` cache related records in `RelationCache`. The default cache (`BoundedTtlRelationCache`) is thread-safe and bounded by size and TTL (1000 entries, 5 minutes after write); use `removeFromCache` on a relationship or `RelationCache.removeCachedValue` to invalidate entries. The cache implementation can be exchanged by assigning
+Caching is opt-in: relationships with `useCache = true` cache related records in `RelationCache`. The default cache (`BoundedTtlRelationCache`) is backed by Caffeine, thread-safe and bounded by size and TTL (1000 entries, 5 minutes after write); use `removeFromCache` on a relationship or `RelationCache.removeCachedValue` to invalidate entries. The cache implementation can be exchanged by assigning
 your own implementation of the `RelationCaching` trait (`addCachedValue`, `getCachedValue`, `hasCachedValue`, `removeCachedValue`).
 
 ```scala
