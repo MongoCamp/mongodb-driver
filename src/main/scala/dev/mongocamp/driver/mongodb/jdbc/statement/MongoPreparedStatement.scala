@@ -180,7 +180,12 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def setString(parameterIndex: Int, x: String): Unit = {
     checkClosed()
-    setObject(parameterIndex, s"'$x'")
+    if (x == null) {
+      setObject(parameterIndex, null)
+    }
+    else {
+      parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(x))
+    }
   }
 
   override def setBytes(parameterIndex: Int, x: Array[Byte]): Unit = {
@@ -215,26 +220,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     checkClosed()
   }
 
-  private def replaceParameters(sql: String): String = {
-    var newSql     = ""
-    var paramCount = 1
-    sql.foreach(
-      c => {
-        var replace = false
-        if (c == '?') {
-          if (parameters.contains(paramCount)) {
-            newSql += parameters(paramCount)
-            replace = true
-          }
-          paramCount += 1
-        }
-        if (!replace) {
-          newSql += c
-        }
-      }
-    )
-    newSql
-  }
+  private def replaceParameters(sql: String): String = SqlParameterRenderer.bind(sql, parameters.toMap)
 
   override def clearParameters(): Unit = {
     checkClosed()
@@ -255,7 +241,9 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
           _: LocalDateTime | _: ZonedDateTime | _: OffsetDateTime) =>
         parameters.put(parameterIndex, dateParameter(BsonConverter.toBson(v).asDateTime().getValue))
       case uuid: UUID =>
-        parameters.put(parameterIndex, s"'$uuid'")
+        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(uuid.toString))
+      case s: String =>
+        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(s))
       case a: Array[Byte] =>
         parameters.put(parameterIndex, new JsonConverter().toJson(a))
       case a: Iterable[Any] =>

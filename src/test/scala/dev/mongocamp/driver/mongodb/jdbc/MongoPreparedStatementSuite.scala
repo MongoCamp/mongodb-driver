@@ -1,6 +1,10 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
+import dev.mongocamp.driver.mongodb.test.TestDatabase._
+import org.mongodb.scala.bson.ObjectId
+import org.mongodb.scala.model.Filters.equal
 import java.io.InputStream
 import java.io.Reader
 import java.net.URL
@@ -510,5 +514,81 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     preparedStatement.setUnicodeStream(1, null.asInstanceOf[InputStream], 1)
     preparedStatement.setBinaryStream(1, null.asInstanceOf[InputStream], 1)
     assertEquals(preparedStatement.getMetaData, null)
+  }
+
+  private def newStatement(sql: String): MongoPreparedStatement = {
+    val ps = MongoPreparedStatement(connection.asInstanceOf[MongoJdbcConnection])
+    ps.setSql(sql)
+    ps
+  }
+
+  test("setString with injection payload matches no rows and deletes nothing") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setString(1, "x' OR '1'='1")
+    assertEquals(ps.executeQuery().next(), false)
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setString with injection payload cannot widen a DELETE") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("DELETE FROM people WHERE name = ?")
+    ps.setString(1, "x' OR '1'='1")
+    ps.executeUpdate()
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setString with question mark, line and block comment sequences cannot alter the statement") {
+    val before = PersonDAO.count().result()
+    Seq("x' OR name = ? --", "x' /* ", "*/ OR '1'='1", "?", "--").foreach {
+      payload =>
+        val ps = newStatement("SELECT * FROM people WHERE name = ? AND email = ?")
+        ps.setString(1, payload)
+        ps.setString(2, payload)
+        assertEquals(ps.executeQuery().next(), false, payload)
+    }
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setString with quote finds the matching row") {
+    val victim = PersonDAO.find().resultList().head.copy(guid = "jdbc-oneil-target", name = "O'Neil", _id = new ObjectId())
+    PersonDAO.insertOne(victim).result()
+    try {
+      val ps = newStatement("SELECT * FROM people WHERE name = ?")
+      ps.setString(1, "O'Neil")
+      val rs = ps.executeQuery()
+      assert(rs.next())
+      assertEquals(rs.getString("guid"), "jdbc-oneil-target")
+    }
+    finally {
+      PersonDAO.deleteOne(equal("guid", "jdbc-oneil-target")).result()
+    }
+  }
+
+  test("setString(null) binds SQL NULL, setString(\"null\") binds the text") {
+    val victim = PersonDAO.find().resultList().head.copy(guid = "jdbc-null-text-target", name = "null", _id = new ObjectId())
+    PersonDAO.insertOne(victim).result()
+    try {
+      val text = newStatement("SELECT * FROM people WHERE name = ?")
+      text.setString(1, "null")
+      val rs = text.executeQuery()
+      assert(rs.next())
+      assertEquals(rs.getString("guid"), "jdbc-null-text-target")
+
+      val nul = newStatement("SELECT * FROM people WHERE name = ?")
+      nul.setString(1, null)
+      assertEquals(nul.executeQuery().next(), false)
+    }
+    finally {
+      PersonDAO.deleteOne(equal("guid", "jdbc-null-text-target")).result()
+    }
+  }
+
+  test("setObject(String) is quoted too") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setObject(1, "x' OR '1'='1")
+    assertEquals(ps.executeQuery().next(), false)
+    assertEquals(PersonDAO.count().result(), before)
   }
 }

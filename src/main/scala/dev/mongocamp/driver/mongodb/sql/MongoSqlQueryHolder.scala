@@ -263,12 +263,7 @@ class MongoSqlQueryHolder {
       case e: net.sf.jsqlparser.expression.LongValue   => e.getValue
       case e: net.sf.jsqlparser.expression.DoubleValue => e.getValue
       case e: net.sf.jsqlparser.expression.StringValue =>
-        if (e.getValue.equalsIgnoreCase("null")) {
-          null
-        }
-        else {
-          e.getValue
-        }
+        e.getNotExcapedValue
       case e: net.sf.jsqlparser.expression.BooleanValue   => e.getValue
       case e: net.sf.jsqlparser.expression.DateValue      => e.getValue
       case e: net.sf.jsqlparser.expression.TimeValue      => e.getValue

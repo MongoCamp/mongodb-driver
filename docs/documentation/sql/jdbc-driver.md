@@ -36,3 +36,6 @@ The driver can be used to migrate your database with Liquibase, see `LiquibaseJd
 :::tip
 The most default sql statements are supported, but because the difference between MongoDb and SQL the driver can't support SQL statements with subselects. 
 :::
+
+### Prepared Statements
+Parameters set with `setString` or `setObject(String)` are escaped as SQL string literals (a single quote is written as two single quotes), so a value can never end the literal and change the statement. A `?` inside a string literal, a quoted identifier or a comment (`--`, `/* */`) is not treated as a placeholder, and a `?` inside a bound value is not substituted again.
