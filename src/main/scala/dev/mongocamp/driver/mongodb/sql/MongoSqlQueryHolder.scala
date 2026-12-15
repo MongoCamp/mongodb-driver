@@ -253,6 +253,8 @@ class MongoSqlQueryHolder {
 
   def getKeysFromSelect: List[String] = keysFromSelect.toList
 
+  def selectsField(name: String): Boolean = keysFromSelect.contains(name)
+
   def hasFunctionCallInSelect: Boolean = keepOneDocument
 
   private def getUpdateOrDeleteFilter: Bson = {

@@ -27,7 +27,7 @@
     <include file="05-add-foreign-keys.xml" relativeToChangelogFile="true"/>
     <include file="06-change-column-type.xml" relativeToChangelogFile="true"/>
     <include file="07-merge-columns.xml" relativeToChangelogFile="true"/>
-    <include file="08-create-view.xml" relativeToChangelogFile="true"/>
+    <!-- 08-create-view.xml skipped: the driver does not support CREATE VIEW; execute() now throws SQLException instead of failing silently -->
     <include file="09-add-default-columns.xml" relativeToChangelogFile="true"/>
     <include file="10-add-person.xml" relativeToChangelogFile="true"/>
     <include file="11-add-note.xml" relativeToChangelogFile="true"/>

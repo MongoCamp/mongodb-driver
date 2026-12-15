@@ -9,6 +9,7 @@ import java.io.InputStream
 import java.io.Reader
 import java.net.URL
 import java.sql.Date
+import java.sql.SQLException
 import java.sql.Time
 import java.sql.Timestamp
 import java.util.Calendar
@@ -25,14 +26,53 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     preparedStatement2.executeUpdate("DELETE FROM table_name WHERE column2 = 123;")
   }
 
-  test("execute should return false for null SQL") {
-    assert(!preparedStatement.execute(null))
+  test("execute throws SQLException for unparsable SQL") {
+    intercept[SQLException](preparedStatement.execute("selec * frm"))
   }
 
-  test("executeQuery should return empty result set for unsupported SQL") {
-    val resultSet = preparedStatement.executeQuery("unsupported SQL")
-    assert(resultSet != null)
-    assertEquals(resultSet.next(), false)
+  test("execute throws SQLException for null SQL") {
+    intercept[SQLException](preparedStatement.execute(null))
+  }
+
+  test("executeQuery throws SQLException for unsupported SQL") {
+    intercept[SQLException](preparedStatement.executeQuery("unsupported SQL"))
+  }
+
+  private def columnNames(rs: java.sql.ResultSet): List[String] = {
+    val md = rs.getMetaData
+    (1 to md.getColumnCount).map(md.getColumnLabel).toList
+  }
+
+  private def prepareIdCollection(): Unit = {
+    val st = connection.createStatement()
+    st.executeUpdate("delete from id_detect_jdbc where user_id = 'u1'")
+    st.executeUpdate("insert into id_detect_jdbc (user_id, name) values ('u1', 'n1')")
+  }
+
+  test("select of field user_id removes _id but keeps user_id") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select user_id from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assertEquals(rs.getString("user_id"), "u1")
+    assert(!columnNames(rs).contains("_id"))
+    assert(columnNames(rs).contains("user_id"))
+  }
+
+  test("select _id keeps _id") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select _id from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assert(columnNames(rs).contains("_id"))
+    assert(rs.getString("_id") != null)
+  }
+
+  test("select * keeps today's behaviour (no _id column)") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select * from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assert(!columnNames(rs).contains("_id"))
+    assert(columnNames(rs).contains("user_id"))
+    connection.createStatement().executeUpdate("delete from id_detect_jdbc where user_id = 'u1'")
   }
 
   test("setSql should set the SQL string") {
