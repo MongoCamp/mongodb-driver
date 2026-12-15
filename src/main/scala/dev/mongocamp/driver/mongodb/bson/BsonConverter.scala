@@ -121,6 +121,10 @@ object BsonConverter {
       case v @ (_: org.joda.time.LocalTime | _: org.joda.time.Period | _: org.joda.time.DateTimeZone | _: org.joda.time.YearMonth |
           _: org.joda.time.MonthDay) =>
         BsonString(v.toString)
+      case t: Throwable =>
+        // reflective conversion of JDK internals fails on modern JVMs, so only keep the readable parts
+        val message: BsonValue = Option(t.getMessage).map(m => BsonString(m): BsonValue).getOrElse(BsonNull())
+        BsonDocument("message" -> message, "className" -> BsonString(t.getClass.getName))
       case oid: ObjectId            => BsonObjectId(oid)
       case b: Byte                  => BsonInt32(b.toInt)
       case s: Short                 => BsonInt32(s.toInt)

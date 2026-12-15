@@ -217,4 +217,28 @@ class BsonConverterSuite extends munit.FunSuite {
     assert(java.lang.reflect.Modifier.isVolatile(field.getModifiers))
   }
 
+
+  class CustomTestException(msg: String) extends Exception(msg)
+
+  test("Throwable is converted to message and className") {
+    val doc = BsonConverter.toBson(new CustomTestException("custom boom")).asDocument()
+    assertEquals(doc.getString("message").getValue, "custom boom")
+    assertEquals(doc.getString("className").getValue, classOf[CustomTestException].getName)
+  }
+
+  test("Throwable without message is converted to null message") {
+    val doc = BsonConverter.toBson(new RuntimeException()).asDocument()
+    assert(doc.get("message").isNull)
+    assertEquals(doc.getString("className").getValue, "java.lang.RuntimeException")
+  }
+
+  test("converterPlugin takes precedence over the Throwable conversion") {
+    val previous = BsonConverter.converterPlugin
+    BsonConverter.converterPlugin = new AbstractConverterPlugin {
+      override def customClassList: List[Class[_]] = List(classOf[IllegalStateException])
+      override def toBson(value: Any): BsonValue   = BsonString("from-plugin")
+    }
+    try assertEquals(BsonConverter.toBson(new IllegalStateException("x")), BsonString("from-plugin"))
+    finally BsonConverter.converterPlugin = previous
+  }
 }
