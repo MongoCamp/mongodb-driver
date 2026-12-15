@@ -61,8 +61,18 @@ class RelationCacheSuite extends munit.FunSuite {
     val a = OneToOneRelationship(PersonDAO, "k")
     val b = OneToOneRelationship(PersonDAO, "k")
     assertEquals(a.id, b.id)
-    assertEquals(a.id, "%s:%s:%s".format(PersonDAO.databaseName, PersonDAO.name, "k"))
+    assertEquals(a.id, "OneToOne:%s:%s:%s".format(PersonDAO.databaseName, PersonDAO.name, "k"))
     assertNotEquals(a.id, OneToOneRelationship(PersonDAO, "other").id)
+  }
+
+  test("one-to-one and one-to-many on same dao and key do not share cache entries") {
+    val one  = OneToOneRelationship(PersonDAO, "id", useCache = true)
+    val many = OneToManyRelationship(PersonDAO, "id", useCache = true)
+    assertNotEquals(one.id, many.id)
+    many.relatedRecords(1)
+    assert(one.relatedRecord(1).isDefined)
+    one.relatedRecord(2)
+    assertEquals(many.relatedRecords(2).size, 1)
   }
 
   test("useCache defaults to false") {
