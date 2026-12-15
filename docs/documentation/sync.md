@@ -70,6 +70,6 @@ Example `application.conf`:
 
 ## Notes
 
-* After a sync the fields `_lastSync` and `_lastUpdate` (see configuration) are set in both collections.
+* After a sync the fields `_lastSync` and `_lastUpdate` (see configuration) are set in both collections when documents were synced.
 * The comparison loads the documents of both collections into memory.
 * The id column must contain `ObjectId` values. The default `idColumnName` is `_id`.

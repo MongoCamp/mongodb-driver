@@ -21,7 +21,7 @@ The MongoDAO object holds a reference to a [MongoCollection](https://www.mongodb
 A DatabaseProvider is needed.
 
 ```scala
-val provider = DatabaseProvider.fromPath("dev.mongocamp")
+val provider = DatabaseProvider.fromPath()
 ```
 
 ### Create DAO

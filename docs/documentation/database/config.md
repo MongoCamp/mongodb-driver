@@ -32,12 +32,12 @@ val config: MongoConfig = MongoConfig.fromPath()
 ### With custom path
 
 ```json
-mongodb.db.prod {
-  database = "unit_test"
-  host = "localhost"
+mongodb-prod {
+  database = "my_app"
+  host = "db.example.com"
   port = 27017
-  applicationName = "mongodb.db.prod"
-  userName = "unit_test"
+  applicationName = "my-app"
+  userName = "app_user"
   password = "change_me"
 }
 ```
@@ -45,7 +45,7 @@ mongodb.db.prod {
 Scala Code Snippet
 
 ```scala
-val customConfig: MongoConfig = MongoConfig.fromPath("mongodb.db.prod")
+val customConfig: MongoConfig = MongoConfig.fromPath("mongodb-prod")
 ```
 
 ### Complete example
