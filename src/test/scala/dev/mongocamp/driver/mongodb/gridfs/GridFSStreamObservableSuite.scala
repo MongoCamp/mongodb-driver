@@ -23,11 +23,16 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     val buffers                    = ArrayBuffer[ByteBuffer]()
     var completed                  = false
     var error: Option[Throwable]   = None
-    var subscription: Subscription = _
+    var subscription: Subscription = null
 
     override def onSubscribe(s: Subscription): Unit = subscription = s
 
-    override def onNext(b: ByteBuffer): Unit = buffers += b
+    var onNextHook: ByteBuffer => Unit = _ => ()
+
+    override def onNext(b: ByteBuffer): Unit = {
+      buffers += b
+      onNextHook(b)
+    }
 
     override def onError(t: Throwable): Unit = error = Some(t)
 
@@ -112,5 +117,95 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     assertEquals(observer.buffers.size, 2)
     assert(observer.completed)
     assert(in.closed.get())
+  }
+
+  test("default bufferSize still compiles next to the lazy overload") {
+    val observable = GridFSStreamObservable(new ByteArrayInputStream(bytes(4)))
+    assertEquals(observable.bufferSize, 1024 * 64)
+    assert(GridFSStreamObservable.tupled((new ByteArrayInputStream(bytes(4)), 8)).bufferSize == 8)
+  }
+
+  test("lazy variant: every subscription opens a fresh stream") {
+    var opens      = 0
+    val observable = GridFSStreamObservable(() => { opens += 1; new ByteArrayInputStream(bytes(16)) }, 8)
+    val first      = new CollectingObserver
+    val second     = new CollectingObserver
+    observable.subscribe(first)
+    first.subscription.request(10)
+    observable.subscribe(second)
+    second.subscription.request(10)
+    assertEquals(opens, 2)
+    assertEquals(first.buffers.size, 2)
+    assertEquals(second.buffers.size, 2)
+    assert(first.completed && second.completed)
+  }
+
+  test("eager variant: a second subscriber gets onError instead of silence") {
+    val observable = GridFSStreamObservable(new ByteArrayInputStream(bytes(16)), 8)
+    val first      = new CollectingObserver
+    val second     = new CollectingObserver
+    observable.subscribe(first)
+    first.subscription.request(10)
+    observable.subscribe(second)
+    second.subscription.request(10)
+    assert(first.completed)
+    assert(second.error.exists(_.isInstanceOf[IllegalStateException]))
+    assertEquals(second.buffers.size, 0)
+  }
+
+  test("no emission after cancel") {
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(64)), 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    observer.subscription.request(1)
+    observer.subscription.unsubscribe()
+    observer.subscription.request(5)
+    assertEquals(observer.buffers.size, 1)
+  }
+
+  test("stream is closed exactly once, cancel after complete") {
+    var closes = 0
+    val in = new ByteArrayInputStream(bytes(8)) {
+      override def close(): Unit = { closes += 1; super.close() }
+    }
+    val observable = GridFSStreamObservable(() => in, 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    observer.subscription.request(5)
+    observer.subscription.unsubscribe()
+    assert(observer.completed)
+    assertEquals(closes, 1)
+  }
+
+  test("open throwing delivers onError") {
+    val failing: () => InputStream = () => throw new java.io.IOException("boom")
+    val observable = GridFSStreamObservable(failing, 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    observer.subscription.request(1)
+    assert(observer.error.exists(_.getMessage == "boom"))
+    assert(!observer.completed)
+  }
+
+  test("request(0) signals IllegalArgumentException and closes") {
+    val in         = new CloseTrackingInputStream(bytes(16))
+    val observable = GridFSStreamObservable(() => in, 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    observer.subscription.request(1)
+    observer.subscription.request(0)
+    assert(observer.error.exists(_.isInstanceOf[IllegalArgumentException]))
+    assert(in.closed.get())
+  }
+
+  test("re-entrant request(1) from onNext delivers all buffers without stack overflow") {
+    val count      = 20000
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(new Array[Byte](count)), 1)
+    val observer   = new CollectingObserver
+    observer.onNextHook = _ => observer.subscription.request(1)
+    observable.subscribe(observer)
+    observer.subscription.request(1)
+    assertEquals(observer.buffers.size, count)
+    assert(observer.completed)
   }
 }
