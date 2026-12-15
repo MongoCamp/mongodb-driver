@@ -525,7 +525,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setString with injection payload matches no rows and deletes nothing") {
     val before = PersonDAO.count().result()
     val ps     = newStatement("SELECT * FROM people WHERE name = ?")
-    ps.setString(1, "x' OR '1'='1")
+    ps.setString(1, "x' OR name <> '")
     assertEquals(ps.executeQuery().next(), false)
     assertEquals(PersonDAO.count().result(), before)
   }
@@ -533,8 +533,8 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setString with injection payload cannot widen a DELETE") {
     val before = PersonDAO.count().result()
     val ps     = newStatement("DELETE FROM people WHERE name = ?")
-    ps.setString(1, "x' OR '1'='1")
-    ps.executeUpdate()
+    ps.setString(1, "x' OR name <> '")
+    assertEquals(ps.executeUpdate(), 0)
     assertEquals(PersonDAO.count().result(), before)
   }
 
@@ -587,8 +587,23 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setObject(String) is quoted too") {
     val before = PersonDAO.count().result()
     val ps     = newStatement("SELECT * FROM people WHERE name = ?")
-    ps.setObject(1, "x' OR '1'='1")
+    ps.setObject(1, "x' OR name <> '")
     assertEquals(ps.executeQuery().next(), false)
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setObject with StringBuilder, Character and enum values is quoted") {
+    val before = PersonDAO.count().result()
+    Seq[Any](new StringBuilder("x' OR name <> '"), new java.lang.StringBuilder("x' OR name <> '"), java.lang.Character.valueOf('\''), java.util.concurrent.TimeUnit.SECONDS)
+      .foreach {
+        payload =>
+          val ps = newStatement("SELECT * FROM people WHERE name = ?")
+          ps.setObject(1, payload)
+          assertEquals(ps.executeQuery().next(), false, payload.toString)
+          val del = newStatement("DELETE FROM people WHERE name = ?")
+          del.setObject(1, payload)
+          assertEquals(del.executeUpdate(), 0, payload.toString)
+    }
     assertEquals(PersonDAO.count().result(), before)
   }
 }
