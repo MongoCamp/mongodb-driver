@@ -62,6 +62,8 @@ Every result of `findAggregated` is decoded to `A`. For reshaped results use `Pe
 
 `Filter` offers `valueFilter`, `nullFilter`, `notNullFilter`, `dateInRangeFilter` and `fieldComparisonFilter`.
 
+`fieldComparisonFilter(first, second, operator)` compares two fields of the same document and builds a `$expr` filter, for example `{"$expr": {"$gt": ["$first", "$second"]}}`. Field names are dotted paths of letters, digits and underscores that start with a letter or underscore, without empty segments. Numeric segments such as `a.0` do not index into arrays inside `$expr`. Allowed operators are `==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=` and the words `eq`, `ne`, `lt`, `lte`, `gt`, `gte`; `==` and `===` use strict BSON equality (`$eq`). Anything else throws an `IllegalArgumentException`. `$expr` compares by BSON type order: a missing field sorts below numbers, so `a < b` also matches documents without `a`, and comparisons between different types differ from JavaScript. The former JavaScript `$where` variant is deprecated as `fieldComparisonFilterJs`; it validates field names the same way and accepts only the eight symbol operators (`==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=`), not the word forms.
+
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/operation/DaoExamplesSuite.scala#search-filter-helpers{scala}
 
 ## Sort helper
