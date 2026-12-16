@@ -1,5 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.database.MongoConfig
 import java.sql.SQLException
 import java.util.concurrent.TimeoutException
 import munit.FunSuite
@@ -21,6 +23,18 @@ class MongoDatabaseMetaDataIndexSuite extends FunSuite {
 
   test("successful index read is returned unchanged (characterization)") {
     assertEquals(metaData.readIndexes(Nil), Nil)
+  }
+
+  test("metadata methods wrap provider failures in SQLException") {
+    val failing = new DatabaseProvider(MongoConfig("unit-test")) {
+      override def databaseNames: List[String]                                = throw new TimeoutException("server selection timed out")
+      override def collectionNames(databaseName: String): List[String]        = throw new TimeoutException("server selection timed out")
+    }
+    val md = new MongoDatabaseMetaData(new MongoJdbcConnection(failing))
+    intercept[SQLException](md.getSchemas("", "%"))
+    intercept[SQLException](md.getTables(null, null, null, null))
+    intercept[SQLException](md.getColumns(null, "%", "%", "%"))
+    intercept[SQLException](md.getIndexInfo(null, "db", "t", false, false))
   }
 
 }
