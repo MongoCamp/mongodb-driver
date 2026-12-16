@@ -240,15 +240,30 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       case s: String =>
         parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(s))
       case a: Array[Byte] =>
-        parameters.put(parameterIndex, new JsonConverter().toJson(a))
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
       case a: Iterable[Any] =>
-        import dev.mongocamp.driver.mongodb.json._
-        parameters.put(parameterIndex, new JsonConverter().toJson(a))
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
       case n @ (_: Number | _: Boolean) =>
         parameters.put(parameterIndex, n.toString)
       case other =>
         parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
     }
+  }
+
+  /** Renders a value as JSON text. An escaped double quote (`\"`) would end a double-quoted identifier in SQL, so such values are rejected. */
+  private def jsonParameter(json: String): String = {
+    var i    = 0
+    while (i < json.length) {
+      if (json.charAt(i) == '"') {
+        var backslashes = 0
+        while (i - backslashes - 1 >= 0 && json.charAt(i - backslashes - 1) == '\\') backslashes += 1
+        if (backslashes % 2 == 1) {
+          throw new SQLException("Parameter values of type Iterable must not contain double quotes")
+        }
+      }
+      i += 1
+    }
+    json
   }
 
   override def execute(): Boolean = {

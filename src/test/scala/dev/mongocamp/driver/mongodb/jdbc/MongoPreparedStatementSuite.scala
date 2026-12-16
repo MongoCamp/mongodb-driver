@@ -669,4 +669,20 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     }
     assertEquals(PersonDAO.count().result(), before)
   }
+
+  test("setObject with an Iterable element containing a double quote is rejected") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    Seq[Any](List("a\" OR name <> \""), List("a\"] OR 1=1 OR name = [\"b"), Seq(Map("k\"" -> 1))).foreach {
+      payload =>
+        intercept[SQLException](ps.setObject(1, payload))
+    }
+  }
+
+  test("setObject with Iterable keeps rendering safe values (characterization)") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setObject(1, List("it's", "back\\slash\\", "line\nbreak"))
+    assertEquals(ps.getString(1), "[\"it's\",\"back\\\\slash\\\\\",\"line\\nbreak\"]".replace("'", ""))
+    ps.setObject(1, Array[Byte](1, 2, 3))
+    assertEquals(ps.getString(1), "[1,2,3]")
+  }
 }
