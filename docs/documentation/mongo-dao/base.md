@@ -45,6 +45,8 @@ Simply call Raw on your DAO Object.
 
 ## Base Functions
 
+A DAO resolves its collection from the provider on every call, so it keeps working after `provider.closeClient()`: the next operation transparently uses the new client.
+
 ### Drop
 
 Drop Collection.
@@ -81,7 +83,7 @@ def dropIndex(keys: Bson, options: DropIndexOptions = new DropIndexOptions()): S
 // Simple Index delete
 def dropIndexForName(name: String, options: DropIndexOptions = new DropIndexOptions()): SingleObservable[Unit]
 
-// Read indexes
+// Read indexes (indexList, indexForName and hasIndexForField throw on read errors or timeouts)
 def listIndexes: ListIndexesObservable[Map[String, Any]]
 def indexList(): List[MongoIndex]
 def indexForName(name: String): Option[MongoIndex]
@@ -127,4 +129,17 @@ Bulk-import a newline-delimited JSON file (one document per line):
 def importJsonFile(file: better.files.File): SingleObservable[BulkWriteResult]
 def importJsonFile(url: java.net.URL): SingleObservable[BulkWriteResult]
 def importJsonFile(uri: java.net.URI): SingleObservable[BulkWriteResult]
+```
+
+### Decoding Errors
+
+If a document cannot be decoded into the DAO's type, the observable fails with a `MongoCampDecodingException`. The circe `DecodingFailure` is available as the cause. Documents are never silently replaced by `null`.
+
+```scala
+try {
+  PersonDAO.find().resultList()
+}
+catch {
+  case e: MongoCampDecodingException => println(e.getCause)
+}
 ```

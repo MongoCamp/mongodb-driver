@@ -160,4 +160,119 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(updated.getIntValue("test.test.test.test"), 42)
   }
 
+  test("updateDocumentValue keeps Int64 and Int32 types") {
+    val doc = Document("a" -> 1L, "b" -> 1)
+    val r   = BsonConverter.updateDocumentValue(doc, "c", "x")
+    assert(r.toBsonDocument.get("a").isInt64)
+    assert(r.toBsonDocument.get("b").isInt32)
+  }
+
+  test("updateDocumentValue keeps Date/ObjectId/Decimal128 in nested documents") {
+    val id   = new ObjectId()
+    val date = new Date(1700000000000L)
+    val dec  = BsonDecimal128("12.5")
+    val doc  = Document("n" -> Document("id" -> id, "date" -> date, "dec" -> dec, "l" -> 5L))
+    val r    = BsonConverter.updateDocumentValue(doc, "n.other", "x").toBsonDocument.getDocument("n")
+    assert(r.get("id").isObjectId)
+    assertEquals(r.get("id").asObjectId().getValue, id)
+    assert(r.get("date").isDateTime)
+    assertEquals(r.get("date").asDateTime().getValue, date.getTime)
+    assert(r.get("dec").isDecimal128)
+    assert(r.get("l").isInt64)
+    assertEquals(r.get("other").asString().getValue, "x")
+  }
+
+  test("updateDocumentValue sets nested key and creates missing parents") {
+    val r = BsonConverter.updateDocumentValue(Document(), "x.y.z", 5)
+    assertEquals(r.toBsonDocument.getDocument("x").getDocument("y").getInt32("z").getValue, 5)
+    val r2 = BsonConverter.updateDocumentValue(Document("x" -> Document("keep" -> 1)), "x.y", 2)
+    assertEquals(r2.toBsonDocument.getDocument("x").getInt32("keep").getValue, 1)
+    assertEquals(r2.toBsonDocument.getDocument("x").getInt32("y").getValue, 2)
+  }
+
+  test("updateDocumentValue does not mutate the input document") {
+    val doc = Document("a" -> Document("b" -> 1))
+    BsonConverter.updateDocumentValue(doc, "a.b", 2)
+    BsonConverter.updateDocumentValue(doc, "a.c.d", 3)
+    assertEquals(doc.toBsonDocument.getDocument("a").getInt32("b").getValue, 1)
+    assert(!doc.toBsonDocument.getDocument("a").containsKey("c"))
+  }
+
+  test("updateDocumentValue throws when a parent is not a document") {
+    val doc = Document("a" -> "text")
+    intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b.c", 1))
+    intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b", 1))
+    assertEquals(doc.toBsonDocument.getString("a").getValue, "text")
+  }
+
+  test("updateDocumentValue does not share a BsonDocument value with the caller") {
+    val input = new org.bson.BsonDocument("x", new org.bson.BsonInt32(1))
+    val r     = BsonConverter.updateDocumentValue(Document("a" -> 1), "n", input)
+    input.put("x", new org.bson.BsonInt32(2))
+    input.put("y", new org.bson.BsonInt32(3))
+    val stored = r.toBsonDocument.getDocument("n")
+    assertEquals(stored.getInt32("x").getValue, 1)
+    assert(!stored.containsKey("y"))
+  }
+
+  test("updateDocumentValue does not share a BsonArray value with the caller") {
+    val inner = new org.bson.BsonDocument("k", new org.bson.BsonInt32(1))
+    val input = new org.bson.BsonArray(java.util.Arrays.asList[org.bson.BsonValue](new org.bson.BsonInt32(1), inner))
+    val r     = BsonConverter.updateDocumentValue(Document(), "n.list", input)
+    input.add(new org.bson.BsonInt32(9))
+    inner.put("k", new org.bson.BsonInt32(5))
+    val stored = r.toBsonDocument.getDocument("n").getArray("list")
+    assertEquals(stored.size(), 2)
+    assertEquals(stored.get(1).asDocument().getInt32("k").getValue, 1)
+  }
+
+  test("updateDocumentValue throws when the parent is BsonNull") {
+    val doc = Document("a" -> org.bson.BsonNull.VALUE)
+    val ex  = intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b", 1))
+    assert(ex.getMessage.contains("not a document"), ex.getMessage)
+    assert(doc.toBsonDocument.get("a").isNull)
+  }
+
+  test("documentValueOption resolves nested keys once") {
+    val doc = Document("a" -> Document("b" -> Document("c" -> 7L)))
+    assertEquals(BsonConverter.documentValueOption(doc, "a.b.c"), Some(7L))
+    assertEquals(BsonConverter.documentValueOption(doc, "a.x.c"), None)
+    assertEquals(BsonConverter.documentValueOption(Document("a" -> 1), "a.b"), None)
+  }
+
+  test("converterPlugin is visible across threads") {
+    val field = BsonConverter.getClass.getDeclaredField("converterPlugin")
+    assert(java.lang.reflect.Modifier.isVolatile(field.getModifiers))
+  }
+
+
+  class CustomTestException(msg: String) extends Exception(msg)
+
+  test("Throwable is converted to message and className") {
+    val doc = BsonConverter.toBson(new CustomTestException("custom boom")).asDocument()
+    assertEquals(doc.getString("message").getValue, "custom boom")
+    assertEquals(doc.getString("className").getValue, classOf[CustomTestException].getName)
+  }
+
+  test("Throwable with a stored class name is converted with that class name") {
+    class StoredNameException(override val className: Option[String]) extends Exception("stored") with HasStoredClassName
+    assertEquals(BsonConverter.toBson(new StoredNameException(Some("a.b.Stored"))).asDocument().getString("className").getValue, "a.b.Stored")
+    assertEquals(BsonConverter.toBson(new StoredNameException(None)).asDocument().getString("className").getValue, classOf[StoredNameException].getName)
+  }
+
+  test("Throwable without message is converted to null message") {
+    val doc = BsonConverter.toBson(new RuntimeException()).asDocument()
+    assert(doc.get("message").isNull)
+    assertEquals(doc.getString("className").getValue, "java.lang.RuntimeException")
+  }
+
+  test("converterPlugin takes precedence over the Throwable conversion") {
+    val previous = BsonConverter.converterPlugin
+    BsonConverter.converterPlugin = new AbstractConverterPlugin {
+      override def customClassList: List[Class[_]] = List(classOf[IllegalStateException])
+      override def toBson(value: Any): BsonValue   = BsonString("from-plugin")
+    }
+    try assertEquals(BsonConverter.toBson(new IllegalStateException("x")), BsonString("from-plugin"))
+    finally BsonConverter.converterPlugin = previous
+  }
 }

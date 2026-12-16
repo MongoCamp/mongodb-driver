@@ -1,10 +1,15 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
+import dev.mongocamp.driver.mongodb.test.TestDatabase._
+import org.mongodb.scala.bson.ObjectId
+import org.mongodb.scala.model.Filters.equal
 import java.io.InputStream
 import java.io.Reader
 import java.net.URL
 import java.sql.Date
+import java.sql.SQLException
 import java.sql.Time
 import java.sql.Timestamp
 import java.util.Calendar
@@ -21,14 +26,74 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     preparedStatement2.executeUpdate("DELETE FROM table_name WHERE column2 = 123;")
   }
 
-  test("execute should return false for null SQL") {
-    assert(!preparedStatement.execute(null))
+  test("execute throws SQLException for unparsable SQL") {
+    intercept[SQLException](preparedStatement.execute("selec * frm"))
   }
 
-  test("executeQuery should return empty result set for unsupported SQL") {
-    val resultSet = preparedStatement.executeQuery("unsupported SQL")
-    assert(resultSet != null)
-    assertEquals(resultSet.next(), false)
+  test("execute throws SQLException for null SQL") {
+    intercept[SQLException](preparedStatement.execute(null))
+  }
+
+  test("executeQuery throws SQLException for unsupported SQL") {
+    intercept[SQLException](preparedStatement.executeQuery("unsupported SQL"))
+  }
+
+  private def columnNames(rs: java.sql.ResultSet): List[String] = {
+    val md = rs.getMetaData
+    (1 to md.getColumnCount).map(md.getColumnLabel).toList
+  }
+
+  private def prepareIdCollection(): Unit = {
+    val st = connection.createStatement()
+    st.executeUpdate("delete from id_detect_jdbc where user_id = 'u1'")
+    st.executeUpdate("insert into id_detect_jdbc (user_id, name) values ('u1', 'n1')")
+  }
+
+  test("select of field user_id removes _id but keeps user_id") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select user_id from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assertEquals(rs.getString("user_id"), "u1")
+    assert(!columnNames(rs).contains("_id"))
+    assert(columnNames(rs).contains("user_id"))
+  }
+
+  test("select _id keeps _id") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select _id from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assert(columnNames(rs).contains("_id"))
+    assert(rs.getString("_id").nonEmpty)
+  }
+
+  test("select qualified id_detect_jdbc._id keeps _id") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select id_detect_jdbc._id, user_id from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assert(rs.getString("_id").nonEmpty)
+  }
+
+  test("select _ID (upper case) keeps _id") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select _ID from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assert(columnNames(rs).map(_.toLowerCase).contains("_id"))
+  }
+
+  test("select name as _id (alias) keeps _id") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select name as _id from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assertEquals(rs.getString("_id"), "n1")
+  }
+
+  test("select * keeps today's behaviour (no _id column)") {
+    prepareIdCollection()
+    val rs = connection.createStatement().executeQuery("select * from id_detect_jdbc where user_id = 'u1'")
+    assertEquals(rs.next(), true)
+    assert(!columnNames(rs).contains("_id"))
+    assert(columnNames(rs).contains("user_id"))
+    connection.createStatement().executeUpdate("delete from id_detect_jdbc where user_id = 'u1'")
   }
 
   test("setSql should set the SQL string") {
@@ -321,8 +386,10 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(preparedStatement.getFetchDirection, java.sql.ResultSet.FETCH_FORWARD)
   }
 
-  test("getFetchSize should return -1") {
-    assertEquals(preparedStatement.getFetchSize, -1)
+  test("getFetchSize should default to 0 and accept its own value in setFetchSize") {
+    assertEquals(preparedStatement.getFetchSize, 0)
+    preparedStatement.setFetchSize(preparedStatement.getFetchSize)
+    assertEquals(preparedStatement.getFetchSize, 0)
   }
 
   test("getResultSetType should return TYPE_FORWARD_ONLY") {
@@ -477,38 +544,225 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("set values should not throw exception") {
-    preparedStatement.addBatch()
-    preparedStatement.setCharacterStream(1, null, 0)
-    preparedStatement.setRef(1, null)
-    preparedStatement.setBlob(1, null.asInstanceOf[java.sql.Blob])
-    preparedStatement.setClob(1, null.asInstanceOf[java.sql.Clob])
     preparedStatement.setDate(1, new Date(0), Calendar.getInstance())
     preparedStatement.setTime(1, new Time(0), Calendar.getInstance())
     preparedStatement.setTimestamp(1, new Timestamp(0), Calendar.getInstance())
     preparedStatement.setNull(1, 0, "typeName")
     preparedStatement.setURL(1, new URL("http://example.com"))
-    preparedStatement.setRowId(1, null)
     preparedStatement.setNString(1, null)
+    preparedStatement.setCharacterStream(1, null, 0)
     preparedStatement.setNCharacterStream(1, null, 0L)
+    preparedStatement.setNCharacterStream(1, null)
+    preparedStatement.setCharacterStream(1, null, 0L)
+    preparedStatement.setCharacterStream(1, null)
+    preparedStatement.setClob(1, null.asInstanceOf[java.sql.Clob])
     preparedStatement.setNClob(1, null.asInstanceOf[java.sql.NClob])
     preparedStatement.setClob(1, null, 0L)
-    preparedStatement.setBlob(1, null, 0L)
     preparedStatement.setNClob(1, null, 0L)
-    preparedStatement.setSQLXML(1, null)
-    preparedStatement.setAsciiStream(1, null, 0L)
-    preparedStatement.setBinaryStream(1, null, 0L)
-    preparedStatement.setCharacterStream(1, null, 0L)
-    preparedStatement.setAsciiStream(1, null)
-    preparedStatement.setBinaryStream(1, null)
-    preparedStatement.setCharacterStream(1, null)
-    preparedStatement.setNCharacterStream(1, null)
-    preparedStatement.setClob(1, null.asInstanceOf[java.sql.Clob])
-    preparedStatement.setBlob(1, null.asInstanceOf[java.sql.Blob])
-    preparedStatement.setNClob(1, null.asInstanceOf[java.sql.NClob])
-    preparedStatement.setArray(1, null.asInstanceOf[java.sql.Array])
-    preparedStatement.setAsciiStream(1, null.asInstanceOf[InputStream], 1)
-    preparedStatement.setUnicodeStream(1, null.asInstanceOf[InputStream], 1)
-    preparedStatement.setBinaryStream(1, null.asInstanceOf[InputStream], 1)
+    preparedStatement.setClob(1, null.asInstanceOf[Reader])
+    preparedStatement.setNClob(1, null.asInstanceOf[Reader])
     assertEquals(preparedStatement.getMetaData, null)
+  }
+
+  test("setNString, setCharacterStream and setClob bind the text as string literal") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setNString(1, "O'Neil")
+    assertEquals(ps.getString(1), "O'Neil")
+    ps.setCharacterStream(1, new java.io.StringReader("reader"), 6)
+    assertEquals(ps.getString(1), "reader")
+    ps.setNCharacterStream(1, new java.io.StringReader("nreader"))
+    assertEquals(ps.getString(1), "nreader")
+    ps.setClob(1, new java.io.StringReader("clob"), 4L)
+    assertEquals(ps.getString(1), "clob")
+    ps.setNClob(1, new java.io.StringReader("nclob"))
+    assertEquals(ps.getString(1), "nclob")
+    // characterization: a null parameter is stored as the SQL text "null"
+    ps.setNString(1, null)
+    assertEquals(ps.getString(1), "null")
+  }
+
+  test("getString of a bound parameter keeps quotes inside the value") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setString(1, "it's a 'test'")
+    assertEquals(ps.getString(1), "it's a 'test'")
+    ps.setTimestamp(1, new Timestamp(0))
+    assertEquals(ps.getString(1), "1970-01-01T00:00:00Z")
+  }
+
+  test("setCharacterStream and setClob with a length read at most that many characters") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setCharacterStream(1, new java.io.StringReader("abcdef"), 3)
+    assertEquals(ps.getString(1), "abc")
+    ps.setCharacterStream(1, new java.io.StringReader("abcdef"), 3L)
+    assertEquals(ps.getString(1), "abc")
+    ps.setClob(1, new java.io.StringReader("abcdef"), 2L)
+    assertEquals(ps.getString(1), "ab")
+    ps.setNClob(1, new java.io.StringReader("abcdef"), 4L)
+    assertEquals(ps.getString(1), "abcd")
+    ps.setNCharacterStream(1, new java.io.StringReader("abcdef"), 0L)
+    assertEquals(ps.getString(1), "")
+    ps.setClob(1, new java.io.StringReader("abc"), 10L)
+    assertEquals(ps.getString(1), "abc")
+  }
+
+  test("setObject with an Iterable cannot comment out the rest of a DELETE") {
+    val before = PersonDAO.count().result()
+    val del    = newStatement("DELETE FROM people WHERE name = ? AND guid = ?")
+    intercept[SQLException](del.setObject(1, List("a\"] OR 1=1 --")))
+    del.setString(2, "no-such-guid")
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setNString with quote cannot alter the statement") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setNString(1, "x' OR name <> '")
+    assertEquals(ps.executeQuery().next(), false)
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("unsupported parameter types throw SQLFeatureNotSupportedException instead of being ignored") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    assertThrowsFeatureNotSupportedException(ps.setRef(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setBlob(1, null.asInstanceOf[java.sql.Blob]))
+    assertThrowsFeatureNotSupportedException(ps.setBlob(1, null.asInstanceOf[InputStream]))
+    assertThrowsFeatureNotSupportedException(ps.setBlob(1, null, 0L))
+    assertThrowsFeatureNotSupportedException(ps.setRowId(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setSQLXML(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setArray(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setAsciiStream(1, null, 0))
+    assertThrowsFeatureNotSupportedException(ps.setAsciiStream(1, null, 0L))
+    assertThrowsFeatureNotSupportedException(ps.setAsciiStream(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setUnicodeStream(1, null, 0))
+    assertThrowsFeatureNotSupportedException(ps.setBinaryStream(1, null, 0))
+    assertThrowsFeatureNotSupportedException(ps.setBinaryStream(1, null, 0L))
+    assertThrowsFeatureNotSupportedException(ps.setBinaryStream(1, null))
+  }
+
+  test("batch methods throw SQLFeatureNotSupportedException instead of doing nothing") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    assertThrowsFeatureNotSupportedException(ps.addBatch())
+    assertThrowsFeatureNotSupportedException(ps.addBatch("select * from people"))
+    assertThrowsFeatureNotSupportedException(ps.executeBatch())
+    ps.clearBatch()
+  }
+
+  test("execute sets the last result set") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setString(1, "nobody")
+    assertEquals(ps.execute(), true)
+    assert(ps.getResultSet != null)
+    assertEquals(ps.getResultSet.next(), false)
+  }
+
+  private def assertThrowsFeatureNotSupportedException(f: => Any): Unit = {
+    intercept[java.sql.SQLFeatureNotSupportedException](f)
+  }
+
+  private def newStatement(sql: String): MongoPreparedStatement = {
+    val ps = MongoPreparedStatement(connection.asInstanceOf[MongoJdbcConnection])
+    ps.setSql(sql)
+    ps
+  }
+
+  test("setString with injection payload matches no rows and deletes nothing") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setString(1, "x' OR name <> '")
+    assertEquals(ps.executeQuery().next(), false)
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setString with injection payload cannot widen a DELETE") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("DELETE FROM people WHERE name = ?")
+    ps.setString(1, "x' OR name <> '")
+    assertEquals(ps.executeUpdate(), 0)
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setString with question mark, line and block comment sequences cannot alter the statement") {
+    val before = PersonDAO.count().result()
+    Seq("x' OR name = ? --", "x' /* ", "*/ OR '1'='1", "?", "--").foreach {
+      payload =>
+        val ps = newStatement("SELECT * FROM people WHERE name = ? AND email = ?")
+        ps.setString(1, payload)
+        ps.setString(2, payload)
+        assertEquals(ps.executeQuery().next(), false, payload)
+    }
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setString with quote finds the matching row") {
+    val victim = PersonDAO.find().resultList().head.copy(guid = "jdbc-oneil-target", name = "O'Neil", _id = new ObjectId())
+    PersonDAO.insertOne(victim).result()
+    try {
+      val ps = newStatement("SELECT * FROM people WHERE name = ?")
+      ps.setString(1, "O'Neil")
+      val rs = ps.executeQuery()
+      assert(rs.next())
+      assertEquals(rs.getString("guid"), "jdbc-oneil-target")
+    }
+    finally {
+      PersonDAO.deleteOne(equal("guid", "jdbc-oneil-target")).result()
+    }
+  }
+
+  test("setString(null) binds SQL NULL, setString(\"null\") binds the text") {
+    val victim = PersonDAO.find().resultList().head.copy(guid = "jdbc-null-text-target", name = "null", _id = new ObjectId())
+    PersonDAO.insertOne(victim).result()
+    try {
+      val text = newStatement("SELECT * FROM people WHERE name = ?")
+      text.setString(1, "null")
+      val rs = text.executeQuery()
+      assert(rs.next())
+      assertEquals(rs.getString("guid"), "jdbc-null-text-target")
+
+      val nul = newStatement("SELECT * FROM people WHERE name = ?")
+      nul.setString(1, null)
+      assertEquals(nul.executeQuery().next(), false)
+    }
+    finally {
+      PersonDAO.deleteOne(equal("guid", "jdbc-null-text-target")).result()
+    }
+  }
+
+  test("setObject(String) is quoted too") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setObject(1, "x' OR name <> '")
+    assertEquals(ps.executeQuery().next(), false)
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setObject with StringBuilder, Character and enum values is quoted") {
+    val before = PersonDAO.count().result()
+    Seq[Any](new StringBuilder("x' OR name <> '"), new java.lang.StringBuilder("x' OR name <> '"), java.lang.Character.valueOf('\''), java.util.concurrent.TimeUnit.SECONDS)
+      .foreach {
+        payload =>
+          val ps = newStatement("SELECT * FROM people WHERE name = ?")
+          ps.setObject(1, payload)
+          assertEquals(ps.executeQuery().next(), false, payload.toString)
+          val del = newStatement("DELETE FROM people WHERE name = ?")
+          del.setObject(1, payload)
+          assertEquals(del.executeUpdate(), 0, payload.toString)
+    }
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("setObject with an Iterable element containing a double quote is rejected") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    Seq[Any](List("a\" OR name <> \""), List("a\"] OR 1=1 OR name = [\"b"), Seq(Map("k\"" -> 1))).foreach {
+      payload =>
+        intercept[SQLException](ps.setObject(1, payload))
+    }
+  }
+
+  test("setObject with Iterable keeps rendering safe values (characterization)") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setObject(1, List("it's", "back\\slash\\", "line\nbreak"))
+    assertEquals(ps.getString(1), "[\"it's\",\"back\\\\slash\\\\\",\"line\\nbreak\"]")
+    ps.setObject(1, Array[Byte](1, 2, 3))
+    assertEquals(ps.getString(1), "[1,2,3]")
   }
 }

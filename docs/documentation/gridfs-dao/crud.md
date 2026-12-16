@@ -12,7 +12,7 @@ Possible Metadata types:
 * Map
 * Scala Case Class
 
-The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file.
+The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file and defaults to 256 KiB (`1024 * 256` bytes).
 
 ### From a file
 
@@ -49,7 +49,7 @@ def findById(oid: ObjectId): GridFSFindObservable
 def findByMetadataValue(key: String, value: Any): GridFSFindObservable
 ```
 
-`findByMetadataValue` prefixes the key with `metadata.` if it does not start with `metadata`.
+The optional `limit` restricts the number of returned files, `0` (default) means no limit. `findByMetadataValue` prefixes the key with `metadata.` if it does not start with `metadata`.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-find{scala}
 
@@ -62,10 +62,12 @@ def download(oid: ObjectId): GridFSDownloadObservable
 def download(id: ObjectId, file: better.files.File): GridFSStreamObserver
 def download(oid: ObjectId, outputStream: java.io.OutputStream): GridFSStreamObserver
 def downloadFileResult(id: ObjectId, file: better.files.File): Long
+def downloadFileResult(id: ObjectId, file: better.files.File, maxWait: Duration): Long
 def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream): Long
+def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration): Long
 ```
 
-`downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes.
+`downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes. They wait at most `maxWait` (the variants without `maxWait` use the configured `maxWait`, 10 seconds). Stream errors (for example a failing `OutputStream`) are thrown as an exception and a download that does not finish in time throws a `TimeoutException`. On a timeout (or when the waiting thread is interrupted) the download is cancelled: no further write is admitted and the stream is closed, so the content is incomplete. A write that is already running is not interrupted, the stream is closed right after it. The `GridFSStreamObserver` returned by `download(...)` can be cancelled the same way with `cancel()`.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-download{scala}
 
@@ -104,7 +106,7 @@ Read only accessors:
 * `chunkSizeBytes: Int`
 * `readConcern`, `writeConcern`, `readPreference`
 
-Configuration functions return `Unit`. Each call replaces the bucket of the DAO with a new bucket for the same name that has only this one setting applied.
+Configuration functions return `Unit`. The settings add up: every call keeps the settings of the earlier calls and changes only its own one. The DAO resolves its bucket from the current database of the `DatabaseProvider` on every use, so it keeps working after `closeClient()` and keeps its settings.
 
 ```scala
 ImageFilesDAO.withReadConcern(readConcern: ReadConcern)

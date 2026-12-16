@@ -3,7 +3,12 @@ package dev.mongocamp.driver.mongodb.sync
 import dev.mongocamp.driver.mongodb.server.LocalServer
 import dev.mongocamp.driver.mongodb.sync.TestSync._
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase
+import dev.mongocamp.driver.mongodb._
 import munit.FunSuite
+import scala.jdk.CollectionConverters._
+import org.mongodb.scala.documentToUntypedDocument
+import org.mongodb.scala.model.Filters.equal
+import org.mongodb.scala.model.Updates.set
 
 class SyncSuite extends FunSuite {
 
@@ -55,6 +60,35 @@ class SyncSuite extends FunSuite {
     assertEquals(TestSync.sourceCount(TestCollectionSourceTargetName), 505L)
   }
 
+  test("changed documents are replaced in target instead of failing with duplicate key") {
+    val name = TestSync.TestCollectionChangedName
+    TestSync.resetCollection(name)
+    TestSync.insertIntoSource(CountSmall, name)
+    assert(TestSync.mongoSyncer.sync(name).head.acknowleged)
+    val id = TestSync.mongoSyncer.source.dao(name).find().resultList().head.getObjectId("_id")
+    TestSync.mongoSyncer.source.collection(name).updateOne(equal("_id", id), set("string", "Changed")).result()
+    val result = TestSync.mongoSyncer.sync(name).head
+    assert(result.acknowleged)
+    assertEquals(result.exception, None)
+    assertEquals(result.synced, 1)
+    assertEquals(TestSync.mongoSyncer.target.dao(name).find(equal("_id", id)).resultList().head.getString("string"), "Changed")
+    assertEquals(TestSync.targetCount(name), CountSmall.toLong)
+    TestSync.resetCollection(name)
+  }
+
+  // characterization test: already passes before the fix
+  test("sync of unchanged collection reports 0 synced and no error") {
+    val name = TestSync.TestCollectionChangedName
+    TestSync.resetCollection(name)
+    TestSync.insertIntoSource(CountSmall, name)
+    TestSync.mongoSyncer.sync(name)
+    val result = TestSync.mongoSyncer.sync(name).head
+    assert(result.acknowleged)
+    assertEquals(result.exception, None)
+    assertEquals(result.synced, 0)
+    TestSync.resetCollection(name)
+  }
+
   test("Collection should be synced two way") {
     var result: MongoSyncResult = TestSync.mongoSyncer.sync(TestCollectionTwoWayName).head
     assert(result.acknowleged)
@@ -86,5 +120,210 @@ class SyncSuite extends FunSuite {
     assertEquals(result.countBefore, 510)
     assertEquals(result.synced, 0)
     assertEquals(TestSync.sourceCount(TestCollectionTwoWayName), 510L)
+  }
+
+  private val BatchCollection = "sync-test-batches"
+
+  private def runBatchSync(
+    batchSize: Int,
+    count: Int,
+    sizes: java.util.concurrent.ConcurrentLinkedQueue[Int],
+    configure: MongoSyncOperation => Unit = _ => ()
+  ): MongoSyncResult = {
+    TestSync.resetCollection(BatchCollection)
+    val docs = (1 to count).map(i => org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "n" -> i))
+    TestSync.mongoSyncer.source.collection(BatchCollection).insertMany(docs).result()
+    val operation = MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = batchSize)
+    operation.batchListener = size => sizes.add(size)
+    configure(operation)
+    operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
+  }
+
+  test("sync of more documents than one batch works and reports correct counts") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      val result = runBatchSync(100, 2500, sizes)
+      assert(result.acknowleged)
+      assertEquals(result.synced, 2500)
+      assertEquals(result.countAfter, 2500)
+      assertEquals(TestSync.targetCount(BatchCollection), 2500L)
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
+  test("each batch issues a $in filter of at most batchSize ids") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      runBatchSync(100, 250, sizes)
+      assertEquals(sizes.asScala.toList, List(100, 100, 50))
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
+  private def lastSyncCount(db: dev.mongocamp.driver.mongodb.database.DatabaseProvider): Long =
+    db.collection(BatchCollection).countDocuments(org.mongodb.scala.model.Filters.exists(MongoSyncOperation.SyncColumnLastSync)).result()
+
+  test("all documents of a multi batch sync carry _lastSync on both sides (characterization)") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      val result = runBatchSync(100, 250, sizes)
+      assertEquals(result.synced, 250)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.source), 250L)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.target), 250L)
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
+  test("a failure in a later batch keeps the completed batches consistent and a rerun finishes the rest") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      val result = runBatchSync(
+        100,
+        250,
+        sizes,
+        operation => {
+          var calls = 0
+          operation.batchListener = size => {
+            calls += 1
+            sizes.add(size)
+            if (calls == 2) throw new IllegalStateException("second batch failed")
+          }
+        }
+      )
+      assert(!result.acknowleged)
+      assert(result.exception.exists(_.getMessage.contains("second batch failed")))
+      assertEquals(TestSync.targetCount(BatchCollection), 100L)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.source), 100L)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.target), 100L)
+      val rerun = MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = 100)
+        .excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target)
+        .head
+      assert(rerun.acknowleged)
+      assertEquals(rerun.synced, 150)
+      assertEquals(rerun.countAfter, 250)
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
+  test("code default of the sync log collection name matches reference.conf") {
+    val fromReference = com.typesafe.config.ConfigFactory.parseResources("reference.conf").getString("dev.mongocamp.mongodb.sync.syncLogTableName")
+    assertEquals(MongoSyncOperation.SyncLogTableNameDefault, fromReference)
+    assertEquals(MongoSyncOperation.SyncLogTableNameDefault, "mongo-sync-log")
+  }
+
+  test("batchSize must be positive") {
+    intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = 0))
+    intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = -5))
+  }
+
+  test("sync log with an exception can be read back") {
+    val dao    = TestSync.mongoSyncer.MongoSyncResultDAO
+    val marker = "sync-log-exception-test"
+    try {
+      dao.insertOne(MongoSyncResult(marker, exception = Some(new RuntimeException("sync boom")))).result()
+      val raw = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName).find(equal("collectionName", marker)).resultList().head
+      assertEquals(raw.get("exception").get.asDocument().getString("message").getValue, "sync boom")
+      val log = dao.find(equal("collectionName", marker)).resultList()
+      assert(log.exists(_.exception.exists(_.getMessage.contains("sync boom"))))
+    }
+    finally dao.deleteMany(equal("collectionName", marker)).result()
+  }
+
+  test("sync log with an exception without message can be read back") {
+    val dao    = TestSync.mongoSyncer.MongoSyncResultDAO
+    val marker = "sync-log-exception-null-message-test"
+    try {
+      dao.insertOne(MongoSyncResult(marker, exception = Some(new RuntimeException()))).result()
+      val log = dao.find(equal("collectionName", marker)).resultList()
+      assertEquals(log.size, 1)
+      assert(log.head.exception.isDefined)
+      assertEquals(log.head.exception.get.getMessage, null)
+    }
+    finally dao.deleteMany(equal("collectionName", marker)).result()
+  }
+
+  test("sync log keeps the stored class name and distinguishes empty from missing message") {
+    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
+    val markers = List("sync-log-class-name", "sync-log-empty-message")
+    def stored(marker: String): StoredSyncException =
+      dao.find(equal("collectionName", marker)).resultList().head.exception.get.asInstanceOf[StoredSyncException]
+    try {
+      dao.insertOne(MongoSyncResult(markers(0), exception = Some(new IllegalStateException("sync boom")))).result()
+      dao.insertOne(MongoSyncResult(markers(1), exception = Some(new RuntimeException("")))).result()
+      assertEquals(stored(markers(0)).className, Some("java.lang.IllegalStateException"))
+      assertEquals(stored(markers(0)).getMessage, "sync boom")
+      assertEquals(stored(markers(1)).getMessage, "")
+    }
+    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+  }
+
+  test("a stored exception written again keeps its original class name") {
+    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
+    val markers = List("sync-log-roundtrip-1", "sync-log-roundtrip-2")
+    def stored(marker: String): StoredSyncException =
+      dao.find(equal("collectionName", marker)).resultList().head.exception.get.asInstanceOf[StoredSyncException]
+    try {
+      dao.insertOne(MongoSyncResult(markers(0), exception = Some(new IllegalStateException("round trip")))).result()
+      val first = stored(markers(0))
+      dao.insertOne(MongoSyncResult(markers(1), exception = Some(first))).result()
+      val second = stored(markers(1))
+      assertEquals(second.className, Some("java.lang.IllegalStateException"))
+      assertEquals(second, first)
+    }
+    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+  }
+
+  test("StoredSyncException equality, copy and toString include the class name") {
+    val a = new StoredSyncException(Some("a.A"), Some("m"))
+    val b = new StoredSyncException(Some("b.B"), Some("m"))
+    assertNotEquals(a, b)
+    assertEquals(a, new StoredSyncException(Some("a.A"), Some("m")))
+    assertEquals(a.hashCode(), new StoredSyncException(Some("a.A"), Some("m")).hashCode())
+    assertEquals(a.copy("n").asInstanceOf[StoredSyncException].className, Some("a.A"))
+    assertEquals(a.toString, "a.A: m")
+    assertEquals(new StoredSyncException(Some("a.A"), None).toString, "a.A")
+  }
+
+  test("StoredSyncException equality is symmetric with MongoSyncException") {
+    val stored = new StoredSyncException(Some("a.A"), Some("m"))
+    val plain  = MongoSyncException("m")
+    assertEquals(stored.equals(plain), plain.equals(stored))
+    assert(!plain.equals(stored))
+    assert(!stored.equals(plain))
+    assert(plain.equals(MongoSyncException("m")))
+  }
+
+  test("sync log decodes exceptions stored as plain string, without message and with null message") {
+    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
+    val coll    = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
+    val markers = List("sync-log-raw-plain", "sync-log-raw-missing", "sync-log-raw-null")
+    def raw(marker: String, exception: org.bson.BsonValue) =
+      org.mongodb.scala.bson.collection.immutable.Document(
+        "collectionName" -> marker,
+        "syncDate"       -> new java.util.Date(),
+        "acknowleged"    -> false,
+        "synced"         -> -1,
+        "countBefore"    -> -1,
+        "countAfter"     -> -1,
+        "syncTime"       -> -1L,
+        "exception"      -> exception
+      )
+    def message(marker: String): String =
+      dao.find(equal("collectionName", marker)).resultList().head.exception.get.getMessage
+    try {
+      coll
+        .insertMany(
+          List(
+            raw(markers(0), org.mongodb.scala.bson.BsonString("plain")),
+            raw(markers(1), org.mongodb.scala.bson.BsonDocument("className" -> "x")),
+            raw(markers(2), org.mongodb.scala.bson.BsonDocument("message" -> org.mongodb.scala.bson.BsonNull()))
+          )
+        )
+        .result()
+      assertEquals(message(markers(0)), "plain")
+      assertEquals(message(markers(1)), null)
+      assertEquals(message(markers(2)), null)
+    }
+    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
   }
 }

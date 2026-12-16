@@ -19,6 +19,17 @@ class LuceneSearchSuite extends BasePersonSuite {
     assertEquals(search.head.name, "Cheryl Hoffman")
   }
 
+  test("negated match all query matches nothing") {
+    val all     = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("*:*", "id"))).resultList()
+    assert(all.nonEmpty)
+    val none = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("-*:*", "id"))).resultList()
+    assertEquals(none.size, 0)
+    val combined = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("+name:*Cecile* -*:*", "id"))).resultList()
+    assertEquals(combined.size, 0)
+    val positive = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("+name:*Cecile* +*:*", "id"))).resultList()
+    assert(positive.nonEmpty)
+  }
+
   test("search with extended query") {
     val luceneQuery = LuceneQueryConverter.parse("(favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile* AND -active:false AND 123", "id")
     // #region lucene-parser-with-explicit

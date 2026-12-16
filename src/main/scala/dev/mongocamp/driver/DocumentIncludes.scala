@@ -21,28 +21,9 @@ trait DocumentIncludes {
 
   implicit def documentFromMutableMap(map: collection.mutable.Map[String, Any]): Document = documentFromScalaMap(map.toMap)
 
-  implicit def documentFromScalaMap(map: Map[String, Any]): Document = {
-    var result = Document()
-    map.keys.foreach {
-      key =>
-        val v = map.getOrElse(key, null)
-        result.+=(key -> BsonConverter.toBson(v))
-    }
-    result
-  }
+  implicit def documentFromScalaMap(map: Map[String, Any]): Document = Converter.toDocument(map)
 
-  implicit def documentFromDocument(doc: org.bson.Document): Document = {
-    var result = Document()
-    doc
-      .keySet()
-      .asScala
-      .foreach {
-        key =>
-          val v = doc.get(key)
-          result.+=(key -> BsonConverter.toBson(v))
-      }
-    result
-  }
+  implicit def documentFromDocument(doc: org.bson.Document): Document = Converter.toDocument(doc)
 
   implicit def mapFromDocument(document: Document): Map[String, Any] = BsonConverter.asMap(document)
 

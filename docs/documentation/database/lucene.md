@@ -61,6 +61,12 @@ Like in Lucene the wildcard value has to match the whole value. The search is ca
 | `name:"*John Dowe*"`| `name` contains `John Dowe`            |
 | `name:J?hn`         | `name` is `J` + one character + `hn`   |
 
+### Supported Queries
+The converter supports term, quoted/phrase, range, prefix, wildcard and boolean queries and the match all query (`*:*`, which matches every document, while `-*:*` matches none). A boost (`name:John^2`) is ignored, because a filter has no score, the wrapped query is converted. All other query types (for example fuzzy `name:John~` and regular expression `name:/jo.n/` queries) can not be converted, the conversion throws an `IllegalArgumentException` that names the query type. Earlier versions ignored such queries, so the filter matched every document.
+
+### Field Names
+Field names are used as MongoDB keys. Dotted names like `address.city:Berlin` are allowed. Field names that are empty or contain an empty segment or a segment starting with `$` (`$where:x`, `a.$expr:x`, `a..b:x`) are not allowed, the conversion throws an `IllegalArgumentException`. The check is applied to every field a query uses, so an invalid default field throws as soon as a query uses it.
+
 ### Escaped Characters
 Characters with a special meaning in the Lucene syntax (`\ + - ! ( ) { } [ ] ^ " ~ * ? : / & |`) are escaped with a backslash. An escaped character is always the literal character, so `name:*Mary\-Jane*` finds `Mary-Jane Smith` and `name:*100\**` finds `100*` but not `1000`. A backslash is escaped with a second backslash (`path:*C\\temp*` finds `C\temp`).
 

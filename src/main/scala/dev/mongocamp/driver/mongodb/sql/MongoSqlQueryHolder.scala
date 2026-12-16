@@ -6,6 +6,7 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.sql.SQLCommandType.SQLCommandType
+import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import java.sql.SQLException
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -147,7 +148,7 @@ class MongoSqlQueryHolder {
     Option(sqlTable).map(_.getFullyQualifiedName.replace(".", CollectionSeparator).replace("'", "").replace("\"", "").replace("`", "")).orNull
   }
 
-  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true): Observable[Document] = {
+  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] = {
     sqlCommandType match {
       case SQLCommandType.Insert =>
         provider
@@ -166,7 +167,9 @@ class MongoSqlQueryHolder {
           )
 
       case SQLCommandType.Select =>
-        val originalObservable = provider.dao(getCollection).findAggregated(aggregatePipeline.toList, allowDiskUsage)
+        // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
+        val pipeline           = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
+        val originalObservable = provider.dao(getCollection).findAggregated(pipeline, allowDiskUsage)
         originalObservable
 
       case SQLCommandType.Update =>
@@ -252,6 +255,12 @@ class MongoSqlQueryHolder {
 
   def getKeysFromSelect: List[String] = keysFromSelect.toList
 
+  // a qualified or nested suffix match (e.g. `x._id`) is intentionally treated as the field itself
+  def selectsField(name: String): Boolean =
+    keysFromSelect.exists(
+      key => key.equalsIgnoreCase(name) || key.substring(key.lastIndexOf('.') + 1).equalsIgnoreCase(name)
+    )
+
   def hasFunctionCallInSelect: Boolean = keepOneDocument
 
   private def getUpdateOrDeleteFilter: Bson = {
@@ -263,12 +272,7 @@ class MongoSqlQueryHolder {
       case e: net.sf.jsqlparser.expression.LongValue   => e.getValue
       case e: net.sf.jsqlparser.expression.DoubleValue => e.getValue
       case e: net.sf.jsqlparser.expression.StringValue =>
-        if (e.getValue.equalsIgnoreCase("null")) {
-          null
-        }
-        else {
-          e.getValue
-        }
+        e.getNotExcapedValue
       case e: net.sf.jsqlparser.expression.BooleanValue   => e.getValue
       case e: net.sf.jsqlparser.expression.DateValue      => e.getValue
       case e: net.sf.jsqlparser.expression.TimeValue      => e.getValue
@@ -368,7 +372,15 @@ class MongoSqlQueryHolder {
           val functionName = if (e.isNot) "$nin" else "$in"
           queryMap.put(e.getLeftExpression.toString, Map(functionName -> value))
         case e: LikeExpression =>
-          val value = Map("$regex" -> e.getRightExpression.toString.replace("%", "(.*?)"), "$options" -> "i")
+          val pattern = e.getRightExpression match {
+            case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
+            case _                                           => throw new IllegalArgumentException("LIKE requires a string literal")
+          }
+          val escape = Option(e.getEscape).map {
+            case s: net.sf.jsqlparser.expression.StringValue if s.getNotExcapedValue.length == 1 => s.getNotExcapedValue.charAt(0)
+            case _ => throw new IllegalArgumentException("LIKE ESCAPE requires a single character string literal")
+          }
+          val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern, escape), "$options" -> "is")
           if (e.isNot) {
             queryMap.put(e.getLeftExpression.toString, Map("$not" -> value))
           }
@@ -871,6 +883,45 @@ class MongoSqlQueryHolder {
 }
 
 object MongoSqlQueryHolder {
+
+  // SQL LIKE: consecutive % collapse to one .* (avoids catastrophic backtracking), _ matches one char, everything else is literal
+  // With an escape character, the escape followed by %, _ or the escape itself stands for that literal character; any other use is rejected.
+  private[sql] def likeToRegex(pattern: String, escape: Option[Char] = None): String = {
+    val builder            = new StringBuilder("^")
+    var previousWasPercent = false
+    var i                  = 0
+    def literal(c: Char): Unit = {
+      previousWasPercent = false
+      builder.append(RegexEscape.literal(c))
+    }
+    while (i < pattern.length) {
+      val c = pattern.charAt(i)
+      if (escape.contains(c)) {
+        if (i + 1 >= pattern.length) {
+          throw new IllegalArgumentException("LIKE pattern must not end with the escape character")
+        }
+        i += 1
+        val next = pattern.charAt(i)
+        if (next != '%' && next != '_' && !escape.contains(next)) {
+          throw new IllegalArgumentException(s"LIKE escape character must be followed by %, _ or the escape character, found '$next'")
+        }
+        literal(next)
+      }
+      else if (c == '%') {
+        if (!previousWasPercent) builder.append(".*")
+        previousWasPercent = true
+      }
+      else if (c == '_') {
+        previousWasPercent = false
+        builder.append(".")
+      }
+      else {
+        literal(c)
+      }
+      i += 1
+    }
+    builder.append("$").toString
+  }
 
   def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = {
     try {

@@ -2,6 +2,7 @@ package dev.mongocamp.driver.mongodb.database
 
 import com.mongodb.connection.ClusterSettings
 import com.mongodb.connection.ConnectionPoolSettings
+import com.mongodb.connection.SslSettings
 import com.mongodb.event.CommandListener
 import com.mongodb.event.ConnectionPoolListener
 import com.mongodb.MongoCompressor
@@ -37,8 +38,23 @@ case class MongoConfig(
   customClientSettings: Option[MongoClientSettings] = None,
   serverAddressList: List[ServerAddress] = List.empty,
   replicaSetName: Option[String] = None,
-  serverSelectionTimeoutMS: FiniteDuration = MongoConfig.DefaultServerSelectionTimeout
+  serverSelectionTimeoutMS: FiniteDuration = MongoConfig.DefaultServerSelectionTimeout,
+  tls: Boolean = false,
+  tlsAllowInvalidHostnames: Boolean = false
 ) {
+
+  override def toString: String =
+    "MongoConfig(database=%s, host=%s, port=%d, applicationName=%s, userName=%s, password=%s, authDatabase=%s, replicaSetName=%s)".format(
+      database,
+      host,
+      port,
+      applicationName,
+      userName,
+      password.map(_ => "***"),
+      authDatabase,
+      replicaSetName
+    )
+
   lazy val clientSettings: MongoClientSettings = {
     if (customClientSettings.isDefined) {
       customClientSettings.get
@@ -95,6 +111,14 @@ case class MongoConfig(
       commandListener.foreach(
         listener => builder.addCommandListener(listener)
       )
+
+      // TLS is only ever switched on here, never off: tls = false leaves the driver defaults untouched.
+      // tlsAllowInvalidHostnames only takes effect together with tls = true.
+      if (tls) {
+        builder.applyToSslSettings(
+          (b: SslSettings.Builder) => b.enabled(true).invalidHostNameAllowed(tlsAllowInvalidHostnames)
+        )
+      }
 
       if (userName.isDefined && password.isDefined) {
         val credential: MongoCredential = createCredential(userName.get, authDatabase, password.get.toCharArray)
@@ -186,6 +210,9 @@ object MongoConfig extends ConfigHelper {
       }
     }
 
+    val tls                      = booleanConfig(configPath, "tls")
+    val tlsAllowInvalidHostnames = booleanConfig(configPath, "tlsAllowInvalidHostnames")
+
     MongoConfig(
       database,
       host,
@@ -198,7 +225,9 @@ object MongoConfig extends ConfigHelper {
       compressors,
       serverAddressList = additionalServerAddresses,
       replicaSetName = replicaSetName,
-      serverSelectionTimeoutMS = serverSelectionTimeoutMS
+      serverSelectionTimeoutMS = serverSelectionTimeoutMS,
+      tls = tls,
+      tlsAllowInvalidHostnames = tlsAllowInvalidHostnames
     )
   }
 

@@ -9,17 +9,27 @@ import java.nio.file.Path
 
 object FileUtils {
 
+  /** Returns the content of the URL as a file. `file:` URLs are returned directly. For all other protocols the content is copied into a temporary file
+    * that is NOT deleted automatically: the caller must delete the returned file when done.
+    */
   def getFile(url: URL): File = {
     if (url.getProtocol == "file") {
       File(url)
     }
     else {
-      resolveResourcePath(url.toURI)
-      val tempFile = File.newTemporaryFile("mongodb-driver-import", ".json")
-      tempFile.deleteOnExit()
+      // jar: URLs are read through their JarURLConnection, no jar file system is opened (so none can be closed under another user)
+      // open the stream first: a failing URL must not leave an empty temp file behind
       val inputStream = url.openStream()
-      try
-        tempFile.writeBytes(inputStream.readAllBytes().iterator)
+      try {
+        val tempFile = File.newTemporaryFile("mongodb-driver-import", ".json")
+        try
+          tempFile.writeBytes(inputStream.readAllBytes().iterator)
+        catch {
+          case e: Throwable =>
+            tempFile.delete(swallowIOExceptions = true)
+            throw e
+        }
+      }
       finally
         inputStream.close()
     }

@@ -18,7 +18,20 @@ import org.mongodb.scala.WriteConcern
 
 abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends Metadata(provider, bucketName) {
 
-  protected var bucket: GridFSBucket = provider.bucket(bucketName)
+  // the settings of the with* methods, applied to the bucket of the current database of the provider on every use
+  @volatile private var readConcernSetting: Option[ReadConcern]       = None
+  @volatile private var writeConcernSetting: Option[WriteConcern]     = None
+  @volatile private var chunkSizeBytesSetting: Option[Int]            = None
+  @volatile private var readPreferenceSetting: Option[ReadPreference] = None
+
+  /** The bucket on the current database of the provider, so it stays valid after `provider.closeClient()`. */
+  protected def bucket: GridFSBucket = {
+    val base         = provider.bucket(bucketName)
+    val withRead     = readConcernSetting.fold(base)(base.withReadConcern)
+    val withWrite    = writeConcernSetting.fold(withRead)(withRead.withWriteConcern)
+    val withChunk    = chunkSizeBytesSetting.fold(withWrite)(withWrite.withChunkSizeBytes)
+    readPreferenceSetting.fold(withChunk)(withChunk.withReadPreference)
+  }
 
   protected val databaseName: String = provider.guessDatabaseName(bucketName)
 
@@ -45,19 +58,19 @@ abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends
   def renameFile(file: GridFSFile, newFilename: String): Observable[Unit] = gridfsBucket.rename(file.getId, newFilename)
 
   def withReadConcern(readConcern: ReadConcern): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withReadConcern(readConcern)
+    readConcernSetting = Some(readConcern)
   }
 
   def withWriteConcern(writeConcern: WriteConcern): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withWriteConcern(writeConcern)
+    writeConcernSetting = Some(writeConcern)
   }
 
   def withChunkSizeBytes(chunkSizeBytes: Int): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withChunkSizeBytes(chunkSizeBytes)
+    chunkSizeBytesSetting = Some(chunkSizeBytes)
   }
 
   def withReadPreference(readPreference: ReadPreference): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withReadPreference(readPreference)
+    readPreferenceSetting = Some(readPreference)
   }
 
   override def toString: String = "%s:%s@%s, %s".format(databaseName, bucketName, provider.config, super.toString)
