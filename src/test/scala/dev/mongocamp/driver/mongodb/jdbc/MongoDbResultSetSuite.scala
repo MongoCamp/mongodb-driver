@@ -350,6 +350,11 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.findColumn("id"), 1)
   }
 
+  test("findColumn() throws SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    intercept[SQLException](resultSet.findColumn("does_not_exist"))
+  }
+
   test("getWarnings() should return null") {
     val resultSet = initializeResultSet()
     assert(resultSet.getWarnings == null)

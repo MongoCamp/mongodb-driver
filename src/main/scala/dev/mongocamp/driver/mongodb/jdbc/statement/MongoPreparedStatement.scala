@@ -436,7 +436,11 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     checkClosed()
     val updateResponse = executeQuery(sql)
     updateResponse.next()
-    def count(label: String): Int = if (updateResponse.findColumn(label) > 0) updateResponse.getInt(label) else 0
+    val hasColumn: String => Boolean = updateResponse match {
+      case r: MongoDbResultSet => label => r.columnIndexOrZero(label) > 0
+      case r                   => label => Try(r.findColumn(label)).isSuccess
+    }
+    def count(label: String): Int = if (hasColumn(label)) updateResponse.getInt(label) else 0
     val updateCount = count("modifiedCount") + count("deletedCount") + count("insertedCount")
     _lastUpdateCount = updateCount
     updateCount

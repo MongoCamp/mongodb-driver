@@ -307,6 +307,16 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def findColumn(columnLabel: String): Int = {
     checkClosed()
+    val index = metaData.getColumnIndex(columnLabel)
+    if (index <= 0) {
+      throw new SQLException("Column not found: " + columnLabel)
+    }
+    index
+  }
+
+  /** Column index of the label, 0 if the result has no such column (does not throw). */
+  private[jdbc] def columnIndexOrZero(columnLabel: String): Int = {
+    checkClosed()
     metaData.getColumnIndex(columnLabel)
   }
 
