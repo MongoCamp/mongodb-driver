@@ -5,8 +5,8 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
-import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import dev.mongocamp.driver.mongodb.sql.SQLCommandType.SQLCommandType
+import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import java.sql.SQLException
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -922,7 +922,6 @@ object MongoSqlQueryHolder {
     }
     builder.append("$").toString
   }
-
 
   def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = {
     try {
