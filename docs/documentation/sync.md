@@ -32,6 +32,8 @@ Both directions are copied one after the other, the last writer per direction wi
 
 Documents that need to be copied are read with a `$in` filter and written with one `bulkWrite` per batch of `batchSize` documents. The default is the config `dev.mongocamp.mongodb.sync.batchSize` (`1000`), a value of 0 or less throws an `IllegalArgumentException`. This avoids oversized filters, but both collections are still loaded completely into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
 
+Every completed batch gets `_lastSync` and `_lastUpdate` on both sides right away. If a later batch fails, the earlier batches stay written and stamped, the returned `MongoSyncResult` is not acknowledged and holds the exception in `exception`. A rerun only transfers the remaining documents and is safe, because documents are written with upsert.
+
 ## Run a sync
 
 `sync(collectionName)` runs the operation registered for the collection and returns a `List[MongoSyncResult]`. For an unknown collection name the result contains an empty `MongoSyncResult` for that name.

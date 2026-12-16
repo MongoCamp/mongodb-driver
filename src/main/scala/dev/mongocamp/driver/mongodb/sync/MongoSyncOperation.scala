@@ -29,7 +29,12 @@ import scala.concurrent.duration.SECONDS
   *
   * Documents to transfer are processed in batches of `batchSize` (default `dev.mongocamp.mongodb.sync.batchSize`, 1000): each batch loads its
   * documents with one `$in` filter on at most `batchSize` ids and writes them with one `bulkWrite`. This avoids oversized filters, but the diff
-  * still loads both collections completely into memory.
+  * still loads both collections completely into memory. `batchSize` must be greater than 0, otherwise the constructor throws an
+  * `IllegalArgumentException`.
+  *
+  * If a batch fails, the batches before it stay written and carry the sync date in `_lastSync`/`_lastUpdate` on both sides; the returned
+  * `MongoSyncResult` holds the exception and is not acknowledged. Because documents are written with upsert, a rerun only transfers the
+  * remaining documents and is safe.
   *
   * All waits use the configured `dev.mongocamp.mongodb.sync.maxWait` (seconds).
   */
@@ -104,6 +109,10 @@ case class MongoSyncOperation(
             right.dao(collectionName).bulkWrite(requests).result(maxWait)
           }
           syncedCount += filtered.size
+          // stamp the completed batch on both sides right away, so a failure in a later batch leaves the finished batches consistent
+          val batchUpdate = combine(set(MongoSyncOperation.SyncColumnLastSync, syncDate), set(MongoSyncOperation.SyncColumnLastUpdate, syncDate))
+          left.dao(collectionName).updateMany(valueFilter(idColumnName, idSet), batchUpdate).result(maxWait)
+          right.dao(collectionName).updateMany(valueFilter(idColumnName, idSet), batchUpdate).result(maxWait)
       }
       val update = combine(set(MongoSyncOperation.SyncColumnLastSync, syncDate), set(MongoSyncOperation.SyncColumnLastUpdate, syncDate))
       left.dao(collectionName).updateMany(Map(), update).result(maxWait)
