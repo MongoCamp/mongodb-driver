@@ -45,19 +45,19 @@ abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends
   def renameFile(file: GridFSFile, newFilename: String): Observable[Unit] = gridfsBucket.rename(file.getId, newFilename)
 
   def withReadConcern(readConcern: ReadConcern): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withReadConcern(readConcern)
+    bucket = bucket.withReadConcern(readConcern)
   }
 
   def withWriteConcern(writeConcern: WriteConcern): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withWriteConcern(writeConcern)
+    bucket = bucket.withWriteConcern(writeConcern)
   }
 
   def withChunkSizeBytes(chunkSizeBytes: Int): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withChunkSizeBytes(chunkSizeBytes)
+    bucket = bucket.withChunkSizeBytes(chunkSizeBytes)
   }
 
   def withReadPreference(readPreference: ReadPreference): Unit = {
-    bucket = GridFSBucket(provider.database(), bucketName).withReadPreference(readPreference)
+    bucket = bucket.withReadPreference(readPreference)
   }
 
   override def toString: String = "%s:%s@%s, %s".format(databaseName, bucketName, provider.config, super.toString)
