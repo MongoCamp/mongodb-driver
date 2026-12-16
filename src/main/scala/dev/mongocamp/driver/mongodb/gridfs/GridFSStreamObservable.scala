@@ -18,11 +18,16 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
   private val activeSubscriptions = new AtomicInteger(0)
 
   // counter and flag change together, so isPublishing never reflects an outdated count
-  private def adjustSubscriptions(delta: Int): Unit = synchronized {
+  private val countLock = new Object
+
+  private def adjustSubscriptions(delta: Int): Unit = countLock.synchronized {
     isPublishing.set(activeSubscriptions.addAndGet(delta) > 0)
   }
 
-  /** Same as the generated copy, but a lazy observable stays lazy: when the stream is not replaced, the copy opens its own stream per subscription as well. */
+  /**
+    * Same as the generated copy, but a lazy observable stays lazy: when the stream is not replaced, the copy opens its own stream per subscription as well.
+    * The copy of an eager observable with the same stream shares that one stream with the original, so only one of them can consume it.
+    */
   def copy(inputStream: InputStream = this.inputStream, bufferSize: Int = this.bufferSize): GridFSStreamObservable = {
     val copied = new GridFSStreamObservable(inputStream, bufferSize)
     if (inputStream eq this.inputStream) copied.openStream = openStream
@@ -47,8 +52,9 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       try subscriber.onSubscribe(subscription)
       catch {
         case t: Throwable =>
+          // a subscriber must not throw (reactive streams 2.13): the subscription is cancelled and the failure is logged
+          logger.error("subscriber failed in onSubscribe: " + t.getMessage, t)
           subscription.unsubscribe()
-          throw t
       }
     }
   }

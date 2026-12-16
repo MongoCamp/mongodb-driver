@@ -19,16 +19,19 @@ import org.mongodb.scala.WriteConcern
 abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends Metadata(provider, bucketName) {
 
   // the settings of the with* methods, applied to the bucket of the current database of the provider on every use
-  @volatile private var bucketSettings: List[GridFSBucket => GridFSBucket] = Nil
-
-  private def configure(setting: GridFSBucket => GridFSBucket): Unit = synchronized {
-    bucketSettings = bucketSettings :+ setting
-  }
+  @volatile private var readConcernSetting: Option[ReadConcern]       = None
+  @volatile private var writeConcernSetting: Option[WriteConcern]     = None
+  @volatile private var chunkSizeBytesSetting: Option[Int]            = None
+  @volatile private var readPreferenceSetting: Option[ReadPreference] = None
 
   /** The bucket on the current database of the provider, so it stays valid after `provider.closeClient()`. */
-  protected def bucket: GridFSBucket = bucketSettings.foldLeft(provider.bucket(bucketName))(
-    (current, setting) => setting(current)
-  )
+  protected def bucket: GridFSBucket = {
+    val base         = provider.bucket(bucketName)
+    val withRead     = readConcernSetting.fold(base)(base.withReadConcern)
+    val withWrite    = writeConcernSetting.fold(withRead)(withRead.withWriteConcern)
+    val withChunk    = chunkSizeBytesSetting.fold(withWrite)(withWrite.withChunkSizeBytes)
+    readPreferenceSetting.fold(withChunk)(withChunk.withReadPreference)
+  }
 
   protected val databaseName: String = provider.guessDatabaseName(bucketName)
 
@@ -55,19 +58,19 @@ abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends
   def renameFile(file: GridFSFile, newFilename: String): Observable[Unit] = gridfsBucket.rename(file.getId, newFilename)
 
   def withReadConcern(readConcern: ReadConcern): Unit = {
-    configure(_.withReadConcern(readConcern))
+    readConcernSetting = Some(readConcern)
   }
 
   def withWriteConcern(writeConcern: WriteConcern): Unit = {
-    configure(_.withWriteConcern(writeConcern))
+    writeConcernSetting = Some(writeConcern)
   }
 
   def withChunkSizeBytes(chunkSizeBytes: Int): Unit = {
-    configure(_.withChunkSizeBytes(chunkSizeBytes))
+    chunkSizeBytesSetting = Some(chunkSizeBytes)
   }
 
   def withReadPreference(readPreference: ReadPreference): Unit = {
-    configure(_.withReadPreference(readPreference))
+    readPreferenceSetting = Some(readPreference)
   }
 
   override def toString: String = "%s:%s@%s, %s".format(databaseName, bucketName, provider.config, super.toString)
