@@ -487,12 +487,35 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("null values for not implemented get methods") {
     val resultSet = initializeResultSet()
-    assertEquals(resultSet.getAsciiStream(1), null)
     assertEquals(resultSet.getUnicodeStream(1), null)
     assertEquals(resultSet.getBinaryStream(1), null)
-    assertEquals(resultSet.getAsciiStream("id"), null)
     assertEquals(resultSet.getUnicodeStream("id"), null)
     assertEquals(resultSet.getBinaryStream("id"), null)
+  }
+
+  test("text readers throw for an unknown column and read the value of a known one") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.next())
+    intercept[SQLException](resultSet.getCharacterStream("does_not_exist"))
+    intercept[SQLException](resultSet.getAsciiStream("does_not_exist"))
+    intercept[SQLException](resultSet.getNString("does_not_exist"))
+    intercept[SQLException](resultSet.getClob("does_not_exist"))
+    assertEquals(scala.io.Source.fromString("").mkString + { val r = resultSet.getCharacterStream("name"); val sb = new StringBuilder; var c = r.read(); while (c != -1) { sb.append(c.toChar); c = r.read() }; sb.toString }, "test_name")
+    assertEquals(new String(resultSet.getAsciiStream("name").readAllBytes()), "test_name")
+    assertEquals(resultSet.getNString("name"), "test_name")
+    assertEquals(resultSet.getNString(2), "test_name")
+    assertEquals(resultSet.getClob("name").getSubString(1, 9), "test_name")
+    assertEquals(resultSet.getClob(2).length(), 9L)
+  }
+
+  test("text readers return null for a null value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getCharacterStream("date"), null)
+    assertEquals(resultSet.getAsciiStream("date"), null)
+    assertEquals(resultSet.getNString("date"), null)
+    assertEquals(resultSet.getClob("date"), null)
   }
 
   test("closing a result set twice is a no-op") {
