@@ -209,17 +209,19 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     sqlFeatureNotSupported()
   }
 
-  private def setReader(parameterIndex: Int, reader: Reader): Unit = {
+  private def setReader(parameterIndex: Int, reader: Reader, maxLength: Long = -1L): Unit = {
     if (reader == null) {
       setString(parameterIndex, null)
     }
     else {
       val out    = new java.lang.StringBuilder()
       val buffer = new Array[Char](4096)
-      var read   = reader.read(buffer)
+      var left   = if (maxLength < 0) Long.MaxValue else maxLength
+      var read   = if (left > 0) reader.read(buffer, 0, math.min(buffer.length.toLong, left).toInt) else -1
       while (read != -1) {
         out.append(buffer, 0, read)
-        read = reader.read(buffer)
+        left -= read
+        read = if (left > 0) reader.read(buffer, 0, math.min(buffer.length.toLong, left).toInt) else -1
       }
       setString(parameterIndex, out.toString)
     }
@@ -294,7 +296,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setCharacterStream(parameterIndex: Int, reader: Reader, length: Int): Unit = {
-    setReader(parameterIndex, reader)
+    setReader(parameterIndex, reader, length)
   }
 
   override def setRef(parameterIndex: Int, x: Ref): Unit = {
@@ -363,7 +365,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setNCharacterStream(parameterIndex: Int, value: Reader, length: Long): Unit = {
-    setReader(parameterIndex, value)
+    setReader(parameterIndex, value, length)
   }
 
   override def setNClob(parameterIndex: Int, value: NClob): Unit = {
@@ -371,7 +373,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setClob(parameterIndex: Int, reader: Reader, length: Long): Unit = {
-    setReader(parameterIndex, reader)
+    setReader(parameterIndex, reader, length)
   }
 
   override def setBlob(parameterIndex: Int, inputStream: InputStream, length: Long): Unit = {
@@ -379,7 +381,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setNClob(parameterIndex: Int, reader: Reader, length: Long): Unit = {
-    setReader(parameterIndex, reader)
+    setReader(parameterIndex, reader, length)
   }
 
   override def setSQLXML(parameterIndex: Int, xmlObject: SQLXML): Unit = {
@@ -399,7 +401,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setCharacterStream(parameterIndex: Int, reader: Reader, length: Long): Unit = {
-    setReader(parameterIndex, reader)
+    setReader(parameterIndex, reader, length)
   }
 
   override def setAsciiStream(parameterIndex: Int, x: InputStream): Unit = {
@@ -434,7 +436,8 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     checkClosed()
     val updateResponse = executeQuery(sql)
     updateResponse.next()
-    val updateCount = updateResponse.getInt("modifiedCount") + updateResponse.getInt("deletedCount") + updateResponse.getInt("insertedCount")
+    def count(label: String): Int = if (updateResponse.findColumn(label) > 0) updateResponse.getInt(label) else 0
+    val updateCount = count("modifiedCount") + count("deletedCount") + count("insertedCount")
     _lastUpdateCount = updateCount
     updateCount
   }

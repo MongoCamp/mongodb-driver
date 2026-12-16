@@ -576,6 +576,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(ps.getString(1), "clob")
     ps.setNClob(1, new java.io.StringReader("nclob"))
     assertEquals(ps.getString(1), "nclob")
+    // characterization: a null parameter is stored as the SQL text "null"
     ps.setNString(1, null)
     assertEquals(ps.getString(1), "null")
   }
@@ -586,6 +587,30 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(ps.getString(1), "it's a 'test'")
     ps.setTimestamp(1, new Timestamp(0))
     assertEquals(ps.getString(1), "1970-01-01T00:00:00Z")
+  }
+
+  test("setCharacterStream and setClob with a length read at most that many characters") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setCharacterStream(1, new java.io.StringReader("abcdef"), 3)
+    assertEquals(ps.getString(1), "abc")
+    ps.setCharacterStream(1, new java.io.StringReader("abcdef"), 3L)
+    assertEquals(ps.getString(1), "abc")
+    ps.setClob(1, new java.io.StringReader("abcdef"), 2L)
+    assertEquals(ps.getString(1), "ab")
+    ps.setNClob(1, new java.io.StringReader("abcdef"), 4L)
+    assertEquals(ps.getString(1), "abcd")
+    ps.setNCharacterStream(1, new java.io.StringReader("abcdef"), 0L)
+    assertEquals(ps.getString(1), "")
+    ps.setClob(1, new java.io.StringReader("abc"), 10L)
+    assertEquals(ps.getString(1), "abc")
+  }
+
+  test("setObject with an Iterable cannot comment out the rest of a DELETE") {
+    val before = PersonDAO.count().result()
+    val del    = newStatement("DELETE FROM people WHERE name = ? AND guid = ?")
+    intercept[SQLException](del.setObject(1, List("a\"] OR 1=1 --")))
+    del.setString(2, "no-such-guid")
+    assertEquals(PersonDAO.count().result(), before)
   }
 
   test("setNString with quote cannot alter the statement") {
