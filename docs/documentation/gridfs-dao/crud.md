@@ -67,7 +67,7 @@ def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream): Long
 def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration): Long
 ```
 
-`downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes. They wait at most `maxWait` (the variants without `maxWait` use the configured `maxWait`, 10 seconds). Stream errors (for example a failing `OutputStream`) are thrown as an exception and a download that does not finish in time throws a `TimeoutException`. On a timeout the download is cancelled: nothing more is written into the `OutputStream` or file and the stream is closed, so the content is incomplete. The `GridFSStreamObserver` returned by `download(...)` can be cancelled the same way with `cancel()`.
+`downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes. They wait at most `maxWait` (the variants without `maxWait` use the configured `maxWait`, 10 seconds). Stream errors (for example a failing `OutputStream`) are thrown as an exception and a download that does not finish in time throws a `TimeoutException`. On a timeout (or when the waiting thread is interrupted) the download is cancelled: no further write starts and the stream is closed, so the content is incomplete. A write that is already running is not interrupted, the stream is closed right after it. The `GridFSStreamObserver` returned by `download(...)` can be cancelled the same way with `cancel()`.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-download{scala}
 

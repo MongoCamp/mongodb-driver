@@ -39,4 +39,22 @@ class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
     }
     finally CancelFilesDAO.drop().result(60)
   }
+
+  test("an interrupted wait cancels the download and keeps the interrupt flag") {
+    val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
+    var thrown: Option[Throwable] = None
+    @volatile var flag            = false
+    val waiter = new Thread(() => {
+      try CancelFilesDAO.streamObserverResult(observer, 30.seconds)
+      catch { case t: Throwable => thrown = Some(t) }
+      flag = Thread.currentThread.isInterrupted
+    })
+    waiter.start()
+    Thread.sleep(200)
+    waiter.interrupt()
+    waiter.join(5000)
+    assert(thrown.exists(_.isInstanceOf[InterruptedException]))
+    assert(flag)
+    assert(observer.done.isCompleted)
+  }
 }
