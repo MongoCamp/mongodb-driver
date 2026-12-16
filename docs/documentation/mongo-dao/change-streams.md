@@ -142,4 +142,4 @@ observer.isCancelled // true
 
 Cancelling is atomic: the subscription is unsubscribed exactly once, even if `close()` races the arrival of the subscription. An exception thrown by the error callback is caught and logged, it never propagates into the driver.
 
-`ChangeObserver` is a case class, so `copy(...)` creates a new, independent observer with its own subscription and cancellation state. Cancelling the original does not cancel the copy and vice versa, and an observer that is already cancelled stays cancelled. Keep a reference to the observer that you subscribed and cancel that one.
+`ChangeObserver` is a case class, so `copy(...)` creates a new, independent observer with its own subscription and cancellation state. Cancelling the original does not cancel the copy and vice versa, and the copy of a cancelled observer is not cancelled, because it starts with fresh state. Keep a reference to the observer that you subscribed and cancel that one.
