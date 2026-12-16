@@ -90,6 +90,10 @@ abstract class Base extends LazyLogging {
         // stop writing into the OutputStream of the caller
         observer.cancel()
         throw e
+      case e: InterruptedException =>
+        observer.cancel()
+        Thread.currentThread.interrupt()
+        throw e
     }
 
 }
