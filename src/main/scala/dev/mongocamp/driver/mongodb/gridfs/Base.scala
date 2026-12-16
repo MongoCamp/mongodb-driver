@@ -7,6 +7,7 @@ import dev.mongocamp.driver.mongodb.Converter
 import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.TimeoutException
 import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.gridfs.GridFSBucket
@@ -83,6 +84,12 @@ abstract class Base extends LazyLogging {
     streamObserverResult(download(id, outputStream), maxWait)
 
   private[mongodb] def streamObserverResult(observer: GridFSStreamObserver, maxWait: Duration = DefaultMaxWaitDuration): Long =
-    Await.result(observer.done, maxWait)
+    try Await.result(observer.done, maxWait)
+    catch {
+      case e: TimeoutException =>
+        // stop writing into the OutputStream of the caller
+        observer.cancel()
+        throw e
+    }
 
 }
