@@ -124,7 +124,12 @@ object BsonConverter {
       case t: Throwable =>
         // reflective conversion of JDK internals fails on modern JVMs, so only keep the readable parts
         val message: BsonValue = Option(t.getMessage).map(m => BsonString(m): BsonValue).getOrElse(BsonNull())
-        BsonDocument("message" -> message, "className" -> BsonString(t.getClass.getName))
+        // an exception read back from the sync log keeps the class name it was stored with
+        val className = t match {
+          case stored: dev.mongocamp.driver.mongodb.sync.StoredSyncException => stored.className.getOrElse(t.getClass.getName)
+          case _                                                             => t.getClass.getName
+        }
+        BsonDocument("message" -> message, "className" -> BsonString(className))
       case oid: ObjectId            => BsonObjectId(oid)
       case b: Byte                  => BsonInt32(b.toInt)
       case s: Short                 => BsonInt32(s.toInt)

@@ -163,7 +163,7 @@ class SyncSuite extends FunSuite {
   private def lastSyncCount(db: dev.mongocamp.driver.mongodb.database.DatabaseProvider): Long =
     db.collection(BatchCollection).countDocuments(org.mongodb.scala.model.Filters.exists(MongoSyncOperation.SyncColumnLastSync)).result()
 
-  test("all documents of a multi batch sync carry _lastSync on both sides") {
+  test("all documents of a multi batch sync carry _lastSync on both sides (characterization)") {
     val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
     try {
       val result = runBatchSync(100, 250, sizes)
@@ -255,6 +255,33 @@ class SyncSuite extends FunSuite {
       assertEquals(stored(markers(1)).getMessage, "")
     }
     finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+  }
+
+  test("a stored exception written again keeps its original class name") {
+    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
+    val markers = List("sync-log-roundtrip-1", "sync-log-roundtrip-2")
+    def stored(marker: String): StoredSyncException =
+      dao.find(equal("collectionName", marker)).resultList().head.exception.get.asInstanceOf[StoredSyncException]
+    try {
+      dao.insertOne(MongoSyncResult(markers(0), exception = Some(new IllegalStateException("round trip")))).result()
+      val first = stored(markers(0))
+      dao.insertOne(MongoSyncResult(markers(1), exception = Some(first))).result()
+      val second = stored(markers(1))
+      assertEquals(second.className, Some("java.lang.IllegalStateException"))
+      assertEquals(second, first)
+    }
+    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+  }
+
+  test("StoredSyncException equality, copy and toString include the class name") {
+    val a = new StoredSyncException(Some("a.A"), Some("m"))
+    val b = new StoredSyncException(Some("b.B"), Some("m"))
+    assertNotEquals(a, b)
+    assertEquals(a, new StoredSyncException(Some("a.A"), Some("m")))
+    assertEquals(a.hashCode(), new StoredSyncException(Some("a.A"), Some("m")).hashCode())
+    assertEquals(a.copy("n").asInstanceOf[StoredSyncException].className, Some("a.A"))
+    assertEquals(a.toString, "a.A: m")
+    assertEquals(new StoredSyncException(Some("a.A"), None).toString, "a.A")
   }
 
   test("sync log decodes exceptions stored as plain string, without message and with null message") {
