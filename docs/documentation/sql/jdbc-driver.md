@@ -44,7 +44,7 @@ The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, s
 `execute` and `executeQuery` throw a `java.sql.SQLException` when the SQL cannot be parsed, is not supported, or fails on execution (including `null` SQL), instead of returning `false` or an empty result set. Unsupported statements (for example `CREATE VIEW`, also when issued by a Liquibase changelog) now fail with a `SQLException` instead of being silently ignored.
 
 ### Closing
-`close()` is idempotent on connections, statements and result sets: calling it again on a closed object does nothing. Every other method of a closed object still throws a `java.sql.SQLException`.
+`close()` is idempotent on connections, statements and result sets: calling it again on a closed object does nothing. Most other methods of a closed object throw a `java.sql.SQLException`; a few plain getters such as `getQueryTimeout`, `getFetchSize` and `isReadOnly` still return their value.
 
 ### Result size
 `setMaxRows(n)` is supported and limits the rows of all following queries of the statement (`0` means unlimited; an explicit smaller SQL `LIMIT` still wins). `setFetchSize` only stores the value, the driver does not stream: result sets are always held completely in memory, so use `setMaxRows` or `LIMIT` for large collections.

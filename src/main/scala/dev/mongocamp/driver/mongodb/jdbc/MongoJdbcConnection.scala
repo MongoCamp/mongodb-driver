@@ -76,7 +76,7 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   override def close(): Unit = {
     if (!isClosed) {
       super.close()
-      databaseProvider.client.close()
+      databaseProvider.closeClient()
     }
   }
 
