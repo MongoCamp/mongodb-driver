@@ -92,7 +92,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     collectionNames(databaseName).flatMap(
       collectionName => {
         try
-          dao(collectionName).compact.result(maxWaitPerCollection)
+          dao(s"$databaseName${DatabaseProvider.CollectionSeparator}$collectionName").compact.result(maxWaitPerCollection)
         catch {
           case e: MongoCommandException =>
             providerLogger.debug(s"compact of collection '$collectionName' in database '$databaseName' failed: ${e.getMessage}")

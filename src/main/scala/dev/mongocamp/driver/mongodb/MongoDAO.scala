@@ -118,9 +118,9 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
   def compact: Observable[Option[CompactResult]] = {
     val startDate = new Date()
     provider
-      .runCommand(Map("compact" -> collectionName))
+      .runCommand(Map("compact" -> name), databaseName)
       .map(
-        document => CompactResult(s"$databaseName${DatabaseProvider.CollectionSeparator}$collectionName", document, startDate)
+        document => CompactResult(s"$databaseName${DatabaseProvider.CollectionSeparator}$name", document, startDate)
       )
   }
 
