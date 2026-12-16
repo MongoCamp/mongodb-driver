@@ -126,8 +126,9 @@ class PaginationAggregationSuite extends BasePersonSuite {
 
   test("facet result with empty metadata keeps the data and reports total 0") {
     val aggregation = MongoPaginatedAggregation(PersonDAO, List(filterStage))
-    val response    = Document("metadata" -> org.mongodb.scala.bson.BsonArray(), "data" -> org.mongodb.scala.bson.BsonArray())
+    val response    = Document("metadata" -> org.mongodb.scala.bson.BsonArray(), "data" -> org.mongodb.scala.bson.BsonArray(Document("name" -> "x")))
     val page        = aggregation.pageFrom(response, 10, 3)
+    assertEquals(page.databaseObjects.map(_.toBsonDocument.getString("name").getValue), List("x"))
     assertEquals(page.paginationInfo.allCount, 0L)
     assertEquals(page.paginationInfo.page, 3L)
   }
