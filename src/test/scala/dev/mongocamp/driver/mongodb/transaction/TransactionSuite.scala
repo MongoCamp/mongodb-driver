@@ -28,6 +28,7 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
     }
   }
 
+  // characterization
   test("withTransaction commits all operations on success") {
     assumeTransactionSupport {
       val countBefore = PersonDAO.count().result()
