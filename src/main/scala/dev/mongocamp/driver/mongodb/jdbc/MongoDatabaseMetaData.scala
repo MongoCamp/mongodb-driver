@@ -409,11 +409,12 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     "CHAR_OCTET_LENGTH" -> null,
                     "ORDINAL_POSITION"  -> i,
                     "IS_NULLABLE"       -> "YES",
-                    "SCOPE_CATLOG"      -> null,
-                    "SCOPE_SCHEMA"      -> null,
-                    "SCOPE_TABLE"       -> null,
-                    "SOURCE_DATA_TYPE"  -> null,
-                    "IS_AUTOINCREMENT"  -> "NO"
+                    "SCOPE_CATALOG"      -> null,
+                    "SCOPE_SCHEMA"       -> null,
+                    "SCOPE_TABLE"        -> null,
+                    "SOURCE_DATA_TYPE"   -> null,
+                    "IS_AUTOINCREMENT"   -> "NO",
+                    "IS_GENERATEDCOLUMN" -> "NO"
                   )
                 )
                 i = i + 1
