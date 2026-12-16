@@ -42,6 +42,13 @@ class MongoDatabaseMetaDataLabelsSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getString("IS_GENERATEDCOLUMN"), "NO")
   }
 
+  test("getColumns keeps the misspelled SCOPE_CATLOG as an alias of SCOPE_CATALOG") {
+    val resultSet = connection.getMetaData.getColumns(null, schema, "people", "")
+    assert(resultSet.next())
+    assertEquals(resultSet.getString("SCOPE_CATALOG"), null)
+    assertEquals(resultSet.getString("SCOPE_CATLOG"), null)
+  }
+
   test("getIndexInfo rows contain every standard JDBC column") {
     val labels = List(
       "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "NON_UNIQUE", "INDEX_QUALIFIER", "INDEX_NAME", "TYPE", "ORDINAL_POSITION", "COLUMN_NAME", "ASC_OR_DESC", "CARDINALITY", "PAGES",

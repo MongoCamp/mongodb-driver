@@ -410,6 +410,8 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     "ORDINAL_POSITION"  -> i,
                     "IS_NULLABLE"       -> "YES",
                     "SCOPE_CATALOG"      -> null,
+                    // misspelled key of earlier versions, not a JDBC name, kept so that readers of the old label keep working
+                    "SCOPE_CATLOG"       -> null,
                     "SCOPE_SCHEMA"       -> null,
                     "SCOPE_TABLE"        -> null,
                     "SOURCE_DATA_TYPE"   -> null,
