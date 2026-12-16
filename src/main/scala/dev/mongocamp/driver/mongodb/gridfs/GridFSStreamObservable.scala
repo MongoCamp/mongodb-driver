@@ -35,7 +35,7 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
     copied
   }
 
-  @deprecated("no longer used, every emission gets its own buffer", "3.3.6")
+  @deprecated("no longer used, every emission gets its own buffer", "3.4.0")
   lazy val buffer: Array[Byte] = new Array[Byte](bufferSize)
 
   // set by the lazy factory: every subscription then opens its own stream

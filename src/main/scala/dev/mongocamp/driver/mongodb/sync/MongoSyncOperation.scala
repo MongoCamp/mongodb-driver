@@ -43,7 +43,7 @@ import scala.concurrent.duration.SECONDS
 case class MongoSyncOperation(
   collectionName: String,
   syncDirection: SyncDirection = SyncDirection.SourceToTarget,
-  @deprecated("only SyncAll exists; parameter has no effect", "3.3.6")
+  @deprecated("only SyncAll exists; parameter has no effect", "3.4.0")
   syncStrategy: SyncStrategy = SyncStrategy.SyncAll,
   idColumnName: String = DatabaseProvider.ObjectIdKey,
   batchSize: Int = MongoSyncOperation.BatchSize
