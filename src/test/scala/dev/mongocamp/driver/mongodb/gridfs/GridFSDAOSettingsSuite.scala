@@ -4,6 +4,8 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.GridFSDAO
 import dev.mongocamp.driver.MongoImplicits
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import org.mongodb.scala.ReadConcern
 import org.mongodb.scala.ReadPreference
 import org.mongodb.scala.WriteConcern
@@ -27,6 +29,26 @@ class GridFSDAOSettingsSuite extends munit.FunSuite with MongoImplicits {
       assertEquals(dao.readPreference, ReadPreference.secondaryPreferred())
       assertEquals(dao.writeConcern, WriteConcern.MAJORITY)
       assertEquals(dao.readConcern, ReadConcern.MAJORITY)
+    }
+    finally p.closeClient()
+  }
+
+  test("GridFSDAO keeps working and keeps its settings after provider.closeClient()") {
+    val p = newProvider()
+    try {
+      val dao = new GridFSDAO(p, "settings_reconnect_test") {}
+      dao.withChunkSizeBytes(4096)
+      try {
+        val first = dao.insertOne("a.txt", new ByteArrayInputStream("before".getBytes)).result()
+        p.closeClient()
+        val second = dao.insertOne("b.txt", new ByteArrayInputStream("after".getBytes)).result()
+        val out    = new ByteArrayOutputStream()
+        dao.downloadStreamResult(second, out)
+        assertEquals(out.toString, "after")
+        assert(first != second)
+        assertEquals(dao.chunkSizeBytes, 4096)
+      }
+      finally dao.drop().result(60)
     }
     finally p.closeClient()
   }
