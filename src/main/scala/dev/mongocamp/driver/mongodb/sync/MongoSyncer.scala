@@ -8,20 +8,18 @@ import scala.collection.mutable
 
 case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syncOperations: List[MongoSyncOperation] = List()) {
 
-  // reads the message from the object form ({"message": ...}) or from a plain string, a missing or null message gives an empty message
-  private def readMessage(c: HCursor): String =
-    c.downField("message")
-      .as[Option[String]]
-      .toOption
-      .flatten
-      .orElse(c.as[String].toOption)
-      .getOrElse("")
+  // reads the exception from the object form ({"message": ..., "className": ...}) or from a plain string, a missing or null message stays missing
+  private def readException(c: HCursor): StoredSyncException = {
+    val message   = c.downField("message").as[Option[String]].toOption.flatten.orElse(c.as[String].toOption)
+    val className = c.downField("className").as[Option[String]].toOption.flatten
+    new StoredSyncException(className, message)
+  }
 
   implicit private lazy val ThrowableFormat: io.circe.Decoder[Throwable] =
-    (c: HCursor) => Right(MongoSyncException(readMessage(c)))
+    (c: HCursor) => Right(readException(c))
 
   implicit private lazy val ExceptionFormat: io.circe.Decoder[Exception] =
-    (c: HCursor) => Right(new Exception(readMessage(c)))
+    (c: HCursor) => Right(readException(c))
 
   // todo: check if this is correct
 //  private val registry     = fromProviders(classOf[MongoSyncResult])
