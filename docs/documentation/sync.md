@@ -57,6 +57,8 @@ With `SyncDirection.TwoWay` an operation returns two `MongoSyncResult` entries, 
 
 If `writeSyncLogOnMaster` is `true`, every `MongoSyncResult` is also written to the collection named by `syncLogTableName` (`mongo-sync-log` by default) in the source database.
 
+An exception in a logged result is stored with its message and class name. When the log is read back through `MongoSyncResultDAO`, `exception` is a `StoredSyncException`: `className` holds the stored class name (`None` if the log entry only had a plain string), `getMessage` the stored message, which is `null` if none was stored and `""` if it was empty.
+
 ## Terminate
 
 Call `terminate()` when the syncer is no longer needed. It closes the connections of source and target.

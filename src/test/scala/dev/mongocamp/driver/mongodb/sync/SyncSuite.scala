@@ -231,8 +231,24 @@ class SyncSuite extends FunSuite {
       val log = dao.find(equal("collectionName", marker)).resultList()
       assertEquals(log.size, 1)
       assert(log.head.exception.isDefined)
+      assertEquals(log.head.exception.get.getMessage, null)
     }
     finally dao.deleteMany(equal("collectionName", marker)).result()
+  }
+
+  test("sync log keeps the stored class name and distinguishes empty from missing message") {
+    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
+    val markers = List("sync-log-class-name", "sync-log-empty-message")
+    def stored(marker: String): StoredSyncException =
+      dao.find(equal("collectionName", marker)).resultList().head.exception.get.asInstanceOf[StoredSyncException]
+    try {
+      dao.insertOne(MongoSyncResult(markers(0), exception = Some(new IllegalStateException("sync boom")))).result()
+      dao.insertOne(MongoSyncResult(markers(1), exception = Some(new RuntimeException("")))).result()
+      assertEquals(stored(markers(0)).className, Some("java.lang.IllegalStateException"))
+      assertEquals(stored(markers(0)).getMessage, "sync boom")
+      assertEquals(stored(markers(1)).getMessage, "")
+    }
+    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
   }
 
   test("sync log decodes exceptions stored as plain string, without message and with null message") {
@@ -263,8 +279,8 @@ class SyncSuite extends FunSuite {
         )
         .result()
       assertEquals(message(markers(0)), "plain")
-      assertEquals(message(markers(1)), "")
-      assertEquals(message(markers(2)), "")
+      assertEquals(message(markers(1)), null)
+      assertEquals(message(markers(2)), null)
     }
     finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
   }
