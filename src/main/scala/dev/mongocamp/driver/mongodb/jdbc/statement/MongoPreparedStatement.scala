@@ -56,7 +56,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   private var _lastResultSet: ResultSet = null
   private var _lastUpdateCount: Int     = -1
   private var _maxRows: Int             = 0
-  private var _fetchSize: Int           = -1
+  private var _fetchSize: Int           = 0
   private lazy val parameters           = mutable.Map[Int, String]()
 
   override def execute(sql: String): Boolean = {
