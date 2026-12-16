@@ -12,4 +12,9 @@ class DocumentHelperSuite extends munit.FunSuite {
     assert(document.isDefined)
   }
 
+  // characterization test: a null exception message cannot be provoked cheaply, so this pins that invalid json is not an NPE
+  test("documentFromJsonString does not throw NPE for invalid json") {
+    val e = intercept[Exception](DocumentHelper.documentFromJsonString("{"))
+    assert(!e.isInstanceOf[NullPointerException], String.valueOf(e))
+  }
 }

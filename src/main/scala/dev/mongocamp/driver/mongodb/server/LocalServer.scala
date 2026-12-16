@@ -8,6 +8,7 @@ import dev.mongocamp.driver.mongodb.server.ServerConfig.DefaultServerConfigPathP
 
 case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
   private var h2Path = "undefined"
+  private var h2PathIsTemporary = false
 
   private val server: MongoServer = {
     if (ServerBackend.H2 == serverConfig.backend)
@@ -16,7 +17,8 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
           h2Path = serverConfig.h2BackendConfig.get.path.get
         }
         else {
-          h2Path = File.temporaryFile().get().path.toString
+          h2Path = File.newTemporaryFile("local-mongodb-server-", ".h2").path.toString
+          h2PathIsTemporary = true
         }
         createH2Server(h2Path)
       }
@@ -34,7 +36,14 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
 
   def h2FilePath: String = h2Path
 
-  def shutdown(): Unit = server.shutdown()
+  def shutdown(): Unit = {
+    try server.shutdown()
+    finally {
+      if (h2PathIsTemporary) {
+        List(h2Path, h2Path + ".mv.db", h2Path + ".trace.db").foreach(f => File(f).delete(true))
+      }
+    }
+  }
 
   private def createInMemoryServer: MongoServer = new MongoServer(new MemoryBackend())
 

@@ -1,20 +1,27 @@
 package dev.mongocamp.driver.mongodb.relation
 
 import dev.mongocamp.driver.mongodb.relation.RelationCache.addCachedValue
-import dev.mongocamp.driver.mongodb.relation.RelationCache.getCachedValue
-import dev.mongocamp.driver.mongodb.relation.RelationCache.hasCachedValue
+import dev.mongocamp.driver.mongodb.relation.RelationCache.getCachedValueOption
 import dev.mongocamp.driver.mongodb.GenericObservable
 import dev.mongocamp.driver.mongodb.MongoDAO
 import io.circe.Decoder
 
-case class OneToOneRelationship[A](dao: MongoDAO[A], daoKey: String, useCache: Boolean = true) extends Relationship {
+case class OneToOneRelationship[A](dao: MongoDAO[A], daoKey: String, useCache: Boolean = false) extends Relationship {
+
+  override lazy val id: String = "OneToOne:%s:%s:%s".format(dao.databaseName, dao.name, daoKey)
 
   def relatedRecord(value: Any): Option[A] = {
-    val key = "%s_%s".format(id, value)
-    if (!useCache || !hasCachedValue(key)) {
-      addCachedValue(key, dao.find(daoKey, value).resultOption())
+    if (!useCache) {
+      dao.find(daoKey, value).resultOption()
     }
-    getCachedValue[Option[A]](key)
+    else {
+      val key = "%s_%s".format(id, value)
+      getCachedValueOption[Option[A]](key).getOrElse {
+        val loaded = dao.find(daoKey, value).resultOption()
+        addCachedValue(key, loaded)
+        loaded
+      }
+    }
   }
 
 }

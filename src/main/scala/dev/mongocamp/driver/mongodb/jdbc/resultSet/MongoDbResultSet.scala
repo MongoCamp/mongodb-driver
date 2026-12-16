@@ -4,8 +4,10 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.SqlDateTimeConverter
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.Reader
+import java.io.StringReader
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
@@ -28,6 +30,7 @@ import java.time.Instant
 import java.util
 import java.util.Calendar
 import javax.sql.rowset.serial.SerialBlob
+import javax.sql.rowset.serial.SerialClob
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32
@@ -144,10 +147,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getTimestamp(columnIndex: Int): Timestamp = getTimestamp(metaData.getColumnName(columnIndex))
 
-  override def getAsciiStream(columnIndex: Int): InputStream = {
-    checkClosed()
-    null
-  }
+  override def getAsciiStream(columnIndex: Int): InputStream = getAsciiStream(metaData.getColumnName(columnIndex))
 
   override def getUnicodeStream(columnIndex: Int): InputStream = {
     checkClosed()
@@ -168,12 +168,21 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
           case v: BsonObjectId => v.asObjectId().getValue.toHexString
           case _               => Option(BsonConverter.fromBson(value)).map(_.toString).orNull
         }
-      case None => ""
+      case None =>
+        requireColumn(columnLabel)
+        null
+    }
+  }
+
+  private def requireColumn(columnLabel: String): Unit = {
+    if (!currentRow.contains(columnLabel) && metaData.getColumnIndex(columnLabel) <= 0) {
+      throw new SQLException("Column not found: " + columnLabel)
     }
   }
 
   override def getBoolean(columnLabel: String): Boolean = {
     checkClosed()
+    requireColumn(columnLabel)
     currentRow.getBoolean(columnLabel)
   }
 
@@ -204,6 +213,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getDouble(columnLabel: String): Double = {
     checkClosed()
+    requireColumn(columnLabel)
     val value = currentRow.getValue(columnLabel)
     value match {
       case b: BsonInt32  => b.doubleValue()
@@ -246,7 +256,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getAsciiStream(columnLabel: String): InputStream = {
     checkClosed()
-    null
+    Option(getString(columnLabel)).map(text => new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII)): InputStream).orNull
   }
 
   override def getUnicodeStream(columnLabel: String): InputStream = {
@@ -288,6 +298,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getObject(columnLabel: String): AnyRef = {
     checkClosed()
+    requireColumn(columnLabel)
     currentRow.get(columnLabel) match {
       case Some(value) => BsonConverter.fromBson(value).asInstanceOf[AnyRef]
       case None        => null
@@ -296,17 +307,24 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def findColumn(columnLabel: String): Int = {
     checkClosed()
+    val index = metaData.getColumnIndex(columnLabel)
+    if (index <= 0) {
+      throw new SQLException("Column not found: " + columnLabel)
+    }
+    index
+  }
+
+  /** Column index of the label, 0 if the result has no such column (does not throw). */
+  private[jdbc] def columnIndexOrZero(columnLabel: String): Int = {
+    checkClosed()
     metaData.getColumnIndex(columnLabel)
   }
 
-  override def getCharacterStream(columnIndex: Int): Reader = {
-    checkClosed()
-    null
-  }
+  override def getCharacterStream(columnIndex: Int): Reader = getCharacterStream(metaData.getColumnName(columnIndex))
 
   override def getCharacterStream(columnLabel: String): Reader = {
     checkClosed()
-    null
+    Option(getString(columnLabel)).map(text => new StringReader(text): Reader).orNull
   }
 
   override def getBigDecimal(columnIndex: Int): java.math.BigDecimal = {
@@ -660,7 +678,10 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getTimestamp(columnLabel: String, cal: Calendar): Timestamp = getTimestamp(columnLabel)
 
-  private def instantOption(columnLabel: String): Option[Instant] = Option(currentRow.getDateValue(columnLabel)).map(_.toInstant)
+  private def instantOption(columnLabel: String): Option[Instant] = {
+    requireColumn(columnLabel)
+    Option(currentRow.getDateValue(columnLabel)).map(_.toInstant)
+  }
 
   override def getURL(columnIndex: Int): URL = {
     checkClosed()
@@ -681,8 +702,8 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def updateNString(columnIndex: Int, nString: String): Unit    = sqlFeatureNotSupported()
   override def updateNString(columnLabel: String, nString: String): Unit = sqlFeatureNotSupported()
-  override def getNString(columnIndex: Int): String                      = sqlFeatureNotSupported()
-  override def getNString(columnLabel: String): String                   = sqlFeatureNotSupported()
+  override def getNString(columnIndex: Int): String                      = getString(columnIndex)
+  override def getNString(columnLabel: String): String                   = getString(columnLabel)
 
   override def getNClob(columnIndex: Int): NClob                    = sqlFeatureNotSupported()
   override def getNClob(columnLabel: String): NClob                 = sqlFeatureNotSupported()
@@ -807,9 +828,12 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     updateString(columnLabel, text)
   }
 
-  override def getClob(columnIndex: Int): Clob = sqlFeatureNotSupported()
+  override def getClob(columnIndex: Int): Clob = getClob(metaData.getColumnName(columnIndex))
 
-  override def getClob(columnLabel: String): Clob = sqlFeatureNotSupported()
+  override def getClob(columnLabel: String): Clob = {
+    checkClosed()
+    Option(getString(columnLabel)).map(text => new SerialClob(text.toCharArray): Clob).orNull
+  }
 
   override def updateClob(columnIndex: Int, x: Clob): Unit = {
     val text = new String(x.getAsciiStream.readAllBytes(), StandardCharsets.UTF_8)

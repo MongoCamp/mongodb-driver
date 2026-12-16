@@ -14,7 +14,7 @@ object DocumentHelper extends LazyLogging {
 
     try result = Some(Document(json))
     catch {
-      case e: Exception if e.getMessage.contains("parse string as a date") =>
+      case e: Exception if Option(e.getMessage).exists(_.contains("parse string as a date")) =>
         logger.debug("parse error - try to replace iso date")
         val scanner      = Scanner(json, splitter = StringSplitter.on(SplitterDelimeter))
         var i            = 0

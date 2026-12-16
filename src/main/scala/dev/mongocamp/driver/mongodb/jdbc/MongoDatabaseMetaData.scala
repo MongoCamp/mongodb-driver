@@ -2,6 +2,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
+import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
 import dev.mongocamp.driver.mongodb.BuildInfo
@@ -10,6 +11,7 @@ import dev.mongocamp.driver.mongodb.GenericObservable
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.sql.RowIdLifetime
 import java.sql.Types
 import org.mongodb.scala.bson.collection.immutable.Document
@@ -23,12 +25,27 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   private lazy val jdbcSemVer      = new Semver("4.2.0")
   private lazy val DatabaseNameKey = "mongodb"
 
+  private[jdbc] def readIndexes(read: => List[MongoIndex]): List[MongoIndex] =
+    try read
+    catch {
+      case e: SQLException => throw e
+      case e: Exception    => throw new SQLException(s"reading the indexes failed: ${e.getMessage}", e)
+    }
+
+  /** Wraps failures of the underlying MongoDB calls (server selection, timeouts, ...) in a SQLException. */
+  private def sqlErrors[A](body: => A): A =
+    try body
+    catch {
+      case e: SQLException => throw e
+      case e: Exception    => throw new SQLException(e.getMessage, e)
+    }
+
   override def allProceduresAreCallable() = false
 
   override def allTablesAreSelectable(): Boolean = false
 
   override def getURL: String = {
-    connection.getDatabaseProvider.connectionString
+    connection.sourceUrl.map(MongoDatabaseMetaData.withoutCredentials).getOrElse(connection.getDatabaseProvider.connectionString)
   }
 
   override def getUserName: String = connection.getDatabaseProvider.config.userName.getOrElse("not set")
@@ -274,7 +291,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(null, List.empty, 10)
   }
 
-  override def getTables(catalog: String, schemaPattern: String, tableNamePattern: String, types: Array[String]): ResultSet = {
+  override def getTables(catalog: String, schemaPattern: String, tableNamePattern: String, types: Array[String]): ResultSet = sqlErrors {
     val internalSchemaPattern    = Option(schemaPattern).getOrElse("(.*?)")
     val internalTableNamePattern = Option(tableNamePattern).getOrElse("(.*?)")
     val documents: List[Document] = connection.getDatabaseProvider.databaseNames
@@ -322,7 +339,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(null, documents, 10)
   }
 
-  override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = {
+  override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = sqlErrors {
     val schemaRegex     = schemaPattern.replace("%", "(.*?)").r
     val tableNameRegex  = tableNamePattern.replace("%", "(.*?)").r
     val columnNameRegex = columnNamePattern.replace("%", "(.*?)").r
@@ -392,11 +409,14 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     "CHAR_OCTET_LENGTH" -> null,
                     "ORDINAL_POSITION"  -> i,
                     "IS_NULLABLE"       -> "YES",
-                    "SCOPE_CATLOG"      -> null,
-                    "SCOPE_SCHEMA"      -> null,
-                    "SCOPE_TABLE"       -> null,
-                    "SOURCE_DATA_TYPE"  -> null,
-                    "IS_AUTOINCREMENT"  -> "NO"
+                    "SCOPE_CATALOG"      -> null,
+                    // misspelled key of earlier versions, not a JDBC name, kept so that readers of the old label keep working
+                    "SCOPE_CATLOG"       -> null,
+                    "SCOPE_SCHEMA"       -> null,
+                    "SCOPE_TABLE"        -> null,
+                    "SOURCE_DATA_TYPE"   -> null,
+                    "IS_AUTOINCREMENT"   -> "NO",
+                    "IS_GENERATEDCOLUMN" -> "NO"
                   )
                 )
                 i = i + 1
@@ -425,9 +445,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     null
   }
 
-  override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = {
+  override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = sqlErrors {
     val dao           = connection.getDatabaseProvider.dao(s"$schema$CollectionSeparator$table")
-    val uniqueIndices = dao.indexList().filter(_.unique)
+    val uniqueIndices = readIndexes(dao.indexList()).filter(_.unique)
     val pkDocuments = uniqueIndices.map(
       i =>
         Map("TABLE_CAT" -> DatabaseNameKey, "TABLE_SCHEM" -> schema, "TABLE_NAME" -> table, "COLUMN_NAME" -> i.fields.head, "KEY_SEQ" -> 0, "PK_NAME" -> i.name)
@@ -515,7 +535,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     )
   }
 
-  override def getIndexInfo(catalog: String, schema: String, table: String, unique: Boolean, approximate: Boolean): ResultSet = {
+  override def getIndexInfo(catalog: String, schema: String, table: String, unique: Boolean, approximate: Boolean): ResultSet = sqlErrors {
     val schemaRegex    = schema.r
     val tableNameRegex = table.r
     val databaseNames = connection.getDatabaseProvider.databaseNames.filter(
@@ -532,8 +552,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
           .map(
             table => {
               val dao = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
-              dao
-                .indexList()
+              readIndexes(dao.indexList())
                 .map(
                   index => {
                     val fields = index.fields
@@ -634,7 +653,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getRowIdLifetime: RowIdLifetime = null
 
-  override def getSchemas(catalog: String, schemaPattern: String): ResultSet = {
+  override def getSchemas(catalog: String, schemaPattern: String): ResultSet = sqlErrors {
     val documents = connection.getDatabaseProvider.databaseNames
       .filter(
         s => schemaPattern.r.findFirstMatchIn(s).nonEmpty
@@ -666,4 +685,27 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def unwrap[T](iface: Class[T]): T = null.asInstanceOf[T]
 
   override def isWrapperFor(iface: Class[_]): Boolean = false
+}
+
+object MongoDatabaseMetaData {
+
+  private val CredentialOptions = Set("authmechanismproperties")
+
+  private def isCredentialOption(option: String): Boolean = {
+    val key = option.takeWhile(_ != '=').toLowerCase
+    CredentialOptions.contains(key) || key.contains("password") || key.contains("secret") || key.contains("token")
+  }
+
+  /** Removes user name and password and every credential bearing option (`authMechanismProperties`, `*password*`, ...) from a connection URL. */
+  private[jdbc] def withoutCredentials(url: String): String = {
+    val withoutUserInfo = "^(mongodb(?:\\+srv)?://)[^/@]*@".r.replaceFirstIn(url, "$1")
+    val queryStart      = withoutUserInfo.indexOf('?')
+    if (queryStart < 0) {
+      withoutUserInfo
+    }
+    else {
+      val options = withoutUserInfo.substring(queryStart + 1).split("[&;]").filter(_.nonEmpty).filterNot(isCredentialOption)
+      withoutUserInfo.substring(0, queryStart) + (if (options.isEmpty) "" else options.mkString("?", "&", ""))
+    }
+  }
 }

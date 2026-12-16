@@ -2,7 +2,6 @@ package dev.mongocamp.driver.mongodb.jdbc.statement
 
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
-import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcConnection
@@ -27,6 +26,7 @@ import java.sql.Ref
 import java.sql.ResultSet
 import java.sql.ResultSetMetaData
 import java.sql.RowId
+import java.sql.SQLException
 import java.sql.SQLWarning
 import java.sql.SQLXML
 import java.sql.Time
@@ -55,42 +55,27 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   private var _sql: String              = null
   private var _lastResultSet: ResultSet = null
   private var _lastUpdateCount: Int     = -1
+  private var _maxRows: Int             = 0
+  private var _fetchSize: Int           = 0
   private lazy val parameters           = mutable.Map[Int, String]()
 
   override def execute(sql: String): Boolean = {
     checkClosed()
-    if (sql != null) {
-      try {
-        val response = MongoSqlQueryHolder(sql).run(connection.getDatabaseProvider).results(getQueryTimeout)
-        true
-      }
-      catch {
-        case e: Exception =>
-          false
-      }
+    if (sql == null) {
+      throw new SQLException("sql must not be null")
     }
-    else {
-      false
-    }
+    executeQuery(sql)
+    true
   }
 
   override def executeQuery(sql: String): ResultSet = {
     checkClosed()
-    val queryHolder: MongoSqlQueryHolder =
-      try MongoSqlQueryHolder(sql)
-      catch {
-        case e: java.sql.SQLException =>
-          logger.error(e.getMessage, e)
-          null
-        case e: SqlCommandNotSupportedException =>
-          logger.error(e.getMessage, e)
-          null
-      }
-    if (queryHolder == null) {
-      new MongoDbResultSet(null, List.empty, 0)
+    if (sql == null) {
+      throw new SQLException("sql must not be null")
     }
-    else {
-      var response = queryHolder.run(connection.getDatabaseProvider).results(getQueryTimeout)
+    try {
+      val queryHolder = MongoSqlQueryHolder(sql)
+      var response    = queryHolder.run(connection.getDatabaseProvider, maxRows = _maxRows).results(getQueryTimeout)
       if (response.isEmpty && queryHolder.hasFunctionCallInSelect) {
         val emptyDocument = mutable.Map[String, Any]()
         queryHolder.getKeysFromSelect.foreach(
@@ -102,7 +87,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       val collectionName = Option(queryHolder.getCollection).map(
         c => connection.getDatabaseProvider.dao(c)
       )
-      if (!sql.toLowerCase().contains("_id")) {
+      if (!queryHolder.selectsField("_id")) {
         response = response.map(
           doc => {
             val newDoc = doc - "_id"
@@ -113,6 +98,10 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       val resultSet = new MongoDbResultSet(collectionName.orNull, response.toList, getQueryTimeout, queryHolder.getKeysFromSelect)
       _lastResultSet = resultSet
       resultSet
+    }
+    catch {
+      case e: SQLException => throw e
+      case e: Exception    => throw new SQLException(e.getMessage, e)
     }
   }
 
@@ -135,7 +124,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setArray(parameterIndex: Int, x: java.sql.Array): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setBoolean(parameterIndex: Int, x: Boolean): Unit = {
@@ -180,7 +169,12 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def setString(parameterIndex: Int, x: String): Unit = {
     checkClosed()
-    setObject(parameterIndex, s"'$x'")
+    if (x == null) {
+      setObject(parameterIndex, null)
+    }
+    else {
+      parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(x))
+    }
   }
 
   override def setBytes(parameterIndex: Int, x: Array[Byte]): Unit = {
@@ -204,37 +198,45 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setAsciiStream(parameterIndex: Int, x: InputStream, length: Int): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setUnicodeStream(parameterIndex: Int, x: InputStream, length: Int): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setBinaryStream(parameterIndex: Int, x: InputStream, length: Int): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
-  private def replaceParameters(sql: String): String = {
-    var newSql     = ""
-    var paramCount = 1
-    sql.foreach(
-      c => {
-        var replace = false
-        if (c == '?') {
-          if (parameters.contains(paramCount)) {
-            newSql += parameters(paramCount)
-            replace = true
-          }
-          paramCount += 1
-        }
-        if (!replace) {
-          newSql += c
-        }
+  private def setReader(parameterIndex: Int, reader: Reader, maxLength: Long = -1L): Unit = {
+    if (reader == null) {
+      setString(parameterIndex, null)
+    }
+    else {
+      val out    = new java.lang.StringBuilder()
+      val buffer = new Array[Char](4096)
+      var left   = if (maxLength < 0) Long.MaxValue else maxLength
+      var read   = if (left > 0) reader.read(buffer, 0, math.min(buffer.length.toLong, left).toInt) else -1
+      while (read != -1) {
+        out.append(buffer, 0, read)
+        left -= read
+        read = if (left > 0) reader.read(buffer, 0, math.min(buffer.length.toLong, left).toInt) else -1
       }
-    )
-    newSql
+      setString(parameterIndex, out.toString)
+    }
   }
+
+  private def setClobValue(parameterIndex: Int, clob: Clob): Unit = {
+    if (clob == null) {
+      setString(parameterIndex, null)
+    }
+    else {
+      setString(parameterIndex, clob.getSubString(1, clob.length().toInt))
+    }
+  }
+
+  private def replaceParameters(sql: String): String = SqlParameterRenderer.bind(sql, parameters.toMap)
 
   override def clearParameters(): Unit = {
     checkClosed()
@@ -255,15 +257,34 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
           _: LocalDateTime | _: ZonedDateTime | _: OffsetDateTime) =>
         parameters.put(parameterIndex, dateParameter(BsonConverter.toBson(v).asDateTime().getValue))
       case uuid: UUID =>
-        parameters.put(parameterIndex, s"'$uuid'")
+        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(uuid.toString))
+      case s: String =>
+        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(s))
       case a: Array[Byte] =>
-        parameters.put(parameterIndex, new JsonConverter().toJson(a))
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
       case a: Iterable[Any] =>
-        import dev.mongocamp.driver.mongodb.json._
-        parameters.put(parameterIndex, new JsonConverter().toJson(a))
-      case _ =>
-        parameters.put(parameterIndex, x.toString)
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
+      case n @ (_: Number | _: Boolean) =>
+        parameters.put(parameterIndex, n.toString)
+      case other =>
+        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
     }
+  }
+
+  /** Renders a value as JSON text. An escaped double quote (`\"`) would end a double-quoted identifier in SQL, so such values are rejected. */
+  private def jsonParameter(json: String): String = {
+    var i    = 0
+    while (i < json.length) {
+      if (json.charAt(i) == '"') {
+        var backslashes = 0
+        while (i - backslashes - 1 >= 0 && json.charAt(i - backslashes - 1) == '\\') backslashes += 1
+        if (backslashes % 2 == 1) {
+          throw new SQLException("Parameter values of type Iterable must not contain double quotes")
+        }
+      }
+      i += 1
+    }
+    json
   }
 
   override def execute(): Boolean = {
@@ -271,23 +292,23 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def addBatch(): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setCharacterStream(parameterIndex: Int, reader: Reader, length: Int): Unit = {
-    checkClosed()
+    setReader(parameterIndex, reader, length)
   }
 
   override def setRef(parameterIndex: Int, x: Ref): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setBlob(parameterIndex: Int, x: Blob): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setClob(parameterIndex: Int, x: Clob): Unit = {
-    checkClosed()
+    setClobValue(parameterIndex, x)
   }
 
   override def getMetaData: ResultSetMetaData = {
@@ -336,35 +357,35 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setRowId(parameterIndex: Int, x: RowId): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setNString(parameterIndex: Int, value: String): Unit = {
-    checkClosed()
+    setString(parameterIndex, value)
   }
 
   override def setNCharacterStream(parameterIndex: Int, value: Reader, length: Long): Unit = {
-    checkClosed()
+    setReader(parameterIndex, value, length)
   }
 
   override def setNClob(parameterIndex: Int, value: NClob): Unit = {
-    checkClosed()
+    setClobValue(parameterIndex, value)
   }
 
   override def setClob(parameterIndex: Int, reader: Reader, length: Long): Unit = {
-    checkClosed()
+    setReader(parameterIndex, reader, length)
   }
 
   override def setBlob(parameterIndex: Int, inputStream: InputStream, length: Long): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setNClob(parameterIndex: Int, reader: Reader, length: Long): Unit = {
-    checkClosed()
+    setReader(parameterIndex, reader, length)
   }
 
   override def setSQLXML(parameterIndex: Int, xmlObject: SQLXML): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setObject(parameterIndex: Int, x: Any, targetSqlType: Int, scaleOrLength: Int): Unit = {
@@ -372,50 +393,55 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def setAsciiStream(parameterIndex: Int, x: InputStream, length: Long): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setBinaryStream(parameterIndex: Int, x: InputStream, length: Long): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setCharacterStream(parameterIndex: Int, reader: Reader, length: Long): Unit = {
-    checkClosed()
+    setReader(parameterIndex, reader, length)
   }
 
   override def setAsciiStream(parameterIndex: Int, x: InputStream): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setBinaryStream(parameterIndex: Int, x: InputStream): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setCharacterStream(parameterIndex: Int, reader: Reader): Unit = {
-    checkClosed()
+    setReader(parameterIndex, reader)
   }
 
   override def setNCharacterStream(parameterIndex: Int, value: Reader): Unit = {
-    checkClosed()
+    setReader(parameterIndex, value)
   }
 
   override def setClob(parameterIndex: Int, reader: Reader): Unit = {
-    checkClosed()
+    setReader(parameterIndex, reader)
   }
 
   override def setBlob(parameterIndex: Int, inputStream: InputStream): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def setNClob(parameterIndex: Int, reader: Reader): Unit = {
-    checkClosed()
+    setReader(parameterIndex, reader)
   }
 
   override def executeUpdate(sql: String): Int = {
     checkClosed()
     val updateResponse = executeQuery(sql)
     updateResponse.next()
-    val updateCount = updateResponse.getInt("modifiedCount") + updateResponse.getInt("deletedCount") + updateResponse.getInt("insertedCount")
+    val hasColumn: String => Boolean = updateResponse match {
+      case r: MongoDbResultSet => label => r.columnIndexOrZero(label) > 0
+      case r                   => label => Try(r.findColumn(label)).isSuccess
+    }
+    def count(label: String): Int = if (hasColumn(label)) updateResponse.getInt(label) else 0
+    val updateCount = count("modifiedCount") + count("deletedCount") + count("insertedCount")
     _lastUpdateCount = updateCount
     updateCount
   }
@@ -430,11 +456,16 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def getMaxRows: Int = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    _maxRows
   }
 
   override def setMaxRows(max: Int): Unit = {
     checkClosed()
+    if (max < 0) {
+      throw new SQLException("maxRows must not be negative")
+    }
+    _maxRows = max
   }
 
   override def setEscapeProcessing(enable: Boolean): Unit = {
@@ -486,10 +517,16 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     ResultSet.FETCH_FORWARD
   }
 
-  override def setFetchSize(rows: Int): Unit = {}
+  override def setFetchSize(rows: Int): Unit = {
+    checkClosed()
+    if (rows < 0) {
+      throw new SQLException("fetchSize must not be negative")
+    }
+    _fetchSize = rows
+  }
 
   override def getFetchSize: Int = {
-    -1
+    _fetchSize
   }
 
   override def getResultSetConcurrency: Int = {
@@ -502,7 +539,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def addBatch(sql: String): Unit = {
-    checkClosed()
+    sqlFeatureNotSupported()
   }
 
   override def clearBatch(): Unit = {
@@ -510,8 +547,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def executeBatch(): Array[Int] = {
-    checkClosed()
-    null
+    sqlFeatureNotSupported()
   }
 
   override def getConnection: Connection = {
@@ -593,7 +629,12 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   def getStringOption(parameterIndex: Int): Option[String] = {
     checkClosed()
-    parameters.get(parameterIndex).map(_.stripPrefix(TimestampLiteralPrefix).replace("'", ""))
+    parameters
+      .get(parameterIndex)
+      .map(_.stripPrefix(TimestampLiteralPrefix))
+      .map(
+        v => if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) v.substring(1, v.length - 1).replace("''", "'") else v
+      )
   }
 
   override def getString(parameterIndex: Int): String = {

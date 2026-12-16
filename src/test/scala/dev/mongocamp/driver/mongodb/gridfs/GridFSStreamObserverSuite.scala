@@ -1,0 +1,185 @@
+package dev.mongocamp.driver.mongodb.gridfs
+
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import scala.concurrent.duration._
+import scala.concurrent.Await
+
+class GridFSStreamObserverSuite extends munit.FunSuite {
+
+  private class BlockingOutputStream extends OutputStream {
+    val inWrite          = new CountDownLatch(1)
+    val release          = new CountDownLatch(1)
+    val writing          = new AtomicBoolean(false)
+    val overlap          = new AtomicBoolean(false)
+    val writes           = new AtomicInteger(0)
+    val closes           = new AtomicInteger(0)
+    val writeAfterCancel = new AtomicBoolean(false)
+
+    override def write(b: Int): Unit = {
+      writing.set(true)
+      writes.incrementAndGet()
+      inWrite.countDown()
+      release.await(5, TimeUnit.SECONDS)
+      writing.set(false)
+    }
+
+    override def close(): Unit = {
+      if (writing.get()) overlap.set(true)
+      closes.incrementAndGet()
+    }
+  }
+
+  test("cancel during a write neither blocks nor closes the stream while the write runs, and closes it once") {
+    val out      = new BlockingOutputStream
+    val observer = GridFSStreamObserver(out)
+    val writer   = new Thread(() => observer.onNext(ByteBuffer.wrap(Array[Byte](1))))
+    writer.start()
+    assert(out.inWrite.await(5, TimeUnit.SECONDS))
+    observer.cancel()
+    assert(!out.overlap.get(), "stream closed while a write was in flight")
+    out.release.countDown()
+    writer.join(5000)
+    assert(!out.overlap.get(), "stream closed while a write was in flight")
+    assertEquals(out.closes.get(), 1)
+    assertEquals(out.writes.get(), 1)
+    intercept[CancellationException](Await.result(observer.done, 1.second))
+    assertEquals(observer.resultLength.get(), -1L)
+  }
+
+  test("a write that fails after cancel does not run the error path") {
+    val closes = new AtomicInteger(0)
+    val inWrite = new CountDownLatch(1)
+    val release = new CountDownLatch(1)
+    val out = new OutputStream {
+      def write(b: Int): Unit = {
+        inWrite.countDown()
+        release.await(5, TimeUnit.SECONDS)
+        throw new java.io.IOException("late failure")
+      }
+      override def close(): Unit = closes.incrementAndGet()
+    }
+    val observer = GridFSStreamObserver(out)
+    val writer   = new Thread(() => observer.onNext(ByteBuffer.wrap(Array[Byte](1))))
+    writer.start()
+    assert(inWrite.await(5, TimeUnit.SECONDS))
+    observer.cancel()
+    release.countDown()
+    writer.join(5000)
+    assertEquals(closes.get(), 1)
+    intercept[CancellationException](Await.result(observer.done, 1.second))
+  }
+
+  test("onNext after cancel writes nothing") {
+    val out      = new BlockingOutputStream
+    val observer = GridFSStreamObserver(out)
+    observer.cancel()
+    observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
+    assertEquals(out.writes.get(), 0)
+    assertEquals(out.closes.get(), 1)
+  }
+
+  test("cancel from inside the write of the caller defers the close until the write returned") {
+    val closeDuringWrite = new AtomicBoolean(false)
+    val writing          = new AtomicBoolean(false)
+    val closes           = new AtomicInteger(0)
+    var observer: GridFSStreamObserver = null
+    val out = new OutputStream {
+      def write(b: Int): Unit = {
+        writing.set(true)
+        observer.cancel()
+        writing.set(false)
+      }
+      override def close(): Unit = {
+        if (writing.get()) closeDuringWrite.set(true)
+        closes.incrementAndGet()
+      }
+    }
+    observer = GridFSStreamObserver(out)
+    observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
+    assert(!closeDuringWrite.get(), "stream closed during the write that called cancel")
+    assertEquals(closes.get(), 1)
+    assertEquals(observer.resultLength.get(), -1L)
+  }
+
+  test("cancel right after the write returned closes the stream exactly once") {
+    val closes = new AtomicInteger(0)
+    val out = new OutputStream {
+      def write(b: Int): Unit = ()
+      override def close(): Unit = closes.incrementAndGet()
+    }
+    val observer = new GridFSStreamObserver(out) {
+      override private[gridfs] def afterWrite(): Unit = cancel()
+    }
+    observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
+    assertEquals(closes.get(), 1)
+    assertEquals(observer.resultLength.get(), -1L)
+  }
+
+  test("completed and resultLength are set when done completes") {
+    val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
+    var seen     = (false, 0L)
+    observer.done.failed.foreach(_ => seen = (observer.completed.get(), observer.resultLength.get()))(scala.concurrent.ExecutionContext.parasitic)
+    observer.cancel()
+    assertEquals(seen, (true, -1L))
+  }
+
+  test("done fails only after the stream is closed (cancel and error without a running write)") {
+    List[GridFSStreamObserver => Unit](_.cancel(), _.onError(new IllegalStateException("boom"))).foreach {
+      stop =>
+        val closed   = new AtomicBoolean(false)
+        val stream   = new OutputStream {
+          override def write(b: Int): Unit = ()
+          override def close(): Unit       = closed.set(true)
+        }
+        val observer = GridFSStreamObserver(stream)
+        var seenOpen = false
+        observer.done.failed.foreach(_ => seenOpen = !closed.get())(scala.concurrent.ExecutionContext.parasitic)
+        stop(observer)
+        assert(closed.get())
+        assert(!seenOpen, "a waiter on done must not see an open stream")
+    }
+  }
+
+  test("cancel racing a write: the stream is closed exactly once and resultLength is -1") {
+    val iterations = 3000
+    val barrier    = new CyclicBarrier(2)
+    @volatile var observer: GridFSStreamObserver = null
+    val failures = new AtomicInteger(0)
+    val errors   = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+    def guarded(body: => Unit): Thread = new Thread(() => {
+      try body
+      catch { case t: Throwable => errors.add(t); barrier.reset() }
+    })
+    val writer = guarded {
+      (1 to iterations).foreach {
+        _ =>
+          val counter = new AtomicInteger(0)
+          observer = GridFSStreamObserver(new OutputStream {
+            def write(b: Int): Unit = ()
+            override def close(): Unit = counter.incrementAndGet()
+          })
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
+          observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
+          if (counter.get() != 1 || observer.resultLength.get() != -1L) failures.incrementAndGet()
+      }
+    }
+    val canceller = guarded {
+      (1 to iterations).foreach { _ => barrier.await(10, java.util.concurrent.TimeUnit.SECONDS); observer.cancel(); barrier.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+    }
+    writer.start()
+    canceller.start()
+    writer.join(60000)
+    canceller.join(60000)
+    assert(!writer.isAlive && !canceller.isAlive, "worker thread did not finish in time")
+    assert(errors.isEmpty, s"worker thread failed: $errors")
+    assertEquals(failures.get(), 0, "every iteration closes the stream exactly once")
+  }
+}

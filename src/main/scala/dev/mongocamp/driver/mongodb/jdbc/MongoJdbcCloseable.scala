@@ -11,10 +11,9 @@ trait MongoJdbcCloseable extends AutoCloseable {
     }
   }
 
-  private var closed: Boolean = false
+  @volatile private var closed: Boolean = false
 
   override def close(): Unit = {
-    checkClosed()
     closed = true
   }
 

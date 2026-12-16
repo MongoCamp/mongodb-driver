@@ -44,6 +44,8 @@ resolvers += "Sonatype OSS Snapshots".at("https://oss.sonatype.org/content/repos
 
 libraryDependencies += "joda-time" % "joda-time" % "2.15.2"
 
+libraryDependencies += "com.github.ben-manes.caffeine" % "caffeine" % "3.3.1"
+
 val circeVersion = "0.14.17"
 
 libraryDependencies ++= Seq("io.circe" %% "circe-core", "io.circe" %% "circe-generic", "io.circe" %% "circe-parser").map(_ % circeVersion)

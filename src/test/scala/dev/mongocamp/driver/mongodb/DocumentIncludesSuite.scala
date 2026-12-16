@@ -84,4 +84,38 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
     val extractedObjectId = documentToObjectId(document)
     assertEquals(extractedObjectId, objectId)
   }
+
+  // characterization tests (refactor: documentFrom* delegates to Converter.toDocument)
+  test("documentFromScalaMap keeps null values as BsonNull and nested maps") {
+    val document = documentFromScalaMap(Map("a" -> null, "b" -> Map("c" -> 1)))
+    assertEquals(document.toBsonDocument.toJson(), "{\"a\": null, \"b\": {\"c\": 1}}")
+  }
+
+  test("documentFromDocument converts nested org.bson.Document, lists and null") {
+    val inner = new org.bson.Document("c", 1)
+    val bsonDoc = new org.bson.Document("inner", inner)
+      .append("list", java.util.Arrays.asList(1, 2))
+      .append("nothing", null)
+    val document = documentFromDocument(bsonDoc)
+    assertEquals(document.toBsonDocument.toJson(), "{\"inner\": {\"c\": 1}, \"list\": [1, 2], \"nothing\": null}")
+  }
+
+  test("documentFromScalaMap with Option and Date values") {
+    val date     = new java.util.Date(1000L)
+    val document = documentFromScalaMap(Map("some" -> Some("x"), "none" -> None, "date" -> date))
+    assertEquals(document.toBsonDocument.toJson(), "{\"some\": \"x\", \"none\": null, \"date\": {\"$date\": \"1970-01-01T00:00:01Z\"}}")
+  }
+
+  test("documentFromDocument preserves key order for more than four entries") {
+    val bsonDoc = new org.bson.Document()
+    List("z", "y", "x", "w", "v", "u", "a").foreach(k => bsonDoc.append(k, 1))
+    val document = documentFromDocument(bsonDoc)
+    assertEquals(document.toBsonDocument.toJson(), "{\"z\": 1, \"y\": 1, \"x\": 1, \"w\": 1, \"v\": 1, \"u\": 1, \"a\": 1}")
+  }
+
+  test("documentFromScalaMap keeps order of an ordered map") {
+    val map      = scala.collection.immutable.ListMap[String, Any]("z" -> 1, "y" -> 1, "x" -> 1, "w" -> 1, "v" -> 1, "a" -> 1)
+    val document = documentFromScalaMap(map)
+    assertEquals(document.toBsonDocument.toJson(), "{\"z\": 1, \"y\": 1, \"x\": 1, \"w\": 1, \"v\": 1, \"a\": 1}")
+  }
 }
