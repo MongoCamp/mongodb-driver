@@ -377,7 +377,7 @@ class MongoSqlQueryHolder {
             case _                                           => throw new IllegalArgumentException("LIKE requires a string literal")
           }
           val escape = Option(e.getEscape).map {
-            case s: net.sf.jsqlparser.expression.StringValue if s.getValue.length == 1 => s.getValue.charAt(0)
+            case s: net.sf.jsqlparser.expression.StringValue if s.getNotExcapedValue.length == 1 => s.getNotExcapedValue.charAt(0)
             case _ => throw new IllegalArgumentException("LIKE ESCAPE requires a single character string literal")
           }
           val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern, escape), "$options" -> "is")
@@ -885,7 +885,7 @@ class MongoSqlQueryHolder {
 object MongoSqlQueryHolder {
 
   // SQL LIKE: consecutive % collapse to one .* (avoids catastrophic backtracking), _ matches one char, everything else is literal
-  // With an escape character, the escape followed by %, _ or the escape itself stands for that literal character.
+  // With an escape character, the escape followed by %, _ or the escape itself stands for that literal character; any other use is rejected.
   private[sql] def likeToRegex(pattern: String, escape: Option[Char] = None): String = {
     val builder            = new StringBuilder("^")
     var previousWasPercent = false
@@ -896,9 +896,16 @@ object MongoSqlQueryHolder {
     }
     while (i < pattern.length) {
       val c = pattern.charAt(i)
-      if (escape.contains(c) && i + 1 < pattern.length) {
+      if (escape.contains(c)) {
+        if (i + 1 >= pattern.length) {
+          throw new IllegalArgumentException("LIKE pattern must not end with the escape character")
+        }
         i += 1
-        literal(pattern.charAt(i))
+        val next = pattern.charAt(i)
+        if (next != '%' && next != '_' && !escape.contains(next)) {
+          throw new IllegalArgumentException(s"LIKE escape character must be followed by %, _ or the escape character, found '$next'")
+        }
+        literal(next)
       }
       else if (c == '%') {
         if (!previousWasPercent) builder.append(".*")

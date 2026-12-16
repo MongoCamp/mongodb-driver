@@ -56,7 +56,9 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("likeToRegex honours the escape character") {
     assertEquals(MongoSqlQueryHolder.likeToRegex("a!%b!_c!!d%", Some('!')), "^a%b_c!d.*$")
-    assertEquals(MongoSqlQueryHolder.likeToRegex("a!.b", Some('!')), "^a\\.b$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a!!.b", Some('!')), "^a!\\.b$")
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("!a", Some('!')))
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a!", Some('!')))
   }
 
   test("LIKE ... ESCAPE matches the escaped wildcard literally") {
@@ -66,6 +68,24 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(likeCount("select * from `like-escape-test` where name like 'a!_b' escape '!'"), 1)
     assertEquals(likeCount("select * from `like-escape-test` where name like 'a_b' escape '!'"), 3)
     assertEquals(likeCount("select * from `like-escape-test` where name not like 'a!%b' escape '!'"), 2)
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a$%b' escape '$'"), 1)
+    TestDatabase.provider.dao("like-escape-test").drop().resultList()
+  }
+
+  test("LIKE with a quote as escape character works") {
+    TestDatabase.provider.dao("like-escape-quote-test").drop().resultList()
+    try {
+      MongoSqlQueryHolder("insert into `like-escape-quote-test` (name) values ('a%b'), ('axb')").run(TestDatabase.provider).resultList()
+      assertEquals(likeCount("select * from `like-escape-quote-test` where name like 'a''%b' escape ''''"), 1)
+    }
+    finally {
+      TestDatabase.provider.dao("like-escape-quote-test").drop().resultList()
+    }
+  }
+
+  test("LIKE ESCAPE followed by an ordinary character or at the end of the pattern is rejected") {
+    intercept[IllegalArgumentException](likeCount("select * from people where name like '!a%' escape '!'"))
+    intercept[IllegalArgumentException](likeCount("select * from people where name like 'a%!' escape '!'"))
   }
 
   test("LIKE ESCAPE with more than one character is rejected") {
