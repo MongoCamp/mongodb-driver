@@ -11,12 +11,18 @@ import org.mongodb.scala.Subscription
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
+import scala.util.control.NonFatal
 
-/** Shared subscription, cancellation and error handling of change observers. `T` is the element type seen by the reactive stream, `A` the document type of the DAO. */
+/** Shared subscription, cancellation and error handling of change observers. An exception thrown by the error callback is caught and logged, it never reaches the driver. `T` is the element type seen by the reactive stream, `A` the document type of the DAO. */
 abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Unit) extends Observer[T] with AutoCloseable with LazyLogging {
 
   private val subscriptionRef = new AtomicReference[Subscription]()
   private val cancelled       = new AtomicBoolean(false)
+  private val unsubscribed    = new AtomicBoolean(false)
+
+  // cancel() and onSubscribe() may both see a cancelled observer with a subscription, the single CAS makes sure it is unsubscribed exactly once
+  private def unsubscribeOnce(subscription: Subscription): Unit =
+    if (unsubscribed.compareAndSet(false, true)) subscription.unsubscribe()
 
   def isCancelled: Boolean = cancelled.get()
 
@@ -24,18 +30,18 @@ abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Uni
   def cancel(): Unit = {
     if (cancelled.compareAndSet(false, true)) {
       val subscription = subscriptionRef.get()
-      if (subscription != null) subscription.unsubscribe()
+      if (subscription != null) unsubscribeOnce(subscription)
     }
   }
 
   override def close(): Unit = cancel()
 
   override def onSubscribe(subscription: Subscription): Unit = {
-    if (cancelled.get()) subscription.unsubscribe()
+    if (cancelled.get()) unsubscribeOnce(subscription)
     else {
       subscriptionRef.set(subscription)
       // close() may have run between the check and the set
-      if (cancelled.get()) subscription.unsubscribe()
+      if (cancelled.get()) unsubscribeOnce(subscription)
       else subscription.request(Long.MaxValue) // Request data
     }
   }
@@ -43,7 +49,11 @@ abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Uni
   override def onError(throwable: Throwable): Unit = {
     if (!cancelled.get()) {
       logger.error(throwable.getMessage, throwable)
-      onErrorCallback(throwable)
+      try onErrorCallback(throwable)
+      catch {
+        // an exception of the user's callback must not propagate into the driver's reactive stream
+        case NonFatal(callbackFailure) => logger.error(s"The error callback of the change observer failed: ${callbackFailure.getMessage}", callbackFailure)
+      }
     }
   }
 
@@ -54,6 +64,7 @@ abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Uni
 
 }
 
+/** Observer for the change events of a collection. As a case class, `copy` creates a new, independent observer with its own subscription and cancellation state: cancelling the original does not cancel the copy and vice versa. */
 case class ChangeObserver[A](
   onChangeCallback: ChangeStreamDocument[A] => Unit,
   onErrorCallback: Throwable => Unit = _ => ()

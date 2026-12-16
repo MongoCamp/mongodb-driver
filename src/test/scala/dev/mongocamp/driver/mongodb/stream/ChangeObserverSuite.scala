@@ -77,4 +77,34 @@ class ChangeObserverSuite extends munit.FunSuite {
     assertEquals(errors.get(), 0)
   }
 
+  test("an exception thrown by the error callback does not escape onError") {
+    val observer = ChangeObserver[String](_ => (), _ => throw new IllegalStateException("callback failed"))
+    observer.onError(new RuntimeException("boom"))
+    val typed = dev.mongocamp.driver.mongodb.database.ChangeObserver.typed[String](_ => (), _ => throw new IllegalStateException("callback failed"))
+    typed.onError(new RuntimeException("boom"))
+  }
+
+  test("a subscription is unsubscribed at most once when cancel races onSubscribe") {
+    val failures = new AtomicInteger(0)
+    (1 to 5000).foreach {
+      _ =>
+        val fake     = new FakeSubscription
+        val observer = ChangeObserver[String](_ => ())
+        val barrier  = new java.util.concurrent.CyclicBarrier(2)
+        val t1 = new Thread(() => { barrier.await(); observer.onSubscribe(fake) })
+        val t2 = new Thread(() => { barrier.await(); observer.cancel() })
+        t1.start(); t2.start(); t1.join(); t2.join()
+        if (fake.unsubscribeCount.get() != 1) failures.incrementAndGet()
+    }
+    assertEquals(failures.get(), 0)
+  }
+
+  test("copy creates a fresh observer that is not cancelled together with the original") {
+    val observer = ChangeObserver[String](_ => ())
+    observer.close()
+    val copied = observer.copy()
+    assert(observer.isCancelled)
+    assert(!copied.isCancelled)
+  }
+
 }
