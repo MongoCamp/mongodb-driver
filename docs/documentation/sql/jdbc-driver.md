@@ -5,7 +5,7 @@ The JDBC driver is a way to use the SQL queries in your application and run them
 ## Usage
 
 ### Register Driver
-The driver is registered automatically through the Java `ServiceLoader` (`META-INF/services/java.sql.Driver`). In some environments you have to register the driver manually. This is the case for example in the tests. 
+The driver is registered automatically through the Java `ServiceLoader` (`META-INF/services/java.sql.Driver`). In some environments you have to register the driver manually. This is the case for example in the tests. `DriverManager` only sees drivers that its own class loader can load. Under sbt (layered class loaders) and in other containers with isolated class loaders the service entry is not found and `DriverManager.getConnection` fails with "No suitable driver"; call `DriverManager.registerDriver(new MongoJdbcDriver())` from your own code in that case. This is a class loader effect, not a defect of the service registration.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/jdbc/BaseJdbcSuite.scala#register-driver
 
