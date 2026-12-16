@@ -40,19 +40,19 @@ case class MongoPaginatedAggregation[A <: Any](
     val pipeline   = aggregationPipeline :+ facetStage(skip, rows)
     val dbResponse = dao.Raw.findAggregated(pipeline, allowDiskUse).result(maxWait)
 
-    val count: Long = totalFrom(dbResponse.get(AggregationKeyMetaData).get.asArray())
+    pageFrom(dbResponse, rows, page)
+  }
+
+  // a missing metadata or data entry (e.g. an empty facet result) is treated as "no documents" instead of failing
+  private[pagination] def pageFrom(dbResponse: Document, rows: Int, page: Int): PaginationResult[Document] = {
+    val count: Long = totalFrom(dbResponse.get(AggregationKeyMetaData).map(_.asArray()).getOrElse(new BsonArray()))
 
     val allPages = Math.ceil(count.toDouble / rows).toInt
     val list = dbResponse
       .get(AggregationKeyData)
-      .get
-      .asArray()
-      .asScala
-      .map(_.asDocument())
-      .map(
-        bdoc => Document(bdoc)
-      )
-    PaginationResult(list.toList, PaginationInfo(count, rows, page, allPages))
+      .map(_.asArray().asScala.map(_.asDocument()).map(Document(_)).toList)
+      .getOrElse(List.empty)
+    PaginationResult(list, PaginationInfo(count, rows, page, allPages))
   }
 
   private def facetStage(skip: Int, limit: Int): Bson = {
