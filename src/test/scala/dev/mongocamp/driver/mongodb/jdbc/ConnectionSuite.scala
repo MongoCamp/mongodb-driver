@@ -1,6 +1,10 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import com.mongodb.event.ConnectionPoolClosedEvent
+import com.mongodb.event.ConnectionPoolListener
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import java.sql.Connection
 import java.sql.SQLFeatureNotSupportedException
@@ -201,6 +205,21 @@ class ConnectionSuite extends BaseJdbcSuite {
     c.close()
     c.close()
     assert(c.isClosed)
+  }
+
+  test("closing a connection twice releases the client only once") {
+    val poolsClosed = new java.util.concurrent.atomic.AtomicInteger(0)
+    val listener = new ConnectionPoolListener {
+      override def connectionPoolClosed(event: ConnectionPoolClosedEvent): Unit = poolsClosed.incrementAndGet()
+    }
+    val provider = DatabaseProvider(MongoConfig.fromPath("unit.test.mongo").copy(connectionPoolListener = List(listener)))
+    val c        = new MongoJdbcConnection(provider)
+    c.createStatement().executeQuery("select * from people limit 1").close()
+    c.close()
+    val afterFirstClose = poolsClosed.get()
+    assert(afterFirstClose > 0, "closing the connection must release the client")
+    c.close()
+    assertEquals(poolsClosed.get(), afterFirstClose, "a second close must not release the client again")
   }
 
   test("closing a statement twice is a no-op") {

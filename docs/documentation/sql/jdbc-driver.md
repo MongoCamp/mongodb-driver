@@ -44,7 +44,7 @@ The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, s
 `execute` and `executeQuery` throw a `java.sql.SQLException` when the SQL cannot be parsed, is not supported, or fails on execution (including `null` SQL), instead of returning `false` or an empty result set. Unsupported statements (for example `CREATE VIEW`, also when issued by a Liquibase changelog) now fail with a `SQLException` instead of being silently ignored.
 
 ### Closing
-`close()` is idempotent on connections, statements and result sets: calling it again on a closed object does nothing. Most other methods of a closed object throw a `java.sql.SQLException`; a few plain getters such as `getFetchSize` and `isReadOnly` still return their value, and `getQueryTimeout` / `setQueryTimeout` keep working on a closed statement.
+`close()` is idempotent on connections, statements and result sets, so calling it again on a closed object does nothing. Most other methods of a closed object throw a `java.sql.SQLException`, except a few plain getters and setters: `getFetchSize` and `isReadOnly` still return their value, and `getQueryTimeout` / `setQueryTimeout` keep working on a closed statement.
 
 ### Reading columns
 The label based getters of `ResultSet` (`getString`, `getInt`, `getBoolean`, `getObject`, `getTimestamp`, ...) throw a `java.sql.SQLException` for a column that is not part of the result. A column that exists in the result but is missing in the current row (documents of a collection do not all have the same fields) returns `null`.
