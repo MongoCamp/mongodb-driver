@@ -20,20 +20,21 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
   private val promise      = Promise[Long]()
   private val subscription = new AtomicReference[Subscription](null)
   private val streamClosed = new AtomicBoolean(false)
-  // guards `writing`, the termination of the promise and resultLength, never held while the OutputStream is used
+  // guards `writing`, `terminated` and resultLength, never held while the OutputStream is used
   private val state   = new Object
   private var writing = false
+  @volatile private var terminated = false
 
   /** Completed with the number of downloaded bytes on success, failed on any stream or write error and failed with a `CancellationException` after `cancel()`. */
   val done: Future[Long] = promise.future
 
   override def onSubscribe(s: Subscription): Unit = {
     subscription.set(s)
-    if (promise.isCompleted) s.unsubscribe() else s.request(Long.MaxValue)
+    if (terminated) s.unsubscribe() else s.request(Long.MaxValue)
   }
 
   /**
-    * Stops the download: no write starts after this method returned, the subscription is cancelled and the OutputStream is closed exactly once. A write that
+    * Stops the download: no write is admitted after this method returned (a write admitted just before may still start, it never overlaps the close), the subscription is cancelled and the OutputStream is closed exactly once. A write that
     * is already running is not interrupted, the stream is then closed right after it (also when `cancel()` is called from inside that write). `done` fails
     * with a `CancellationException` and `resultLength` is -1, as after an error. Does not block on a running write.
     */
@@ -44,13 +45,16 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
   // terminates the observer with a failure; the stream is closed here when no write is running, otherwise by the running write when it ends
   private def terminate(e: Throwable): Boolean = {
     val (won, closeNow) = state.synchronized {
-      val won = promise.tryFailure(e)
+      val won = !terminated
       if (won) {
+        terminated = true
         resultLength.set(-1)
         completed.set(true)
       }
       (won, won && !writing)
     }
+    // completed after the lock is released and after the values are set, so waiters and synchronous callbacks see the final state
+    if (won) promise.tryFailure(e)
     if (won && !e.isInstanceOf[CancellationException]) logger.error(e.getMessage, e)
     if (closeNow) closeStream()
     won
@@ -66,7 +70,7 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
 
   // false when the observer is already terminated, otherwise a write (or the final close) may start: terminate only marks it, the stream stays open
   private def begin(): Boolean = state.synchronized {
-    if (promise.isCompleted) false
+    if (terminated) false
     else {
       writing = true
       true
@@ -76,11 +80,15 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
   private def end(): Unit = {
     val closeNow = state.synchronized {
       writing = false
-      promise.isCompleted && !streamClosed.get()
+      terminated && !streamClosed.get()
     }
     if (closeNow) closeStream()
   }
 
+  /** Test hook, called right after the write and before the write ends. */
+  private[gridfs] def afterWrite(): Unit = ()
+
+  /** Must not be called concurrently (Reactive Streams 1.3), a concurrent call can interleave its writes. */
   override def onNext(buffer: ByteBuffer): Unit =
     if (begin()) {
       try {
@@ -88,8 +96,9 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
         buffer.get(bytes, 0, bytes.length)
         buffer.asInstanceOf[Buffer].clear()
         outputStream.write(bytes)
+        afterWrite()
         state.synchronized {
-          if (!promise.isCompleted) resultLength.addAndGet(bytes.length.toLong)
+          if (!terminated) resultLength.addAndGet(bytes.length.toLong)
         }
       }
       catch {
@@ -105,9 +114,15 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
       try {
         streamClosed.set(true)
         outputStream.close()
-        state.synchronized {
-          if (promise.trySuccess(resultLength.get())) completed.set(true)
+        val length = state.synchronized {
+          if (terminated) None
+          else {
+            terminated = true
+            completed.set(true)
+            Some(resultLength.get())
+          }
         }
+        length.foreach(promise.trySuccess)
       }
       catch {
         case t: Throwable => onError(t)
