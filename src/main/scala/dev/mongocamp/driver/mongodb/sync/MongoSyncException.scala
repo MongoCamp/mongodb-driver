@@ -1,11 +1,13 @@
 package dev.mongocamp.driver.mongodb.sync
 
+import dev.mongocamp.driver.mongodb.bson.HasStoredClassName
+
 case class MongoSyncException(message: String) extends Exception(message)
 
 /** An exception read back from the sync log. `className` is the class name of the stored exception (`None` if it was stored as a plain string), `getMessage` is the stored message and `null` if
   * none was stored, so an empty and a missing message can be told apart.
   */
-final class StoredSyncException(val className: Option[String], storedMessage: Option[String]) extends MongoSyncException(storedMessage.orNull) {
+final class StoredSyncException(val className: Option[String], storedMessage: Option[String]) extends MongoSyncException(storedMessage.orNull) with HasStoredClassName {
 
   // the case class members of MongoSyncException ignore className, so equality, hashing and copy are defined here
   override def equals(other: Any): Boolean = other match {
