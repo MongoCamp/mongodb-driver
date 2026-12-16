@@ -45,11 +45,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def allTablesAreSelectable(): Boolean = false
 
   override def getURL: String = {
-    connection.sourceUrl
-      .map(
-        url => "^(mongodb(?:\\+srv)?://)[^/@]*@".r.replaceFirstIn(url, "$1")
-      )
-      .getOrElse(connection.getDatabaseProvider.connectionString)
+    connection.sourceUrl.map(MongoDatabaseMetaData.withoutCredentials).getOrElse(connection.getDatabaseProvider.connectionString)
   }
 
   override def getUserName: String = connection.getDatabaseProvider.config.userName.getOrElse("not set")
@@ -686,4 +682,27 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def unwrap[T](iface: Class[T]): T = null.asInstanceOf[T]
 
   override def isWrapperFor(iface: Class[_]): Boolean = false
+}
+
+object MongoDatabaseMetaData {
+
+  private val CredentialOptions = Set("authmechanismproperties")
+
+  private def isCredentialOption(option: String): Boolean = {
+    val key = option.takeWhile(_ != '=').toLowerCase
+    CredentialOptions.contains(key) || key.contains("password") || key.contains("secret") || key.contains("token")
+  }
+
+  /** Removes user name and password and every credential bearing option (`authMechanismProperties`, `*password*`, ...) from a connection URL. */
+  private[jdbc] def withoutCredentials(url: String): String = {
+    val withoutUserInfo = "^(mongodb(?:\\+srv)?://)[^/@]*@".r.replaceFirstIn(url, "$1")
+    val queryStart      = withoutUserInfo.indexOf('?')
+    if (queryStart < 0) {
+      withoutUserInfo
+    }
+    else {
+      val options = withoutUserInfo.substring(queryStart + 1).split("[&;]").filter(_.nonEmpty).filterNot(isCredentialOption)
+      withoutUserInfo.substring(0, queryStart) + (if (options.isEmpty) "" else options.mkString("?", "&", ""))
+    }
+  }
 }
