@@ -131,6 +131,14 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
     assert(ex.getSuppressed.contains(abortError))
   }
 
+  test("runTransaction keeps the block failure when abort rethrows the same instance") {
+    val boom = new RuntimeException("boom")
+    val ex   = intercept[RuntimeException](DatabaseProvider.runTransaction[Int](throw boom, (), throw boom))
+    assert(ex eq boom)
+    assertEquals(ex.getMessage, "boom")
+    assertEquals(ex.getSuppressed.length, 0)
+  }
+
   test("runTransaction commits once and returns the block result") {
     var commits = 0
     var aborts  = 0
