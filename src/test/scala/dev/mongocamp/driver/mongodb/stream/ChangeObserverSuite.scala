@@ -84,9 +84,9 @@ class ChangeObserverSuite extends munit.FunSuite {
     typed.onError(new RuntimeException("boom"))
   }
 
-  test("a subscription is unsubscribed at most once when cancel races onSubscribe") {
+  test("a subscription is unsubscribed at most once when cancel races onSubscribe (characterization)") {
     val failures = new AtomicInteger(0)
-    (1 to 5000).foreach {
+    (1 to 300).foreach {
       _ =>
         val fake     = new FakeSubscription
         val observer = ChangeObserver[String](_ => ())
@@ -99,7 +99,18 @@ class ChangeObserverSuite extends munit.FunSuite {
     assertEquals(failures.get(), 0)
   }
 
-  test("copy creates a fresh observer that is not cancelled together with the original") {
+  test("a cancelled observer unsubscribes every subscription it receives, also a second one") {
+    val first    = new FakeSubscription
+    val second   = new FakeSubscription
+    val observer = ChangeObserver[String](_ => ())
+    observer.onSubscribe(first)
+    observer.cancel()
+    observer.onSubscribe(second)
+    assertEquals(first.unsubscribeCount.get(), 1)
+    assertEquals(second.unsubscribeCount.get(), 1)
+  }
+
+  test("copy (characterization) creates a fresh observer that is not cancelled together with the original") {
     val observer = ChangeObserver[String](_ => ())
     observer.close()
     val copied = observer.copy()

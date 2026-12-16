@@ -18,30 +18,28 @@ abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Uni
 
   private val subscriptionRef = new AtomicReference[Subscription]()
   private val cancelled       = new AtomicBoolean(false)
-  private val unsubscribed    = new AtomicBoolean(false)
-
-  // cancel() and onSubscribe() may both see a cancelled observer with a subscription, the single CAS makes sure it is unsubscribed exactly once
-  private def unsubscribeOnce(subscription: Subscription): Unit =
-    if (unsubscribed.compareAndSet(false, true)) subscription.unsubscribe()
 
   def isCancelled: Boolean = cancelled.get()
 
-  /** Cancels the change stream. Idempotent and thread-safe. If called before the subscription arrives, the subscription is cancelled as soon as it arrives. No callbacks fire afterwards. */
+  /** Cancels the change stream. Idempotent and thread-safe. If called before the subscription arrives, the subscription is cancelled as soon as it arrives. After it returns no new event is delivered; a callback that was already being delivered may still finish. */
   def cancel(): Unit = {
     if (cancelled.compareAndSet(false, true)) {
-      val subscription = subscriptionRef.get()
-      if (subscription != null) unsubscribeOnce(subscription)
+      // the subscription is handed over atomically, so exactly one of cancel() and onSubscribe() unsubscribes it
+      val subscription = subscriptionRef.getAndSet(null)
+      if (subscription != null) subscription.unsubscribe()
     }
   }
 
   override def close(): Unit = cancel()
 
   override def onSubscribe(subscription: Subscription): Unit = {
-    if (cancelled.get()) unsubscribeOnce(subscription)
+    if (cancelled.get()) subscription.unsubscribe()
     else {
       subscriptionRef.set(subscription)
-      // close() may have run between the check and the set
-      if (cancelled.get()) unsubscribeOnce(subscription)
+      // close() may have run between the check and the set: whoever takes the subscription back out of the reference unsubscribes it
+      if (cancelled.get()) {
+        if (subscriptionRef.compareAndSet(subscription, null)) subscription.unsubscribe()
+      }
       else subscription.request(Long.MaxValue) // Request data
     }
   }

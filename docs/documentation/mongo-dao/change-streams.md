@@ -138,7 +138,7 @@ observer.close()
 observer.isCancelled // true
 ```
 
-`close()` is idempotent and thread-safe. If it is called before the subscription has been established, the stream is cancelled as soon as it arrives. No callbacks (neither change nor error) are invoked after `close()`.
+`close()` is idempotent and thread-safe. If it is called before the subscription has been established, the stream is cancelled as soon as it arrives. After `close()` no new event (neither change nor error) is delivered; a callback that was already being delivered may still finish.
 
 Cancelling is atomic: the subscription is unsubscribed exactly once, even if `close()` races the arrival of the subscription. An exception thrown by the error callback is caught and logged, it never propagates into the driver.
 
