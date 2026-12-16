@@ -284,6 +284,15 @@ class SyncSuite extends FunSuite {
     assertEquals(new StoredSyncException(Some("a.A"), None).toString, "a.A")
   }
 
+  test("StoredSyncException equality is symmetric with MongoSyncException") {
+    val stored = new StoredSyncException(Some("a.A"), Some("m"))
+    val plain  = MongoSyncException("m")
+    assertEquals(stored.equals(plain), plain.equals(stored))
+    assert(!plain.equals(stored))
+    assert(!stored.equals(plain))
+    assert(plain.equals(MongoSyncException("m")))
+  }
+
   test("sync log decodes exceptions stored as plain string, without message and with null message") {
     val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
     val coll    = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
