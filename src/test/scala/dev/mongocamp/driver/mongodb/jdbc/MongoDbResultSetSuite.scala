@@ -41,6 +41,19 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getString("name"), "test_name")
   }
 
+  test("getString() throws SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    intercept[SQLException](resultSet.getString("does_not_exist"))
+  }
+
+  test("getString() returns null for a known column missing in the current row") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getString("date"), null)
+  }
+
   test("getBoolean() should return the correct value") {
     val resultSet = initializeResultSet()
     resultSet.next()
