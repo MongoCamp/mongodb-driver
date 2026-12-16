@@ -130,6 +130,23 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     assertEquals(seen, (true, -1L))
   }
 
+  test("done fails only after the stream is closed (cancel and error without a running write)") {
+    List[GridFSStreamObserver => Unit](_.cancel(), _.onError(new IllegalStateException("boom"))).foreach {
+      stop =>
+        val closed   = new AtomicBoolean(false)
+        val stream   = new OutputStream {
+          override def write(b: Int): Unit = ()
+          override def close(): Unit       = closed.set(true)
+        }
+        val observer = GridFSStreamObserver(stream)
+        var seenOpen = false
+        observer.done.failed.foreach(_ => seenOpen = !closed.get())(scala.concurrent.ExecutionContext.parasitic)
+        stop(observer)
+        assert(closed.get())
+        assert(!seenOpen, "a waiter on done must not see an open stream")
+    }
+  }
+
   test("cancel racing a write: the stream is closed exactly once and resultLength is -1") {
     val iterations = 3000
     val barrier    = new CyclicBarrier(2)

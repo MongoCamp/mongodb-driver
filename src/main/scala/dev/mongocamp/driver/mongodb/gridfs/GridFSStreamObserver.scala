@@ -53,10 +53,11 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
       }
       (won, won && !writing)
     }
+    // the stream is closed (outside the lock) before done is completed, so a waiter never sees an open stream; with a running write the writer closes it after the write
+    if (closeNow) closeStream()
     // completed after the lock is released and after the values are set, so waiters and synchronous callbacks see the final state
     if (won) promise.tryFailure(e)
     if (won && !e.isInstanceOf[CancellationException]) logger.error(e.getMessage, e)
-    if (closeNow) closeStream()
     won
   }
 
