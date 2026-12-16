@@ -4,9 +4,13 @@ import better.files.Resource
 import dev.mongocamp.driver.mongodb.database.CompactResult
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.TestDatabase.BookDAO
+import ch.qos.logback.classic.{ Level, Logger => LogbackLogger }
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import java.text.SimpleDateFormat
 import java.util.Date
 import munit.FunSuite
+import org.slf4j.LoggerFactory
 
 class CompactSuite extends FunSuite {
   val DateFormat = new SimpleDateFormat("yyyy-MM-dd")
@@ -36,5 +40,27 @@ class CompactSuite extends FunSuite {
     val count: List[CompactResult] = TestDatabase.provider.compact()
     assertEquals(count.nonEmpty, true)
     assertEquals(count.head.bytesFreed >= 0L, true)
+  }
+
+  test("compactDatabase logs and skips a collection whose compact command fails") {
+    val viewName = "compact_suite_view"
+    val logger   = LoggerFactory.getLogger(classOf[dev.mongocamp.driver.mongodb.database.DatabaseProvider]).asInstanceOf[LogbackLogger]
+    val appender = new ListAppender[ILoggingEvent]()
+    val oldLevel = logger.getLevel
+    try {
+      TestDatabase.provider.database().createView(viewName, "books", Seq.empty[org.bson.conversions.Bson]).result()
+      appender.start()
+      logger.setLevel(Level.DEBUG)
+      logger.addAppender(appender)
+      val results = TestDatabase.provider.compactDatabase()
+      assert(results.nonEmpty)
+      val messages = (0 until appender.list.size()).map(appender.list.get(_)).filter(_.getLevel == Level.DEBUG).map(_.getFormattedMessage)
+      assert(messages.exists(_.startsWith(s"compact of collection '$viewName' in database '")), messages.toString)
+    }
+    finally {
+      logger.detachAppender(appender)
+      logger.setLevel(oldLevel)
+      TestDatabase.provider.database().getCollection(viewName).drop().result()
+    }
   }
 }
