@@ -19,4 +19,15 @@ class JdbcPropertiesSuite extends BasePersonSuite {
     assertEquals(resultSet.getLong("cnt"), 200L)
     connection.close()
   }
+
+  test("getURL returns the connection URL without credentials") {
+    val props = new Properties()
+    val connection = new MongoJdbcDriver().connect("jdbc:mongodb://someuser:secret@localhost:27017/mongocamp-unit-test?appName=url-test", props)
+    try {
+      assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test?appName=url-test")
+    }
+    finally {
+      connection.close()
+    }
+  }
 }

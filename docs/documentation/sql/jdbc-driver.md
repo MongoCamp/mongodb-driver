@@ -52,6 +52,9 @@ The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, s
 ### Unsupported parameter and batch methods
 `setNString`, `setCharacterStream`, `setNCharacterStream`, `setClob` and `setNClob` bind the text like `setString` (readers are read completely). Parameter types without a SQL representation (`setBlob`, `setBinaryStream`, `setAsciiStream`, `setUnicodeStream`, `setRef`, `setRowId`, `setSQLXML`, `setArray`) and the batch methods `addBatch` and `executeBatch` throw a `java.sql.SQLFeatureNotSupportedException` instead of silently doing nothing. `execute(sql)` makes its result available through `getResultSet`.
 
+### Metadata, URL and client info
+`DatabaseMetaData` methods that read from the server (`getTables`, `getColumns`, `getSchemas`, `getPrimaryKeys`, `getIndexInfo`) throw a `java.sql.SQLException` (with the original exception as cause) when the server cannot be reached or the call fails. `DatabaseMetaData.getURL` returns the URL the connection was created with, without the `jdbc:` prefix and without user name and password. `Connection.setClientInfo("ApplicationName", ...)` only changes the value returned by `getClientInfo`; the application name sent to the server is the one from the URL (`appName=...`) or the connection properties, so set it there.
+
 ### Result size
 `setMaxRows(n)` is supported and limits the rows of all following queries of the statement (`0` means unlimited; an explicit smaller SQL `LIMIT` still wins). `setFetchSize` only stores the value, the driver does not stream: result sets are always held completely in memory, so use `setMaxRows` or `LIMIT` for large collections.
 

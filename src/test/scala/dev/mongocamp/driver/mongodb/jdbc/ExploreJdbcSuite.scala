@@ -73,7 +73,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("getURL should return connection string") {
-    assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test")
+    assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000")
   }
 
   test("getUserName should return user name") {
