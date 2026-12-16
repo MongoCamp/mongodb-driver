@@ -12,6 +12,15 @@ class RelationCacheSuite extends munit.FunSuite {
     override def execute(command: Runnable): Unit = command.run()
   }
 
+  test("deprecated DefaultRelationCache keeps its public cachedRelations map") {
+    val cache = new DefaultRelationCache()
+    cache.addCachedValue("k", "v")
+    assert(cache.cachedRelations.contains("k"))
+    assertEquals(cache.getCachedValue[String]("k"), "v")
+    cache.removeCachedValue("k")
+    assert(!cache.hasCachedValue("k"))
+  }
+
   test("cache size stays bounded by maxEntries") {
     val cache = new BoundedTtlRelationCache(2, executor = sameThread)
     (1 to 50).foreach(i => cache.addCachedValue("k" + i, "v" + i))
