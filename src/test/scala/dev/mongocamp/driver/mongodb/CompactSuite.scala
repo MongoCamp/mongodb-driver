@@ -42,12 +42,25 @@ class CompactSuite extends FunSuite {
     assertEquals(count.head.bytesFreed >= 0L, true)
   }
 
+  test("compactDatabase compacts the collections of the given database") {
+    val otherDatabase = "mongocamp-unit-test-compact-other"
+    val collection    = "only_in_other_database"
+    try {
+      TestDatabase.provider.database(otherDatabase).getCollection(collection).insertOne(org.mongodb.scala.Document("a" -> 1)).result()
+      assert(!TestDatabase.provider.collectionNames().contains(collection))
+      val results = TestDatabase.provider.compactDatabase(otherDatabase)
+      assertEquals(results.map(_.collectionName), List(s"$otherDatabase:$collection"))
+    }
+    finally TestDatabase.provider.dropDatabase(otherDatabase).result()
+  }
+
   test("compactDatabase logs and skips a collection whose compact command fails") {
     val viewName = "compact_suite_view"
     val logger   = LoggerFactory.getLogger(classOf[dev.mongocamp.driver.mongodb.database.DatabaseProvider]).asInstanceOf[LogbackLogger]
     val appender = new ListAppender[ILoggingEvent]()
     val oldLevel = logger.getLevel
     try {
+      TestDatabase.provider.database().getCollection(viewName).drop().result()
       TestDatabase.provider.database().createView(viewName, "books", Seq.empty[org.bson.conversions.Bson]).result()
       appender.start()
       logger.setLevel(Level.DEBUG)
