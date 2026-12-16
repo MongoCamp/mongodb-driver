@@ -6,6 +6,7 @@ import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import dev.mongocamp.driver.mongodb.Aggregate._
 import org.mongodb.scala.bson.conversions.Bson
+import org.mongodb.scala.bson.Document
 import org.mongodb.scala.model.Aggregates.filter
 import org.mongodb.scala.model.Aggregates.group
 import org.mongodb.scala.model.Aggregates.sort
@@ -113,6 +114,22 @@ class PaginationAggregationSuite extends BasePersonSuite {
     val json     = pipeline.map(_.toBsonDocument.toJson)
     assert(json.last.contains("$count"), json.last)
     assert(!json.exists(_.contains("$facet")), json.toString)
+  }
+
+  test("facet result without metadata or data yields an empty page with total 0") {
+    val aggregation = MongoPaginatedAggregation(PersonDAO, List(filterStage))
+    val page        = aggregation.pageFrom(Document(), 10, 1)
+    assertEquals(page.databaseObjects, List.empty[Document])
+    assertEquals(page.paginationInfo.allCount, 0L)
+    assertEquals(page.paginationInfo.pagesCount, 0L)
+  }
+
+  test("facet result with empty metadata keeps the data and reports total 0") {
+    val aggregation = MongoPaginatedAggregation(PersonDAO, List(filterStage))
+    val response    = Document("metadata" -> org.mongodb.scala.bson.BsonArray(), "data" -> org.mongodb.scala.bson.BsonArray())
+    val page        = aggregation.pageFrom(response, 10, 3)
+    assertEquals(page.paginationInfo.allCount, 0L)
+    assertEquals(page.paginationInfo.page, 3L)
   }
 
 }
