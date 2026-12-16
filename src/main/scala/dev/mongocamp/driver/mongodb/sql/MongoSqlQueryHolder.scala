@@ -376,7 +376,7 @@ class MongoSqlQueryHolder {
             case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
             case _                                           => throw new IllegalArgumentException("LIKE requires a string literal")
           }
-          val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern), "$options" -> "i")
+          val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern), "$options" -> "is")
           if (e.isNot) {
             queryMap.put(e.getLeftExpression.toString, Map("$not" -> value))
           }

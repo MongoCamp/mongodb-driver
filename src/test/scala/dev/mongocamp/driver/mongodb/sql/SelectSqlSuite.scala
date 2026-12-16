@@ -30,6 +30,14 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(likeCount("select * from people where name like '(a|b)%'"), 0)
   }
 
+  test("LIKE matches values containing line breaks (dot matches newlines)") {
+    val collectionName = "like-newline-test"
+    val dao            = TestDatabase.provider.dao(collectionName)
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("text" -> "first line\nfoo bar\nlast line")).result()
+    try assertEquals(likeCount("select * from `like-newline-test` where text like '%foo%'"), 1)
+    finally dao.drop().result()
+  }
+
   test("NOT LIKE") {
     val total = likeCount("select * from people")
     assertEquals(likeCount("select * from people where name not like 'Massey%'"), total - 1)
