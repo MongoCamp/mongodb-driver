@@ -40,12 +40,11 @@ object LuceneQueryConverter extends LazyLogging {
     field
   }
 
-  // query types without a conversion are ignored, but their field is validated like the converted ones
+  // query types without a conversion are rejected, their field is validated first like the converted ones
   private def validateFieldOfOtherQuery(query: Query): Unit = {
     query match {
       case q: FuzzyQuery  => safeField(q.getTerm.field())
       case q: RegexpQuery => safeField(q.getField)
-      case q: BoostQuery  => validateFieldOfOtherQuery(q.getQuery)
       case q: TermQuery      => safeField(q.getTerm.field())
       case q: TermRangeQuery => safeField(q.getField)
       case q: PrefixQuery    => safeField(q.getField)
@@ -64,14 +63,12 @@ object LuceneQueryConverter extends LazyLogging {
       case query: PrefixQuery             => appendPrefixQueryToSearchMap(negated, searchMapResponse, query)
       case query: WildcardQuery           => appendWildCardQueryToSearchMap(negated, searchMapResponse, query)
       case query: PhraseQuery             => appendPhraseQueryToSearchMap(negated, searchMapResponse, query, searchWithValueAndString)
+      // the boost only changes the score, which a filter does not have
+      case boostQuery: BoostQuery => searchMapResponse ++= getMongoDbSearchMap(boostQuery.getQuery, negated, searchWithValueAndString)
+      case _: MatchAllDocsQuery   => // no condition
       case a: Any =>
         validateFieldOfOtherQuery(a)
-        val simpleNameOption = Option(a.getClass.getSimpleName).filterNot(
-          s => s.trim.equalsIgnoreCase("")
-        )
-        if (simpleNameOption.isDefined) {
-          logger.error(s"Unexpected QueryType <${a.getClass.getSimpleName}>")
-        }
+        throw new IllegalArgumentException(s"Unsupported Lucene query type <${a.getClass.getName}>: it can not be converted to a MongoDB filter")
     }
     searchMapResponse.toMap
   }
