@@ -134,5 +134,6 @@ object MongoSyncOperation extends ConfigHelper {
   val SyncColumnLastUpdate: String = stringConfig(configPath = "dev.mongocamp.mongodb.sync", key = "syncColumnLastUpdate", default = "_lastUpdate").get
 
   val WriteSyncLogOnMaster: Boolean = booleanConfig(configPath = "dev.mongocamp.mongodb.sync", key = "writeSyncLogOnMaster")
-  val SyncLogTableName: String      = stringConfig(configPath = "dev.mongocamp.mongodb.sync", key = "syncLogTableName", default = "mongodb-sync-log").get
+  val SyncLogTableNameDefault       = "mongo-sync-log"
+  val SyncLogTableName: String      = stringConfig(configPath = "dev.mongocamp.mongodb.sync", key = "syncLogTableName", default = SyncLogTableNameDefault).get
 }
