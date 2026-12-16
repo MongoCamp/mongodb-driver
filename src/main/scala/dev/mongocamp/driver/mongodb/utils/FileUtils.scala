@@ -17,20 +17,7 @@ object FileUtils {
       File(url)
     }
     else {
-      if (url.getProtocol == "jar") {
-        val uri = url.toURI
-        val existed =
-          try {
-            FileSystems.getFileSystem(uri)
-            true
-          }
-          catch {
-            case _: FileSystemNotFoundException => false
-          }
-        val (_, fileSystem) = resolveResourcePath(uri)
-        // close only a file system created by this call, never one that was already open
-        if (!existed) fileSystem.foreach(_.close())
-      }
+      // jar: URLs are read through their JarURLConnection, no jar file system is opened (so none can be closed under another user)
       // open the stream first: a failing URL must not leave an empty temp file behind
       val inputStream = url.openStream()
       try {
