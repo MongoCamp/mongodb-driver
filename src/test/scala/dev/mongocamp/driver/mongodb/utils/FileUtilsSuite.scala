@@ -67,7 +67,7 @@ class FileUtilsSuite extends munit.FunSuite {
     finally server.stop(0)
   }
 
-  test("jar file system created by getFile is closed afterwards") {
+  test("getFile on a jar: URL opens no jar file system") {
     val jarFile = File.newTemporaryFile(prefix = "file-utils-url-jar-close", suffix = ".jar")
     try {
       val jarOut = new JarOutputStream(jarFile.newOutputStream)

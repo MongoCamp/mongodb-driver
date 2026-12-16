@@ -45,11 +45,6 @@ object LuceneQueryConverter extends LazyLogging {
     query match {
       case q: FuzzyQuery  => safeField(q.getTerm.field())
       case q: RegexpQuery => safeField(q.getField)
-      case q: TermQuery      => safeField(q.getTerm.field())
-      case q: TermRangeQuery => safeField(q.getField)
-      case q: PrefixQuery    => safeField(q.getField)
-      case q: WildcardQuery  => safeField(q.getField)
-      case q: PhraseQuery    => safeField(q.getField)
       case _              =>
     }
   }
