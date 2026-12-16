@@ -160,6 +160,51 @@ class SyncSuite extends FunSuite {
     finally TestSync.resetCollection(BatchCollection)
   }
 
+  private def lastSyncCount(db: dev.mongocamp.driver.mongodb.database.DatabaseProvider): Long =
+    db.collection(BatchCollection).countDocuments(org.mongodb.scala.model.Filters.exists(MongoSyncOperation.SyncColumnLastSync)).result()
+
+  test("all documents of a multi batch sync carry _lastSync on both sides") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      val result = runBatchSync(100, 250, sizes)
+      assertEquals(result.synced, 250)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.source), 250L)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.target), 250L)
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
+  test("a failure in a later batch keeps the completed batches consistent and a rerun finishes the rest") {
+    val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    try {
+      val result = runBatchSync(
+        100,
+        250,
+        sizes,
+        operation => {
+          var calls = 0
+          operation.batchListener = size => {
+            calls += 1
+            sizes.add(size)
+            if (calls == 2) throw new IllegalStateException("second batch failed")
+          }
+        }
+      )
+      assert(!result.acknowleged)
+      assert(result.exception.exists(_.getMessage.contains("second batch failed")))
+      assertEquals(TestSync.targetCount(BatchCollection), 100L)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.source), 100L)
+      assertEquals(lastSyncCount(TestSync.mongoSyncer.target), 100L)
+      val rerun = MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = 100)
+        .excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target)
+        .head
+      assert(rerun.acknowleged)
+      assertEquals(rerun.synced, 150)
+      assertEquals(rerun.countAfter, 250)
+    }
+    finally TestSync.resetCollection(BatchCollection)
+  }
+
   test("batchSize must be positive") {
     intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = 0))
     intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = -5))
