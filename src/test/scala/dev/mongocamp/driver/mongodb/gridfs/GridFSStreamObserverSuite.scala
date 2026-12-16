@@ -134,13 +134,16 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     val iterations = 3000
     val barrier    = new CyclicBarrier(2)
     @volatile var observer: GridFSStreamObserver = null
-    @volatile var closes                         = new AtomicInteger(0)
     val failures = new AtomicInteger(0)
-    val writer = new Thread(() => {
+    val errors   = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+    def guarded(body: => Unit): Thread = new Thread(() => {
+      try body
+      catch { case t: Throwable => errors.add(t); barrier.reset() }
+    })
+    val writer = guarded {
       (1 to iterations).foreach {
         _ =>
           val counter = new AtomicInteger(0)
-          closes = counter
           observer = GridFSStreamObserver(new OutputStream {
             def write(b: Int): Unit = ()
             override def close(): Unit = counter.incrementAndGet()
@@ -150,14 +153,15 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
           barrier.await()
           if (counter.get() != 1 || observer.resultLength.get() != -1L) failures.incrementAndGet()
       }
-    })
-    val canceller = new Thread(() => {
+    }
+    val canceller = guarded {
       (1 to iterations).foreach { _ => barrier.await(); observer.cancel(); barrier.await() }
-    })
+    }
     writer.start()
     canceller.start()
     writer.join()
     canceller.join()
-    assertEquals(failures.get(), 0)
+    assert(errors.isEmpty, s"worker thread failed: $errors")
+    assertEquals(failures.get(), 0, "every iteration closes the stream exactly once")
   }
 }

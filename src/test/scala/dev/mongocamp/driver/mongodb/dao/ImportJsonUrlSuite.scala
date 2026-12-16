@@ -116,22 +116,34 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     intercept[java.io.FileNotFoundException](allOrNothingDao.importJsonFile(missing))
   }
 
-  private def importTempFiles(): Set[String] = {
+  // Other processes may create "mongodb-driver-import*" files in the shared tmpdir at the same time, so only new files that can be
+  // attributed to this test count as leaked: `belongsToTest` looks at the file content.
+  private def leakedImportFiles(before: Set[String])(belongsToTest: Array[Byte] => Boolean): Set[String] = {
     val dir = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"))
     val ds  = java.nio.file.Files.newDirectoryStream(dir, "mongodb-driver-import*")
     try {
       val it = ds.iterator()
-      Iterator.continually(it).takeWhile(_.hasNext).map(_.next().getFileName.toString).toSet
+      Iterator
+        .continually(it)
+        .takeWhile(_.hasNext)
+        .map(_.next())
+        .filterNot(path => before.contains(path.getFileName.toString))
+        .filter(path => try belongsToTest(java.nio.file.Files.readAllBytes(path)) catch { case _: java.io.IOException => false })
+        .map(_.getFileName.toString)
+        .toSet
     }
     finally ds.close()
   }
 
+  private def importTempFiles(): Set[String] = leakedImportFiles(Set.empty)(_ => true)
+
   test("importJsonFile(url) removes the temp file even if the import fails") {
+    val marker = "name-" + java.util.UUID.randomUUID()
     val server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("localhost", 0), 0)
     server.createContext(
       "/bad.json",
       exchange => {
-        val bytes = "{ \"name\" : ".getBytes("UTF-8")
+        val bytes = s"{ \"$marker\" : ".getBytes("UTF-8")
         exchange.sendResponseHeaders(200, bytes.length.toLong)
         exchange.getResponseBody.write(bytes)
         exchange.close()
@@ -142,7 +154,7 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
       val before = importTempFiles()
       val port   = server.getAddress.getPort
       intercept[IllegalArgumentException](allOrNothingDao.importJsonFile(new java.net.URL(s"http://localhost:$port/bad.json")))
-      assertEquals(importTempFiles() -- before, Set.empty[String])
+      assertEquals(leakedImportFiles(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
     }
     finally server.stop(0)
   }
