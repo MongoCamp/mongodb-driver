@@ -10,7 +10,7 @@ private[jdbc] object SqlParameterRenderer {
     if (s == null) "NULL" else "'" + s.replace("'", "''") + "'"
   }
 
-  /** Replaces `?` placeholders (1-based, in order) outside of quoted text and comments. Missing parameters keep the `?`. */
+  /** Replaces `?` placeholders (1-based, in order) outside of quoted text, quoted identifiers (`"x"`, backticks) and comments. Missing parameters keep the `?`. */
   def bind(sql: String, params: Map[Int, String]): String = {
     val out   = new mutable.StringBuilder(sql.length + 16)
     var i     = 0
@@ -39,7 +39,7 @@ private[jdbc] object SqlParameterRenderer {
 
     while (i < n) {
       val c = sql.charAt(i)
-      if (c == '\'' || c == '"') {
+      if (c == '\'' || c == '"' || c == '`') {
         copyQuoted(c)
       }
       else if (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {

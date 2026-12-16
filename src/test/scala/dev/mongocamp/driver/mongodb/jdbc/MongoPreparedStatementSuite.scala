@@ -567,7 +567,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setNString, setCharacterStream and setClob bind the text as string literal") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setNString(1, "O'Neil")
-    assertEquals(ps.getString(1), "ONeil")
+    assertEquals(ps.getString(1), "O'Neil")
     ps.setCharacterStream(1, new java.io.StringReader("reader"), 6)
     assertEquals(ps.getString(1), "reader")
     ps.setNCharacterStream(1, new java.io.StringReader("nreader"))
@@ -578,6 +578,14 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(ps.getString(1), "nclob")
     ps.setNString(1, null)
     assertEquals(ps.getString(1), "null")
+  }
+
+  test("getString of a bound parameter keeps quotes inside the value") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setString(1, "it's a 'test'")
+    assertEquals(ps.getString(1), "it's a 'test'")
+    ps.setTimestamp(1, new Timestamp(0))
+    assertEquals(ps.getString(1), "1970-01-01T00:00:00Z")
   }
 
   test("setNString with quote cannot alter the statement") {
@@ -728,7 +736,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setObject with Iterable keeps rendering safe values (characterization)") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setObject(1, List("it's", "back\\slash\\", "line\nbreak"))
-    assertEquals(ps.getString(1), "[\"it's\",\"back\\\\slash\\\\\",\"line\\nbreak\"]".replace("'", ""))
+    assertEquals(ps.getString(1), "[\"it's\",\"back\\\\slash\\\\\",\"line\\nbreak\"]")
     ps.setObject(1, Array[Byte](1, 2, 3))
     assertEquals(ps.getString(1), "[1,2,3]")
   }

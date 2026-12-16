@@ -622,7 +622,12 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   def getStringOption(parameterIndex: Int): Option[String] = {
     checkClosed()
-    parameters.get(parameterIndex).map(_.stripPrefix(TimestampLiteralPrefix).replace("'", ""))
+    parameters
+      .get(parameterIndex)
+      .map(_.stripPrefix(TimestampLiteralPrefix))
+      .map(
+        v => if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) v.substring(1, v.length - 1).replace("''", "'") else v
+      )
   }
 
   override def getString(parameterIndex: Int): String = {
