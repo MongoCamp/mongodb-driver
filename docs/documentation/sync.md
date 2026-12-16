@@ -30,7 +30,7 @@ Both directions are copied one after the other, the last writer per direction wi
 
 ### Batches
 
-Documents that need to be copied are read with a `$in` filter and written with one `bulkWrite` per batch of `batchSize` documents. The default is the config `dev.mongocamp.mongodb.sync.batchSize` (`1000`), the value must be greater than 0. This avoids oversized filters, but both collections are still loaded completely into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
+Documents that need to be copied are read with a `$in` filter and written with one `bulkWrite` per batch of `batchSize` documents. The default is the config `dev.mongocamp.mongodb.sync.batchSize` (`1000`), a value of 0 or less throws an `IllegalArgumentException`. This avoids oversized filters, but both collections are still loaded completely into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
 
 ## Run a sync
 
@@ -69,7 +69,7 @@ Defaults are defined in the `reference.conf` of the library:
 | Key                                           | Default            | Description                                              |
 |-----------------------------------------------|--------------------|----------------------------------------------------------|
 | `dev.mongocamp.mongodb.sync.maxWait`          | `600`              | Maximum wait time in seconds when loading the collections to compare. |
-| `dev.mongocamp.mongodb.sync.batchSize`        | `1000`             | Number of documents per batch, must be greater than 0.   |
+| `dev.mongocamp.mongodb.sync.batchSize`        | `1000`             | Number of documents per batch, 0 or less throws an `IllegalArgumentException`. |
 | `dev.mongocamp.mongodb.sync.syncColumnLastSync`   | `_lastSync`    | Field that stores the time of the last sync.             |
 | `dev.mongocamp.mongodb.sync.syncColumnLastUpdate` | `_lastUpdate`  | Field that stores the time of the last update.           |
 | `dev.mongocamp.mongodb.sync.writeSyncLogOnMaster` | `false`        | Write the sync results to the sync log collection.       |
