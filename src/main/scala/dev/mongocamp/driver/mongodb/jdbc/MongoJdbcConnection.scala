@@ -37,6 +37,9 @@ import scala.jdk.CollectionConverters._
 class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection with MongoJdbcCloseable {
   private var _isReadOnly = false
 
+  /** The URL the connection was created with (without the `jdbc:` prefix), used by `DatabaseMetaData.getURL` after removing credentials. */
+  @volatile private[jdbc] var sourceUrl: Option[String] = None
+
   def getDatabaseProvider: DatabaseProvider = databaseProvider
 
   override def createStatement(): Statement = MongoPreparedStatement(this)

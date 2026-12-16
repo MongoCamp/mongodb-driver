@@ -45,7 +45,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def allTablesAreSelectable(): Boolean = false
 
   override def getURL: String = {
-    connection.getDatabaseProvider.connectionString
+    connection.sourceUrl
+      .map(
+        url => "^(mongodb(?:\\+srv)?://)[^/@]*@".r.replaceFirstIn(url, "$1")
+      )
+      .getOrElse(connection.getDatabaseProvider.connectionString)
   }
 
   override def getUserName: String = connection.getDatabaseProvider.config.userName.getOrElse("not set")

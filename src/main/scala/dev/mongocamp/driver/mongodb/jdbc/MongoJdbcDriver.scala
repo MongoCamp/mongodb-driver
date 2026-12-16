@@ -79,7 +79,9 @@ class MongoJdbcDriver extends java.sql.Driver {
         customClientSettings = Some(settingsBuilder.build())
       )
     )
-    new MongoJdbcConnection(provider)
+    val connection = new MongoJdbcConnection(provider)
+    connection.sourceUrl = Some(connectionUrl)
+    connection
   }
 
   override def acceptsURL(url: String): Boolean = {
