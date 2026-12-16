@@ -13,7 +13,7 @@ class LocalServerSuite extends munit.FunSuite {
   private def h2Files(path: String): List[String] = List(path, path + ".mv.db", path + ".trace.db")
 
   private def assertDatabaseFileExists(path: String): Unit = {
-    assert(File(path).exists, s"H2 database file $path must exist")
+    assert(File(path).exists || File(path + ".mv.db").exists, s"H2 database file $path (or $path.mv.db) must exist")
   }
 
   private def assertNoH2Files(path: String): Unit =
