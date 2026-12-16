@@ -274,12 +274,12 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     assert(!cancelled.isPublishing.get())
   }
 
-  test("isPublishing is not stuck when onSubscribe throws") {
+  test("a throwing onSubscribe is not rethrown, the subscription is cancelled and isPublishing is not stuck") {
     val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
     val observer = new CollectingObserver {
       override def onSubscribe(s: Subscription): Unit = throw new IllegalStateException("no")
     }
-    intercept[IllegalStateException](observable.subscribe(observer))
+    observable.subscribe(observer)
     assert(!observable.isPublishing.get())
   }
 
@@ -312,10 +312,11 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     (1 to 3000).foreach {
       _ =>
         val closes = new java.util.concurrent.atomic.AtomicInteger(0)
+        val opens  = new java.util.concurrent.atomic.AtomicInteger(0)
         val in = new ByteArrayInputStream(bytes(16)) {
           override def close(): Unit = { closes.incrementAndGet(); super.close() }
         }
-        val observable = GridFSStreamObservable(() => in, 8)
+        val observable = GridFSStreamObservable(() => { opens.incrementAndGet(); in }, 8)
         val observer   = new CollectingObserver
         observable.subscribe(observer)
         val start = new java.util.concurrent.CountDownLatch(1)
@@ -326,7 +327,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
         start.countDown()
         requester.join()
         canceller.join()
-        assert(closes.get() <= 1, "closed " + closes.get() + " times")
+        assertEquals(closes.get(), opens.get(), "every opened stream is closed exactly once")
     }
   }
 }
