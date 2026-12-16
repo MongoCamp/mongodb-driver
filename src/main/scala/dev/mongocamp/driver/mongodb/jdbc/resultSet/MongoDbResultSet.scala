@@ -168,7 +168,11 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
           case v: BsonObjectId => v.asObjectId().getValue.toHexString
           case _               => Option(BsonConverter.fromBson(value)).map(_.toString).orNull
         }
-      case None => ""
+      case None =>
+        if (metaData.getColumnIndex(columnLabel) <= 0) {
+          throw new SQLException("Column not found: " + columnLabel)
+        }
+        null
     }
   }
 

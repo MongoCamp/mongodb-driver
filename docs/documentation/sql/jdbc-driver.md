@@ -46,6 +46,9 @@ The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, s
 ### Closing
 `close()` is idempotent on connections, statements and result sets: calling it again on a closed object does nothing. Most other methods of a closed object throw a `java.sql.SQLException`; a few plain getters such as `getQueryTimeout`, `getFetchSize` and `isReadOnly` still return their value.
 
+### Reading columns
+`ResultSet.getString(label)` throws a `java.sql.SQLException` for a column that is not part of the result. A column that exists in the result but is missing in the current row (documents of a collection do not all have the same fields) returns `null`.
+
 ### Result size
 `setMaxRows(n)` is supported and limits the rows of all following queries of the statement (`0` means unlimited; an explicit smaller SQL `LIMIT` still wins). `setFetchSize` only stores the value, the driver does not stream: result sets are always held completely in memory, so use `setMaxRows` or `LIMIT` for large collections.
 
