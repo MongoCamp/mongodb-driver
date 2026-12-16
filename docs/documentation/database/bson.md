@@ -52,10 +52,10 @@ val document = Converter.toDocument(Base())
 val updated = BsonConverter.updateDocumentValue(document, "address.zip", 12345)
 ```
 
-* Works on a copy, the input document is never modified.
+* Works on a copy, the input document is never modified. A `BsonDocument` or `BsonArray` passed as value is copied as well, later changes to it do not affect the result.
 * BSON types of all other values (Int32/Int64, Date, ObjectId, Decimal128, ...) are preserved.
 * Dot notation creates missing parent documents.
-* If a parent key exists but is not a document (e.g. a string), an `IllegalArgumentException` is thrown instead of silently replacing the value.
+* If a parent key exists but is not a document (e.g. a string), an `IllegalArgumentException` is thrown instead of silently replacing the value. This includes a parent that is `null` (`BsonNull`).
 
 ## Document extensions
 

@@ -205,6 +205,34 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(doc.toBsonDocument.getString("a").getValue, "text")
   }
 
+  test("updateDocumentValue does not share a BsonDocument value with the caller") {
+    val input = new org.bson.BsonDocument("x", new org.bson.BsonInt32(1))
+    val r     = BsonConverter.updateDocumentValue(Document("a" -> 1), "n", input)
+    input.put("x", new org.bson.BsonInt32(2))
+    input.put("y", new org.bson.BsonInt32(3))
+    val stored = r.toBsonDocument.getDocument("n")
+    assertEquals(stored.getInt32("x").getValue, 1)
+    assert(!stored.containsKey("y"))
+  }
+
+  test("updateDocumentValue does not share a BsonArray value with the caller") {
+    val inner = new org.bson.BsonDocument("k", new org.bson.BsonInt32(1))
+    val input = new org.bson.BsonArray(java.util.Arrays.asList[org.bson.BsonValue](new org.bson.BsonInt32(1), inner))
+    val r     = BsonConverter.updateDocumentValue(Document(), "n.list", input)
+    input.add(new org.bson.BsonInt32(9))
+    inner.put("k", new org.bson.BsonInt32(5))
+    val stored = r.toBsonDocument.getDocument("n").getArray("list")
+    assertEquals(stored.size(), 2)
+    assertEquals(stored.get(1).asDocument().getInt32("k").getValue, 1)
+  }
+
+  test("updateDocumentValue throws when the parent is BsonNull") {
+    val doc = Document("a" -> org.bson.BsonNull.VALUE)
+    val ex  = intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b", 1))
+    assert(ex.getMessage.contains("not a document"), ex.getMessage)
+    assert(doc.toBsonDocument.get("a").isNull)
+  }
+
   test("documentValueOption resolves nested keys once") {
     val doc = Document("a" -> Document("b" -> Document("c" -> 7L)))
     assertEquals(BsonConverter.documentValueOption(doc, "a.b.c"), Some(7L))

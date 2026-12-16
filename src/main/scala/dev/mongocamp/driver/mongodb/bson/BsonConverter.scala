@@ -57,9 +57,17 @@ object BsonConverter {
     */
   def updateDocumentValue(document: Document, key: String, value: Any): Document = {
     val copy = document.toBsonDocument.clone()
-    updateBsonDocument(copy, key, toBson(value))
+    updateBsonDocument(copy, key, detach(toBson(value)))
     Document(copy)
   }
+
+  // documents and arrays handed in by the caller are copied, so later changes on the caller's side do not reach the result
+  private def detach(value: BsonValue): BsonValue =
+    value match {
+      case d: org.bson.BsonDocument => d.clone()
+      case a: org.bson.BsonArray    => a.clone()
+      case other                    => other
+    }
 
   private def updateBsonDocument(document: org.bson.BsonDocument, key: String, value: BsonValue): Unit =
     if (hasRelation(key)) {
