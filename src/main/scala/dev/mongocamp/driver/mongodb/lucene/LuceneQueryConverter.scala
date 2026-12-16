@@ -65,7 +65,8 @@ object LuceneQueryConverter extends LazyLogging {
       case query: PhraseQuery             => appendPhraseQueryToSearchMap(negated, searchMapResponse, query, searchWithValueAndString)
       // the boost only changes the score, which a filter does not have
       case boostQuery: BoostQuery => searchMapResponse ++= getMongoDbSearchMap(boostQuery.getQuery, negated, searchWithValueAndString)
-      case _: MatchAllDocsQuery   => // no condition
+      // a negated match all query matches nothing, $nor over the empty filter is always false
+      case _: MatchAllDocsQuery => if (negated) searchMapResponse.put("$nor", List(Map[String, Any]()))
       case a: Any =>
         validateFieldOfOtherQuery(a)
         throw new IllegalArgumentException(s"Unsupported Lucene query type <${a.getClass.getName}>: it can not be converted to a MongoDB filter")
