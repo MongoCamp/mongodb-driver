@@ -53,4 +53,11 @@ class SqlParameterRendererSuite extends munit.FunSuite {
   test("missing parameter stays a question mark") {
     assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(2 -> "1")), "SELECT * FROM t WHERE a = ? AND b = 1")
   }
+
+  test("question mark inside a backtick identifier is not a placeholder") {
+    assertEquals(
+      SqlParameterRenderer.bind("select `a?b` from t where x = ?", Map(1 -> "'v'")),
+      "select `a?b` from t where x = 'v'"
+    )
+  }
 }
