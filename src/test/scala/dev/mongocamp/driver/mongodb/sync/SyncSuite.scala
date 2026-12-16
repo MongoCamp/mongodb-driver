@@ -205,6 +205,12 @@ class SyncSuite extends FunSuite {
     finally TestSync.resetCollection(BatchCollection)
   }
 
+  test("code default of the sync log collection name matches reference.conf") {
+    val fromReference = com.typesafe.config.ConfigFactory.parseResources("reference.conf").getString("dev.mongocamp.mongodb.sync.syncLogTableName")
+    assertEquals(MongoSyncOperation.SyncLogTableNameDefault, fromReference)
+    assertEquals(MongoSyncOperation.SyncLogTableNameDefault, "mongo-sync-log")
+  }
+
   test("batchSize must be positive") {
     intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = 0))
     intercept[IllegalArgumentException](MongoSyncOperation(BatchCollection, batchSize = -5))
