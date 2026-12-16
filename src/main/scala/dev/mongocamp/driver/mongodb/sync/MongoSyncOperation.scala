@@ -32,6 +32,8 @@ import scala.concurrent.duration.SECONDS
   * still loads both collections completely into memory. `batchSize` must be greater than 0, otherwise the constructor throws an
   * `IllegalArgumentException`.
   *
+  * Each completed batch is stamped on both sides with one extra `updateMany` per side.
+  *
   * If a batch fails, the batches before it stay written and carry the sync date in `_lastSync`/`_lastUpdate` on both sides; the returned
   * `MongoSyncResult` holds the exception and is not acknowledged. Because documents are written with upsert, a rerun only transfers the
   * remaining documents and is safe.
@@ -94,6 +96,7 @@ case class MongoSyncOperation(
     val start                   = System.currentTimeMillis()
     val syncDate                = new Date()
     var syncedCount = 0
+    val update = combine(set(MongoSyncOperation.SyncColumnLastSync, syncDate), set(MongoSyncOperation.SyncColumnLastUpdate, syncDate))
     if (documentsToSync.nonEmpty) {
       documentsToSync.grouped(batchSize).foreach {
         batch =>
@@ -110,11 +113,9 @@ case class MongoSyncOperation(
           }
           syncedCount += filtered.size
           // stamp the completed batch on both sides right away, so a failure in a later batch leaves the finished batches consistent
-          val batchUpdate = combine(set(MongoSyncOperation.SyncColumnLastSync, syncDate), set(MongoSyncOperation.SyncColumnLastUpdate, syncDate))
-          left.dao(collectionName).updateMany(valueFilter(idColumnName, idSet), batchUpdate).result(maxWait)
-          right.dao(collectionName).updateMany(valueFilter(idColumnName, idSet), batchUpdate).result(maxWait)
+          left.dao(collectionName).updateMany(valueFilter(idColumnName, idSet), update).result(maxWait)
+          right.dao(collectionName).updateMany(valueFilter(idColumnName, idSet), update).result(maxWait)
       }
-      val update = combine(set(MongoSyncOperation.SyncColumnLastSync, syncDate), set(MongoSyncOperation.SyncColumnLastUpdate, syncDate))
       left.dao(collectionName).updateMany(Map(), update).result(maxWait)
       right.dao(collectionName).updateMany(Map(), update).result(maxWait)
     }
