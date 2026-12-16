@@ -139,3 +139,7 @@ observer.isCancelled // true
 ```
 
 `close()` is idempotent and thread-safe. If it is called before the subscription has been established, the stream is cancelled as soon as it arrives. No callbacks (neither change nor error) are invoked after `close()`.
+
+Cancelling is atomic: the subscription is unsubscribed exactly once, even if `close()` races the arrival of the subscription. An exception thrown by the error callback is caught and logged, it never propagates into the driver.
+
+`ChangeObserver` is a case class, so `copy(...)` creates a new, independent observer with its own subscription and cancellation state. Cancelling the original does not cancel the copy and vice versa, and an observer that is already cancelled stays cancelled. Keep a reference to the observer that you subscribed and cancel that one.
