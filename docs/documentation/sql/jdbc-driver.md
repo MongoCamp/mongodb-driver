@@ -49,6 +49,9 @@ The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, s
 ### Reading columns
 `ResultSet.getString(label)` throws a `java.sql.SQLException` for a column that is not part of the result. A column that exists in the result but is missing in the current row (documents of a collection do not all have the same fields) returns `null`.
 
+### Unsupported parameter and batch methods
+`setNString`, `setCharacterStream`, `setNCharacterStream`, `setClob` and `setNClob` bind the text like `setString` (readers are read completely). Parameter types without a SQL representation (`setBlob`, `setBinaryStream`, `setAsciiStream`, `setUnicodeStream`, `setRef`, `setRowId`, `setSQLXML`, `setArray`) and the batch methods `addBatch` and `executeBatch` throw a `java.sql.SQLFeatureNotSupportedException` instead of silently doing nothing. `execute(sql)` makes its result available through `getResultSet`.
+
 ### Result size
 `setMaxRows(n)` is supported and limits the rows of all following queries of the statement (`0` means unlimited; an explicit smaller SQL `LIMIT` still wins). `setFetchSize` only stores the value, the driver does not stream: result sets are always held completely in memory, so use `setMaxRows` or `LIMIT` for large collections.
 

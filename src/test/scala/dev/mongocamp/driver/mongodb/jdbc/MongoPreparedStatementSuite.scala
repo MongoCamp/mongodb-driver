@@ -544,39 +544,86 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("set values should not throw exception") {
-    preparedStatement.addBatch()
-    preparedStatement.setCharacterStream(1, null, 0)
-    preparedStatement.setRef(1, null)
-    preparedStatement.setBlob(1, null.asInstanceOf[java.sql.Blob])
-    preparedStatement.setClob(1, null.asInstanceOf[java.sql.Clob])
     preparedStatement.setDate(1, new Date(0), Calendar.getInstance())
     preparedStatement.setTime(1, new Time(0), Calendar.getInstance())
     preparedStatement.setTimestamp(1, new Timestamp(0), Calendar.getInstance())
     preparedStatement.setNull(1, 0, "typeName")
     preparedStatement.setURL(1, new URL("http://example.com"))
-    preparedStatement.setRowId(1, null)
     preparedStatement.setNString(1, null)
+    preparedStatement.setCharacterStream(1, null, 0)
     preparedStatement.setNCharacterStream(1, null, 0L)
+    preparedStatement.setNCharacterStream(1, null)
+    preparedStatement.setCharacterStream(1, null, 0L)
+    preparedStatement.setCharacterStream(1, null)
+    preparedStatement.setClob(1, null.asInstanceOf[java.sql.Clob])
     preparedStatement.setNClob(1, null.asInstanceOf[java.sql.NClob])
     preparedStatement.setClob(1, null, 0L)
-    preparedStatement.setBlob(1, null, 0L)
     preparedStatement.setNClob(1, null, 0L)
-    preparedStatement.setSQLXML(1, null)
-    preparedStatement.setAsciiStream(1, null, 0L)
-    preparedStatement.setBinaryStream(1, null, 0L)
-    preparedStatement.setCharacterStream(1, null, 0L)
-    preparedStatement.setAsciiStream(1, null)
-    preparedStatement.setBinaryStream(1, null)
-    preparedStatement.setCharacterStream(1, null)
-    preparedStatement.setNCharacterStream(1, null)
-    preparedStatement.setClob(1, null.asInstanceOf[java.sql.Clob])
-    preparedStatement.setBlob(1, null.asInstanceOf[java.sql.Blob])
-    preparedStatement.setNClob(1, null.asInstanceOf[java.sql.NClob])
-    preparedStatement.setArray(1, null.asInstanceOf[java.sql.Array])
-    preparedStatement.setAsciiStream(1, null.asInstanceOf[InputStream], 1)
-    preparedStatement.setUnicodeStream(1, null.asInstanceOf[InputStream], 1)
-    preparedStatement.setBinaryStream(1, null.asInstanceOf[InputStream], 1)
+    preparedStatement.setClob(1, null.asInstanceOf[Reader])
+    preparedStatement.setNClob(1, null.asInstanceOf[Reader])
     assertEquals(preparedStatement.getMetaData, null)
+  }
+
+  test("setNString, setCharacterStream and setClob bind the text as string literal") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setNString(1, "O'Neil")
+    assertEquals(ps.getString(1), "ONeil")
+    ps.setCharacterStream(1, new java.io.StringReader("reader"), 6)
+    assertEquals(ps.getString(1), "reader")
+    ps.setNCharacterStream(1, new java.io.StringReader("nreader"))
+    assertEquals(ps.getString(1), "nreader")
+    ps.setClob(1, new java.io.StringReader("clob"), 4L)
+    assertEquals(ps.getString(1), "clob")
+    ps.setNClob(1, new java.io.StringReader("nclob"))
+    assertEquals(ps.getString(1), "nclob")
+    ps.setNString(1, null)
+    assertEquals(ps.getString(1), "null")
+  }
+
+  test("setNString with quote cannot alter the statement") {
+    val before = PersonDAO.count().result()
+    val ps     = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setNString(1, "x' OR name <> '")
+    assertEquals(ps.executeQuery().next(), false)
+    assertEquals(PersonDAO.count().result(), before)
+  }
+
+  test("unsupported parameter types throw SQLFeatureNotSupportedException instead of being ignored") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    assertThrowsFeatureNotSupportedException(ps.setRef(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setBlob(1, null.asInstanceOf[java.sql.Blob]))
+    assertThrowsFeatureNotSupportedException(ps.setBlob(1, null.asInstanceOf[InputStream]))
+    assertThrowsFeatureNotSupportedException(ps.setBlob(1, null, 0L))
+    assertThrowsFeatureNotSupportedException(ps.setRowId(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setSQLXML(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setArray(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setAsciiStream(1, null, 0))
+    assertThrowsFeatureNotSupportedException(ps.setAsciiStream(1, null, 0L))
+    assertThrowsFeatureNotSupportedException(ps.setAsciiStream(1, null))
+    assertThrowsFeatureNotSupportedException(ps.setUnicodeStream(1, null, 0))
+    assertThrowsFeatureNotSupportedException(ps.setBinaryStream(1, null, 0))
+    assertThrowsFeatureNotSupportedException(ps.setBinaryStream(1, null, 0L))
+    assertThrowsFeatureNotSupportedException(ps.setBinaryStream(1, null))
+  }
+
+  test("batch methods throw SQLFeatureNotSupportedException instead of doing nothing") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    assertThrowsFeatureNotSupportedException(ps.addBatch())
+    assertThrowsFeatureNotSupportedException(ps.addBatch("select * from people"))
+    assertThrowsFeatureNotSupportedException(ps.executeBatch())
+    ps.clearBatch()
+  }
+
+  test("execute sets the last result set") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setString(1, "nobody")
+    assertEquals(ps.execute(), true)
+    assert(ps.getResultSet != null)
+    assertEquals(ps.getResultSet.next(), false)
+  }
+
+  private def assertThrowsFeatureNotSupportedException(f: => Any): Unit = {
+    intercept[java.sql.SQLFeatureNotSupportedException](f)
   }
 
   private def newStatement(sql: String): MongoPreparedStatement = {
