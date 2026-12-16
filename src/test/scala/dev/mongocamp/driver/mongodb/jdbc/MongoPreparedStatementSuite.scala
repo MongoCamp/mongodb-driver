@@ -386,8 +386,10 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(preparedStatement.getFetchDirection, java.sql.ResultSet.FETCH_FORWARD)
   }
 
-  test("getFetchSize should return -1") {
-    assertEquals(preparedStatement.getFetchSize, -1)
+  test("getFetchSize should default to 0 and accept its own value in setFetchSize") {
+    assertEquals(preparedStatement.getFetchSize, 0)
+    preparedStatement.setFetchSize(preparedStatement.getFetchSize)
+    assertEquals(preparedStatement.getFetchSize, 0)
   }
 
   test("getResultSetType should return TYPE_FORWARD_ONLY") {
