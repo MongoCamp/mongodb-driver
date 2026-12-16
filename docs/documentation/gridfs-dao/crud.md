@@ -106,7 +106,7 @@ Read only accessors:
 * `chunkSizeBytes: Int`
 * `readConcern`, `writeConcern`, `readPreference`
 
-Configuration functions return `Unit`. Each call replaces the bucket of the DAO with a new bucket for the same name that has only this one setting applied.
+Configuration functions return `Unit`. The settings add up: every call keeps the settings of the earlier calls and changes only its own one.
 
 ```scala
 ImageFilesDAO.withReadConcern(readConcern: ReadConcern)
