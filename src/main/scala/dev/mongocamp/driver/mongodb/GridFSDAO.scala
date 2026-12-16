@@ -18,7 +18,17 @@ import org.mongodb.scala.WriteConcern
 
 abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends Metadata(provider, bucketName) {
 
-  protected var bucket: GridFSBucket = provider.bucket(bucketName)
+  // the settings of the with* methods, applied to the bucket of the current database of the provider on every use
+  @volatile private var bucketSettings: List[GridFSBucket => GridFSBucket] = Nil
+
+  private def configure(setting: GridFSBucket => GridFSBucket): Unit = synchronized {
+    bucketSettings = bucketSettings :+ setting
+  }
+
+  /** The bucket on the current database of the provider, so it stays valid after `provider.closeClient()`. */
+  protected def bucket: GridFSBucket = bucketSettings.foldLeft(provider.bucket(bucketName))(
+    (current, setting) => setting(current)
+  )
 
   protected val databaseName: String = provider.guessDatabaseName(bucketName)
 
@@ -45,19 +55,19 @@ abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends
   def renameFile(file: GridFSFile, newFilename: String): Observable[Unit] = gridfsBucket.rename(file.getId, newFilename)
 
   def withReadConcern(readConcern: ReadConcern): Unit = {
-    bucket = bucket.withReadConcern(readConcern)
+    configure(_.withReadConcern(readConcern))
   }
 
   def withWriteConcern(writeConcern: WriteConcern): Unit = {
-    bucket = bucket.withWriteConcern(writeConcern)
+    configure(_.withWriteConcern(writeConcern))
   }
 
   def withChunkSizeBytes(chunkSizeBytes: Int): Unit = {
-    bucket = bucket.withChunkSizeBytes(chunkSizeBytes)
+    configure(_.withChunkSizeBytes(chunkSizeBytes))
   }
 
   def withReadPreference(readPreference: ReadPreference): Unit = {
-    bucket = bucket.withReadPreference(readPreference)
+    configure(_.withReadPreference(readPreference))
   }
 
   override def toString: String = "%s:%s@%s, %s".format(databaseName, bucketName, provider.config, super.toString)

@@ -106,7 +106,7 @@ Read only accessors:
 * `chunkSizeBytes: Int`
 * `readConcern`, `writeConcern`, `readPreference`
 
-Configuration functions return `Unit`. The settings add up: every call keeps the settings of the earlier calls and changes only its own one.
+Configuration functions return `Unit`. The settings add up: every call keeps the settings of the earlier calls and changes only its own one. The DAO resolves its bucket from the current database of the `DatabaseProvider` on every use, so it keeps working after `closeClient()` and keeps its settings.
 
 ```scala
 ImageFilesDAO.withReadConcern(readConcern: ReadConcern)
