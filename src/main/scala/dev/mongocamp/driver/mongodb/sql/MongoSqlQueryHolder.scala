@@ -376,7 +376,11 @@ class MongoSqlQueryHolder {
             case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
             case _                                           => throw new IllegalArgumentException("LIKE requires a string literal")
           }
-          val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern), "$options" -> "is")
+          val escape = Option(e.getEscape).map {
+            case s: net.sf.jsqlparser.expression.StringValue if s.getValue.length == 1 => s.getValue.charAt(0)
+            case _ => throw new IllegalArgumentException("LIKE ESCAPE requires a single character string literal")
+          }
+          val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern, escape), "$options" -> "is")
           if (e.isNot) {
             queryMap.put(e.getLeftExpression.toString, Map("$not" -> value))
           }
@@ -881,16 +885,33 @@ class MongoSqlQueryHolder {
 object MongoSqlQueryHolder {
 
   // SQL LIKE: consecutive % collapse to one .* (avoids catastrophic backtracking), _ matches one char, everything else is literal
-  private[sql] def likeToRegex(pattern: String): String = {
-    val builder = new StringBuilder("^")
+  // With an escape character, the escape followed by %, _ or the escape itself stands for that literal character.
+  private[sql] def likeToRegex(pattern: String, escape: Option[Char] = None): String = {
+    val builder            = new StringBuilder("^")
     var previousWasPercent = false
-    pattern.foreach {
-      case '%' =>
+    var i                  = 0
+    def literal(c: Char): Unit = {
+      previousWasPercent = false
+      builder.append(RegexEscape.literal(c))
+    }
+    while (i < pattern.length) {
+      val c = pattern.charAt(i)
+      if (escape.contains(c) && i + 1 < pattern.length) {
+        i += 1
+        literal(pattern.charAt(i))
+      }
+      else if (c == '%') {
         if (!previousWasPercent) builder.append(".*")
         previousWasPercent = true
-      case c =>
+      }
+      else if (c == '_') {
         previousWasPercent = false
-        builder.append(if (c == '_') "." else RegexEscape.literal(c))
+        builder.append(".")
+      }
+      else {
+        literal(c)
+      }
+      i += 1
     }
     builder.append("$").toString
   }

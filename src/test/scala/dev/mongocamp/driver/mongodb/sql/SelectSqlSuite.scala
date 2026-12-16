@@ -54,6 +54,24 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(MongoSqlQueryHolder.likeToRegex("O'Neil%"), "^O'Neil.*$")
   }
 
+  test("likeToRegex honours the escape character") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a!%b!_c!!d%", Some('!')), "^a%b_c!d.*$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a!.b", Some('!')), "^a\\.b$")
+  }
+
+  test("LIKE ... ESCAPE matches the escaped wildcard literally") {
+    TestDatabase.provider.dao("like-escape-test").drop().resultList()
+    MongoSqlQueryHolder("insert into `like-escape-test` (name) values ('a%b'), ('axb'), ('a_b')").run(TestDatabase.provider).resultList()
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a!%b' escape '!'"), 1)
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a!_b' escape '!'"), 1)
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a_b' escape '!'"), 3)
+    assertEquals(likeCount("select * from `like-escape-test` where name not like 'a!%b' escape '!'"), 2)
+  }
+
+  test("LIKE ESCAPE with more than one character is rejected") {
+    intercept[IllegalArgumentException](likeCount("select * from people where name like 'a%' escape '!!'"))
+  }
+
   test("LIKE uses the unescaped literal (doubled quote)") {
     TestDatabase.provider.dao("like-quote-test").drop().resultList()
     MongoSqlQueryHolder("insert into `like-quote-test` (name) values ('O''Neil Jr')").run(TestDatabase.provider).resultList()
