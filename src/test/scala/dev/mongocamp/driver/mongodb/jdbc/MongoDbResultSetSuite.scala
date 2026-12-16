@@ -47,6 +47,24 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     intercept[SQLException](resultSet.getString("does_not_exist"))
   }
 
+  test("label based getters throw SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val label = "does_not_exist"
+    intercept[SQLException](resultSet.getBoolean(label))
+    intercept[SQLException](resultSet.getByte(label))
+    intercept[SQLException](resultSet.getShort(label))
+    intercept[SQLException](resultSet.getInt(label))
+    intercept[SQLException](resultSet.getLong(label))
+    intercept[SQLException](resultSet.getFloat(label))
+    intercept[SQLException](resultSet.getDouble(label))
+    intercept[SQLException](resultSet.getObject(label))
+    intercept[SQLException](resultSet.getTimestamp(label))
+    intercept[SQLException](resultSet.getDate(label))
+    intercept[SQLException](resultSet.getTime(label))
+    intercept[SQLException](resultSet.getBytes(label))
+  }
+
   test("getString() returns null for a known column missing in the current row") {
     val resultSet = initializeResultSet()
     resultSet.next()

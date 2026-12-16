@@ -169,15 +169,20 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
           case _               => Option(BsonConverter.fromBson(value)).map(_.toString).orNull
         }
       case None =>
-        if (metaData.getColumnIndex(columnLabel) <= 0) {
-          throw new SQLException("Column not found: " + columnLabel)
-        }
+        requireColumn(columnLabel)
         null
+    }
+  }
+
+  private def requireColumn(columnLabel: String): Unit = {
+    if (!currentRow.contains(columnLabel) && metaData.getColumnIndex(columnLabel) <= 0) {
+      throw new SQLException("Column not found: " + columnLabel)
     }
   }
 
   override def getBoolean(columnLabel: String): Boolean = {
     checkClosed()
+    requireColumn(columnLabel)
     currentRow.getBoolean(columnLabel)
   }
 
@@ -208,6 +213,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getDouble(columnLabel: String): Double = {
     checkClosed()
+    requireColumn(columnLabel)
     val value = currentRow.getValue(columnLabel)
     value match {
       case b: BsonInt32  => b.doubleValue()
@@ -292,6 +298,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getObject(columnLabel: String): AnyRef = {
     checkClosed()
+    requireColumn(columnLabel)
     currentRow.get(columnLabel) match {
       case Some(value) => BsonConverter.fromBson(value).asInstanceOf[AnyRef]
       case None        => null
@@ -664,7 +671,10 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getTimestamp(columnLabel: String, cal: Calendar): Timestamp = getTimestamp(columnLabel)
 
-  private def instantOption(columnLabel: String): Option[Instant] = Option(currentRow.getDateValue(columnLabel)).map(_.toInstant)
+  private def instantOption(columnLabel: String): Option[Instant] = {
+    requireColumn(columnLabel)
+    Option(currentRow.getDateValue(columnLabel)).map(_.toInstant)
+  }
 
   override def getURL(columnIndex: Int): URL = {
     checkClosed()
