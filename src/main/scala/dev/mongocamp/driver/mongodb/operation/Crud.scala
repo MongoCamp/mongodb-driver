@@ -25,9 +25,10 @@ import scala.reflect.ClassTag
 
 abstract class Crud[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extends Search[A] {
 
-  protected def idFilter(value: A): Bson = {
-    val oid = Converter
-      .toDocument(value)
+  protected def idFilter(value: A): Bson = idFilterOf(Converter.toDocument(value))
+
+  private def idFilterOf(document: Document): Bson = {
+    val oid = document
       .get(DatabaseProvider.ObjectIdKey)
       .getOrElse(throw new IllegalArgumentException("Document has no _id"))
     equal(DatabaseProvider.ObjectIdKey, oid)
@@ -80,11 +81,13 @@ abstract class Crud[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extends 
   // update
 
   def replaceOne(value: A): Observable[UpdateResult] = {
-    coll.replaceOne(idFilter(value), Converter.toDocument(value))
+    val document = Converter.toDocument(value)
+    coll.replaceOne(idFilterOf(document), document)
   }
 
   def replaceOne(value: A, options: ReplaceOptions): Observable[UpdateResult] = {
-    coll.replaceOne(idFilter(value), Converter.toDocument(value), options)
+    val document = Converter.toDocument(value)
+    coll.replaceOne(idFilterOf(document), document, options)
   }
 
   def replaceOne(filter: Bson, value: A): Observable[UpdateResult] = {

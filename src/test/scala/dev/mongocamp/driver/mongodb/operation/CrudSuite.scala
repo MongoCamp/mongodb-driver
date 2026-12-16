@@ -18,9 +18,25 @@ import scala.concurrent.Promise
 import scala.concurrent.Await
 import scala.concurrent.duration._
 
+object CrudSuite {
+  val conversions = new java.util.concurrent.atomic.AtomicInteger(0)
+
+  // every conversion of a value to a Document iterates the tags once
+  class CountingTags(values: List[String]) extends Iterable[String] {
+    override def iterator: Iterator[String] = {
+      conversions.incrementAndGet()
+      values.iterator
+    }
+  }
+
+  case class CountedValue(_id: Int, tags: Iterable[String])
+}
+
 class CrudSuite extends BasePersonSuite with LazyLogging {
 
   private object DryDao extends MongoDAO[Document](provider, "crud-dry-test") with CrudObserver[Document]
+
+  private object CountedDao extends MongoDAO[CrudSuite.CountedValue](provider, "crud-counted-test")
 
   private def withDryDao(body: => Unit): Unit = {
     DryDao.drop().result()
@@ -33,8 +49,27 @@ class CrudSuite extends BasePersonSuite with LazyLogging {
     intercept[IllegalArgumentException](DryDao.replaceOne(Document("a" -> 1), ReplaceOptions().upsert(false)))
   }
 
+  test("replaceOne(value) converts the value once") {
+    CountedDao.drop().result()
+    try {
+      CountedDao.insertOne(CrudSuite.CountedValue(1, List("a"))).result()
+      CrudSuite.conversions.set(0)
+      val value = CrudSuite.CountedValue(1, new CrudSuite.CountingTags(List("b")))
+      CountedDao.replaceOne(value).result()
+      assertEquals(CrudSuite.conversions.get(), 1)
+      CrudSuite.conversions.set(0)
+      CountedDao.replaceOne(value, ReplaceOptions().upsert(false)).result()
+      assertEquals(CrudSuite.conversions.get(), 1)
+    }
+    finally CountedDao.drop().result()
+  }
+
   test("deleteOne(value) without _id fails with IllegalArgumentException") {
     intercept[IllegalArgumentException](DryDao.deleteOne(Document("a" -> 1)))
+  }
+
+  test("deleteValue(value) without _id fails with IllegalArgumentException (characterization)") {
+    intercept[IllegalArgumentException](DryDao.deleteValue(Document("a" -> 1)))
   }
 
   test("bulkWriteMany ordered=false inserts all valid documents (characterization)") {
