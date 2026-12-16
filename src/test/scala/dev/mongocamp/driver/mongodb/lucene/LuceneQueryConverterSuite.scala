@@ -185,6 +185,13 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("*:*", "{}")
   }
 
+  test("invalid field name message uses the same format as the Filter validation") {
+    val lucene = intercept[IllegalArgumentException](toJson("$where:x"))
+    assert(lucene.getMessage.startsWith("Invalid field name: '$where'"), lucene.getMessage)
+    val filter = intercept[IllegalArgumentException](Filter.validateFieldName("$where"))
+    assertEquals(filter.getMessage, "Invalid field name: '$where'")
+  }
+
   test("empty field names and empty path segments are rejected") {
     intercept[IllegalArgumentException](toJson("x", ""))
     intercept[IllegalArgumentException](toJson("a..b:x"))

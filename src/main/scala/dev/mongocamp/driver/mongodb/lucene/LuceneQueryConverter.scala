@@ -35,7 +35,7 @@ object LuceneQueryConverter extends LazyLogging {
   // lucene field names become mongo keys, a $-prefixed segment would inject operators such as $where or $expr
   private def safeField(field: String): String = {
     if (field == null || field.isEmpty || field.split("\\.", -1).exists(segment => segment.isEmpty || segment.startsWith("$"))) {
-      throw new IllegalArgumentException(s"Invalid field name <$field>: must not be empty or contain empty segments or segments starting with '$$'")
+      throw new IllegalArgumentException(s"Invalid field name: '$field' (must not be empty or contain empty segments or segments starting with '$$')")
     }
     field
   }
