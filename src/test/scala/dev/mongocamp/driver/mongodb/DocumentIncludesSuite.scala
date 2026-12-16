@@ -103,9 +103,7 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   test("documentFromScalaMap with Option and Date values") {
     val date     = new java.util.Date(1000L)
     val document = documentFromScalaMap(Map("some" -> Some("x"), "none" -> None, "date" -> date))
-    assertEquals(document.getString("some"), "x")
-    assert(document.toBsonDocument.get("none").isNull)
-    assertEquals(document.toBsonDocument.get("date").asDateTime().getValue, 1000L)
+    assertEquals(document.toBsonDocument.toJson(), "{\"some\": \"x\", \"none\": null, \"date\": {\"$date\": \"1970-01-01T00:00:01Z\"}}")
   }
 
   test("documentFromDocument preserves key order for more than four entries") {
