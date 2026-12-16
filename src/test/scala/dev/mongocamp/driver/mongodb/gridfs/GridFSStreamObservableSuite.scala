@@ -283,6 +283,30 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     assert(!observable.isPublishing.get())
   }
 
+  // munit's intercept rethrows fatal errors, so the check is written by hand
+  private def assertLinkageError(body: => Unit): Unit = {
+    val thrown = try { body; None } catch { case e: LinkageError => Some(e) }
+    assert(thrown.isDefined, "the fatal LinkageError must not be swallowed")
+  }
+
+  test("a fatal error thrown by the subscriber is not swallowed") {
+    val onSubscribeFatal = new CollectingObserver {
+      override def onSubscribe(s: Subscription): Unit = throw new LinkageError("fatal")
+    }
+    assertLinkageError(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8).subscribe(onSubscribeFatal))
+    val onNextFatal = new CollectingObserver
+    onNextFatal.onNextHook = _ => throw new LinkageError("fatal")
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    observable.subscribe(onNextFatal)
+    assertLinkageError(onNextFatal.subscription.request(1))
+    val onCompleteFatal = new CollectingObserver {
+      override def onComplete(): Unit = throw new LinkageError("fatal")
+    }
+    val other = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(0)), 8)
+    other.subscribe(onCompleteFatal)
+    assertLinkageError(onCompleteFatal.subscription.request(1))
+  }
+
   test("copy keeps the lazy behaviour: every subscription of the copy opens its own stream") {
     var opens      = 0
     val observable = GridFSStreamObservable(() => { opens += 1; new ByteArrayInputStream(bytes(16)) }, 8)

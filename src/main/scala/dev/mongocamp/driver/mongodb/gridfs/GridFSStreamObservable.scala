@@ -11,6 +11,7 @@ import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 import scala.runtime.AbstractFunction2
+import scala.util.control.NonFatal
 
 case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
   /** true while at least one subscription of this observable is active (subscribed and not yet completed, failed or cancelled) */
@@ -51,7 +52,7 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       adjustSubscriptions(1)
       try subscriber.onSubscribe(subscription)
       catch {
-        case t: Throwable =>
+        case NonFatal(t) =>
           // a subscriber must not throw (reactive streams 2.13): the subscription is cancelled and the failure is logged
           logger.error("subscriber failed in onSubscribe: " + t.getMessage, t)
           subscription.unsubscribe()
@@ -115,7 +116,7 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
         try subscriber.onComplete()
         catch {
           // onError must not follow onComplete
-          case t: Throwable => logger.error("subscriber failed in onComplete: " + t.getMessage, t)
+          case NonFatal(t) => logger.error("subscriber failed in onComplete: " + t.getMessage, t)
         }
       }
 
@@ -157,7 +158,7 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
         case e: InterruptedException =>
           Thread.currentThread.interrupt()
           fail(e)
-        case t: Throwable =>
+        case NonFatal(t) =>
           fail(t)
       }
 
