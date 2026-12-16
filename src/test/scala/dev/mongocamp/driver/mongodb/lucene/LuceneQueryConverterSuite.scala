@@ -2,6 +2,10 @@ package dev.mongocamp.driver.mongodb.lucene
 
 import dev.mongocamp.driver.mongodb._
 import java.util.TimeZone
+import org.apache.lucene.index.Term
+import org.apache.lucene.search.BooleanClause
+import org.apache.lucene.search.BooleanQuery
+import org.apache.lucene.search.TermQuery
 import org.bson.BsonDocument
 import org.mongodb.scala.bson.conversions.Bson
 
@@ -163,6 +167,18 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     intercept[IllegalArgumentException](toJson("$where:x~"))
     intercept[IllegalArgumentException](toJson("$where:/x/"))
     intercept[IllegalArgumentException](toJson("$where:x^2"))
+  }
+
+  test("a FILTER clause is converted like a MUST clause") {
+    def convert(occur: BooleanClause.Occur): org.bson.BsonDocument = {
+      val query = new BooleanQuery.Builder()
+        .add(new TermQuery(new Term("a", "x")), occur)
+        .add(new TermQuery(new Term("b", "y")), BooleanClause.Occur.MUST)
+        .build()
+      val bson: Bson = LuceneQueryConverter.toDocument(query)
+      bson.toBsonDocument
+    }
+    assertEquals(convert(BooleanClause.Occur.FILTER), convert(BooleanClause.Occur.MUST))
   }
 
   test("boosted queries are converted like the wrapped query") {
