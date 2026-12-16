@@ -1,0 +1,55 @@
+package dev.mongocamp.driver.mongodb.gridfs
+
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.database.MongoConfig
+import dev.mongocamp.driver.mongodb.GridFSDAO
+import dev.mongocamp.driver.MongoImplicits
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import org.mongodb.scala.ReadConcern
+import org.mongodb.scala.ReadPreference
+import org.mongodb.scala.WriteConcern
+import scala.concurrent.duration._
+
+class GridFSDAOSettingsSuite extends munit.FunSuite with MongoImplicits {
+
+  override def munitTimeout: Duration = 60.seconds
+
+  private def newProvider(): DatabaseProvider = DatabaseProvider(MongoConfig.fromPath("unit.test.mongo"))
+
+  test("with* methods compose and keep earlier settings") {
+    val p = newProvider()
+    try {
+      val dao = new GridFSDAO(p, "settings_compose_test") {}
+      dao.withChunkSizeBytes(4096)
+      dao.withReadPreference(ReadPreference.secondaryPreferred())
+      dao.withWriteConcern(WriteConcern.MAJORITY)
+      dao.withReadConcern(ReadConcern.MAJORITY)
+      assertEquals(dao.chunkSizeBytes, 4096)
+      assertEquals(dao.readPreference, ReadPreference.secondaryPreferred())
+      assertEquals(dao.writeConcern, WriteConcern.MAJORITY)
+      assertEquals(dao.readConcern, ReadConcern.MAJORITY)
+    }
+    finally p.closeClient()
+  }
+
+  test("GridFSDAO keeps working and keeps its settings after provider.closeClient()") {
+    val p = newProvider()
+    try {
+      val dao = new GridFSDAO(p, "settings_reconnect_test") {}
+      dao.withChunkSizeBytes(4096)
+      try {
+        val first = dao.insertOne("a.txt", new ByteArrayInputStream("before".getBytes)).result()
+        p.closeClient()
+        val second = dao.insertOne("b.txt", new ByteArrayInputStream("after".getBytes)).result()
+        val out    = new ByteArrayOutputStream()
+        dao.downloadStreamResult(second, out)
+        assertEquals(out.toString, "after")
+        assert(first != second)
+        assertEquals(dao.chunkSizeBytes, 4096)
+      }
+      finally dao.drop().result(60)
+    }
+    finally p.closeClient()
+  }
+}

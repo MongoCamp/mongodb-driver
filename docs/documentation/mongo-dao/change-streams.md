@@ -101,3 +101,45 @@ val observer = ChangeObserver[Person](event => {
   println(s"Resume   : ${event.getResumeToken}")
 })
 ```
+
+### Typed observer
+
+A plain `ChangeObserver[A]` registered on a DAO receives a `ChangeStreamDocument[A]` whose full documents are decoded with the DAO's decoder. `ChangeObserver.typed` gives a `ChangeEvent[A]` that additionally keeps the raw `ChangeStreamDocument[Document]` and exposes the full document as an `Option[A]`:
+
+```scala
+val observer = ChangeObserver.typed[Person](event => {
+  println(event.raw.getOperationType)   // the raw ChangeStreamDocument[Document]
+  println(event.fullDocument)           // Option[Person], None if the event has no full document
+})
+PersonDAO.addChangeObserver(observer, FullDocument.UPDATE_LOOKUP)
+```
+
+A decoding failure is reported to the error callback (second argument) and the event is dropped, for plain and typed observers alike. Exceptions thrown by your own change callback are not caught. `close()`/`cancel()` behave as for every `ChangeObserver`.
+
+### Error callback
+
+Stream errors are always logged. Pass a second argument to also react to them:
+
+```scala
+val observer = ChangeObserver[Person](
+  event => println(event.getOperationType),
+  error => println(s"Change stream failed: ${error.getMessage}")
+)
+```
+
+### Stopping a stream
+
+`ChangeObserver` implements `AutoCloseable`. Call `close()` (or `cancel()`) to unsubscribe from the change stream:
+
+```scala
+PersonDAO.addChangeObserver(observer)
+// ...
+observer.close()
+observer.isCancelled // true
+```
+
+`close()` is idempotent and thread-safe. If it is called before the subscription has been established, the stream is cancelled as soon as it arrives. After `close()` no new event (neither change nor error) is delivered; a callback that was already being delivered may still finish.
+
+Cancelling is atomic: the subscription is unsubscribed exactly once, even if `close()` races the arrival of the subscription. An exception thrown by the error callback is caught and logged, it never propagates into the driver.
+
+`ChangeObserver` is a case class, so `copy(...)` creates a new, independent observer with its own subscription and cancellation state. Cancelling the original does not cancel the copy and vice versa, and the copy of a cancelled observer is not cancelled, because it starts with fresh state. Keep a reference to the observer that you subscribed and cancel that one.

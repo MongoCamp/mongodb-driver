@@ -10,6 +10,7 @@ import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.Filters._
 import org.mongodb.scala.ClientSession
 import org.mongodb.scala.DistinctObservable
+import org.mongodb.scala.FindObservable
 import org.mongodb.scala.Document
 import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
@@ -19,16 +20,17 @@ abstract class Search[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extend
 
   protected def coll: MongoCollection[Document]
 
-  def find(filter: Bson = Document(), sort: Bson = Document(), projection: Bson = Document(), limit: Int = 0, skip: Int = 0): Observable[A] = {
-    val findObservable = {
-      if (limit > 0 && limit != Int.MaxValue) {
-        coll.find(filter).sort(sort).projection(projection).limit(limit).skip(skip)
-      }
-      else {
-        coll.find(filter).sort(sort).projection(projection).skip(skip)
-      }
+  private def limited(find: FindObservable[Document], limit: Int, skip: Int): FindObservable[Document] = {
+    if (limit > 0 && limit != Int.MaxValue) {
+      find.limit(limit).skip(skip)
     }
-    findObservable.map(
+    else {
+      find.skip(skip)
+    }
+  }
+
+  def find(filter: Bson = Document(), sort: Bson = Document(), projection: Bson = Document(), limit: Int = 0, skip: Int = 0): Observable[A] = {
+    limited(coll.find(filter).sort(sort).projection(projection), limit, skip).map(
       doc => documentToObject[A](doc, decoder)
     )
   }
@@ -64,15 +66,7 @@ abstract class Search[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extend
   }
 
   def find(session: ClientSession, filter: Bson, sort: Bson, projection: Bson, limit: Int, skip: Int): Observable[A] = {
-    val findObservable = {
-      if (limit > 0 && limit != Int.MaxValue) {
-        coll.find(session, filter).sort(sort).projection(projection).limit(limit).skip(skip)
-      }
-      else {
-        coll.find(session, filter).sort(sort).projection(projection).skip(skip)
-      }
-    }
-    findObservable.map(
+    limited(coll.find(session, filter).sort(sort).projection(projection), limit, skip).map(
       doc => documentToObject[A](doc, decoder)
     )
   }

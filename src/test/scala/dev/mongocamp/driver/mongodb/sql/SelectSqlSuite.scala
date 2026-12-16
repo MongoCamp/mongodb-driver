@@ -9,9 +9,104 @@ import org.mongodb.scala.documentToUntypedDocument
 
 class SelectSqlSuite extends BasePersonSuite {
 
+  private def likeCount(sql: String): Int = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().size
+
+  test("LIKE matches with percent wildcard") {
+    assertEquals(likeCount("select * from people where name like 'Massey%'"), 1)
+  }
+
+  test("LIKE is anchored") {
+    assertEquals(likeCount("select * from people where name like 'Sears'"), 0)
+    assertEquals(likeCount("select * from people where name like '%Sears'"), 1)
+  }
+
+  test("LIKE underscore matches exactly one char") {
+    assertEquals(likeCount("select * from people where name like 'Mass_y Sears'"), 1)
+    assertEquals(likeCount("select * from people where name like 'Mass__y Sears'"), 0)
+  }
+
+  test("LIKE escapes regex metacharacters") {
+    assertEquals(likeCount("select * from people where name like '%.%'"), 0)
+    assertEquals(likeCount("select * from people where name like '(a|b)%'"), 0)
+  }
+
+  test("LIKE matches values containing line breaks (dot matches newlines)") {
+    val collectionName = "like-newline-test"
+    val dao            = TestDatabase.provider.dao(collectionName)
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("text" -> "first line\nfoo bar\nlast line")).result()
+    try assertEquals(likeCount("select * from `like-newline-test` where text like '%foo%'"), 1)
+    finally dao.drop().result()
+  }
+
+  test("NOT LIKE") {
+    val total = likeCount("select * from people")
+    assertEquals(likeCount("select * from people where name not like 'Massey%'"), total - 1)
+  }
+
+  test("LIKE with many percent signs completes quickly (no ReDoS)") {
+    val start = System.currentTimeMillis()
+    assertEquals(likeCount("select * from people where name like '%%%%%%%%%%%%%%%%%%%%x'"), 0)
+    assert(System.currentTimeMillis() - start < 2000)
+  }
+
+  test("likeToRegex collapses percent runs, maps underscore and escapes the rest") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%%_.b"), "^a.*.\\.b$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("O'Neil%"), "^O'Neil.*$")
+  }
+
+  test("likeToRegex honours the escape character") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a!%b!_c!!d%", Some('!')), "^a%b_c!d.*$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a!!.b", Some('!')), "^a!\\.b$")
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("!a", Some('!')))
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a!", Some('!')))
+  }
+
+  test("LIKE ... ESCAPE matches the escaped wildcard literally") {
+    TestDatabase.provider.dao("like-escape-test").drop().resultList()
+    MongoSqlQueryHolder("insert into `like-escape-test` (name) values ('a%b'), ('axb'), ('a_b')").run(TestDatabase.provider).resultList()
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a!%b' escape '!'"), 1)
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a!_b' escape '!'"), 1)
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a_b' escape '!'"), 3)
+    assertEquals(likeCount("select * from `like-escape-test` where name not like 'a!%b' escape '!'"), 2)
+    assertEquals(likeCount("select * from `like-escape-test` where name like 'a$%b' escape '$'"), 1)
+    TestDatabase.provider.dao("like-escape-test").drop().resultList()
+  }
+
+  test("LIKE with a quote as escape character works") {
+    TestDatabase.provider.dao("like-escape-quote-test").drop().resultList()
+    try {
+      MongoSqlQueryHolder("insert into `like-escape-quote-test` (name) values ('a%b'), ('axb')").run(TestDatabase.provider).resultList()
+      assertEquals(likeCount("select * from `like-escape-quote-test` where name like 'a''%b' escape ''''"), 1)
+    }
+    finally {
+      TestDatabase.provider.dao("like-escape-quote-test").drop().resultList()
+    }
+  }
+
+  test("LIKE ESCAPE followed by an ordinary character or at the end of the pattern is rejected") {
+    intercept[IllegalArgumentException](likeCount("select * from people where name like '!a%' escape '!'"))
+    intercept[IllegalArgumentException](likeCount("select * from people where name like 'a%!' escape '!'"))
+  }
+
+  test("LIKE ESCAPE with more than one character is rejected") {
+    intercept[IllegalArgumentException](likeCount("select * from people where name like 'a%' escape '!!'"))
+  }
+
+  test("LIKE uses the unescaped literal (doubled quote)") {
+    TestDatabase.provider.dao("like-quote-test").drop().resultList()
+    MongoSqlQueryHolder("insert into `like-quote-test` (name) values ('O''Neil Jr')").run(TestDatabase.provider).resultList()
+    assertEquals(likeCount("select * from `like-quote-test` where name like 'O''Neil%'"), 1)
+    assertEquals(likeCount("select * from `like-quote-test` where name like 'O''Nei_ Jr'"), 1)
+    TestDatabase.provider.dao("like-quote-test").drop().resultList()
+  }
+
   test("simple sql") {
+    // #region initialize-query-holder
     val queryConverter = MongoSqlQueryHolder("select id, guid, name, age, balance from people where age < 30 order by id asc")
+    // #endregion initialize-query-holder
+    // #region query-holder-run
     val selectResponse = queryConverter.run(TestDatabase.provider).resultList()
+    // #endregion query-holder-run
     assertEquals(selectResponse.size, 99)
     assertEquals(selectResponse.head.getInteger("age").toInt, 25)
     assertEquals(selectResponse.head.getString("guid"), "a17be99a-8913-4bb6-8f14-16d4fa1b3559")
@@ -20,7 +115,9 @@ class SelectSqlSuite extends BasePersonSuite {
   test("simple sql with schema") {
     val queryConverter = MongoSqlQueryHolder("select * from `mongocamp-unit-test`.`people`")
     val selectResponse = queryConverter.run(TestDatabase.provider).resultList()
+    // #region extract-collection
     assertEquals(queryConverter.getCollection, "mongocamp-unit-test:people")
+    // #endregion extract-collection
     assertEquals(selectResponse.size, 200)
     assertEquals(selectResponse.head.getString("name"), "Cheryl Hoffman")
     assertEquals(selectResponse.head.getLong("id").toInt, 0)
@@ -55,8 +152,12 @@ class SelectSqlSuite extends BasePersonSuite {
     val selectResponse = queryConverter.run(TestDatabase.provider).resultList()
     assertEquals(selectResponse.head.getInteger("anz").toInt, 99)
     assertEquals(queryConverter.getCollection, "people")
+    // #region select-keys
     assertEquals(queryConverter.getKeysFromSelect, List("anz"))
+    // #endregion select-keys
+    // #region has-function-call
     assertEquals(queryConverter.hasFunctionCallInSelect, true)
+    // #endregion has-function-call
   }
 
   test("simple select all sql") {

@@ -61,6 +61,12 @@ Like in Lucene the wildcard value has to match the whole value. The search is ca
 | `name:"*John Dowe*"`| `name` contains `John Dowe`            |
 | `name:J?hn`         | `name` is `J` + one character + `hn`   |
 
+### Supported Queries
+The converter supports term, quoted/phrase, range (also open ranges and comparisons), exists, prefix, wildcard and boolean queries and the match all query (`*:*`, which matches every document, while `-*:*` matches none). A boost (`name:John^2`) is ignored, because a filter has no score, the wrapped query is converted. All other query types (for example fuzzy `name:John~` and regular expression `name:/jo.n/` queries) can not be converted, the conversion throws an `IllegalArgumentException` that names the query type. Earlier versions ignored such queries, so the filter matched every document.
+
+### Field Names
+Field names are used as MongoDB keys. Dotted names like `address.city:Berlin` are allowed. Field names that are empty or contain an empty segment or a segment starting with `$` (`$where:x`, `a.$expr:x`, `a..b:x`) are not allowed, the conversion throws an `IllegalArgumentException`. The check is applied to every field a query uses, so an invalid default field throws as soon as a query uses it.
+
 ### Ranges and Comparisons
 Ranges and comparison operators work for numbers and dates. Open ranges use `*` as bound, `[` and `]` include the bound, `{` and `}` exclude it.
 
@@ -77,9 +83,6 @@ The colons of a date with time have to be escaped in a comparison (`created:>=20
 
 ### Existing Fields
 `_exists_:field` and `field:*` find the documents that have the field, `-_exists_:field` and `-field:*` the documents without the field. Both are converted to `$exists`, so they work for all types of fields, also for numbers, dates and `_id`.
-
-### Unsupported Queries
-If a query can not be converted to a MongoDB filter, for example a fuzzy query (`name:foo~`) or a boosted term (`name:foo^2`), `LuceneQueryConverter.toDocument` throws an `IllegalArgumentException` instead of creating a filter that silently matches the wrong documents.
 
 ### Escaped Characters
 Characters with a special meaning in the Lucene syntax (`\ + - ! ( ) { } [ ] ^ " ~ * ? : / & |`) are escaped with a backslash. An escaped character is always the literal character, so `name:*Mary\-Jane*` finds `Mary-Jane Smith` and `name:*100\**` finds `100*` but not `1000`. A backslash is escaped with a second backslash (`path:*C\\temp*` finds `C\temp`).

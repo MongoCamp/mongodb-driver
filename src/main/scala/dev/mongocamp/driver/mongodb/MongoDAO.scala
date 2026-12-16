@@ -7,12 +7,12 @@ import dev.mongocamp.driver.mongodb.database._
 import dev.mongocamp.driver.mongodb.operation.Crud
 import dev.mongocamp.driver.mongodb.utils.FileUtils
 import io.circe.Decoder
+import java.io.FileNotFoundException
 import java.net.URI
 import java.net.URL
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 import java.util.Date
-import org.bson.json.JsonParseException
 import org.bson.BsonDocument
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.bsonDocumentToDocument
@@ -39,20 +39,12 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   val name: String = provider.guessName(collectionName)
 
-  val collection: MongoCollection[Document] = provider.collection(collectionName)
+  def collection: MongoCollection[Document] = provider.collection(collectionName)
 
   def topologyType(): Observable[TopologyType.TopologyType] = provider.topologyType()
 
   def addChangeObserver(observer: ChangeObserver[A]): ChangeObserver[A] = {
-    coll
-      .watch[Document]()
-      .subscribe(new Observer[ChangeStreamDocument[Document]] {
-        override def onSubscribe(s: Subscription): Unit = observer.onSubscribe(s)
-        override def onError(e: Throwable): Unit        = observer.onError(e)
-        override def onComplete(): Unit                 = observer.onComplete()
-        override def onNext(event: ChangeStreamDocument[Document]): Unit =
-          observer.onNext(event.asInstanceOf[ChangeStreamDocument[A]])
-      })
+    coll.watch[Document]().subscribe(changeAdapter(observer))
     observer
   }
 
@@ -65,20 +57,55 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
   }
 
   def addChangeObserver(observer: ChangeObserver[A], fullDocument: FullDocument, pipeline: Seq[Bson], resumeAfter: Option[BsonDocument]): ChangeObserver[A] = {
+    watchChanges(observer, fullDocument, pipeline, resumeAfter)
+    observer
+  }
+
+  def addChangeObserver(observer: TypedChangeObserver[A]): TypedChangeObserver[A] = {
+    coll.watch[Document]().subscribe(changeAdapter(observer))
+    observer
+  }
+
+  def addChangeObserver(observer: TypedChangeObserver[A], fullDocument: FullDocument): TypedChangeObserver[A] = {
+    addChangeObserver(observer, fullDocument, Seq.empty, None)
+  }
+
+  def addChangeObserver(observer: TypedChangeObserver[A], fullDocument: FullDocument, pipeline: Seq[Bson]): TypedChangeObserver[A] = {
+    addChangeObserver(observer, fullDocument, pipeline, None)
+  }
+
+  def addChangeObserver(
+    observer: TypedChangeObserver[A],
+    fullDocument: FullDocument,
+    pipeline: Seq[Bson],
+    resumeAfter: Option[BsonDocument]
+  ): TypedChangeObserver[A] = {
+    watchChanges(observer, fullDocument, pipeline, resumeAfter)
+    observer
+  }
+
+  private def watchChanges(
+    observer: CancellableChangeObserver[_, A],
+    fullDocument: FullDocument,
+    pipeline: Seq[Bson],
+    resumeAfter: Option[BsonDocument]
+  ): Unit = {
     val baseStream  = if (pipeline.nonEmpty) coll.watch[Document](pipeline) else coll.watch[Document]()
     val withFullDoc = baseStream.fullDocument(fullDocument)
     val finalStream = resumeAfter.fold(withFullDoc)(
       token => withFullDoc.resumeAfter(token)
     )
-    finalStream.subscribe(new Observer[ChangeStreamDocument[Document]] {
+    finalStream.subscribe(changeAdapter(observer))
+  }
+
+  private[mongodb] def changeAdapter(observer: CancellableChangeObserver[_, A]): Observer[ChangeStreamDocument[Document]] =
+    new Observer[ChangeStreamDocument[Document]] {
       override def onSubscribe(s: Subscription): Unit = observer.onSubscribe(s)
       override def onError(e: Throwable): Unit        = observer.onError(e)
       override def onComplete(): Unit                 = observer.onComplete()
       override def onNext(event: ChangeStreamDocument[Document]): Unit =
-        observer.onNext(event.asInstanceOf[ChangeStreamDocument[A]])
-    })
-    observer
-  }
+        observer.onRawEvent(event, document => documentToObject(document, decoder), ct.runtimeClass == classOf[Document])
+    }
 
   def collectionStatus: Observable[CollectionStatus] = {
     provider
@@ -91,9 +118,9 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
   def compact: Observable[Option[CompactResult]] = {
     val startDate = new Date()
     provider
-      .runCommand(Map("compact" -> collectionName))
+      .runCommand(Map("compact" -> name), databaseName)
       .map(
-        document => CompactResult(s"$databaseName${DatabaseProvider.CollectionSeparator}$collectionName", document, startDate)
+        document => CompactResult(s"$databaseName${DatabaseProvider.CollectionSeparator}$name", document, startDate)
       )
   }
 
@@ -119,8 +146,12 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
       }
     }
 
-    val aggregationResult: Document = Raw.findAggregated(pipeline).result(maxWait)
-    BsonConverter.fromBson(aggregationResult.get("keySet").head).asInstanceOf[List[String]]
+    Raw
+      .findAggregated(pipeline)
+      .resultOption(maxWait)
+      .flatMap(_.get("keySet"))
+      .map(keySet => BsonConverter.fromBson(keySet).asInstanceOf[List[String]])
+      .getOrElse(List.empty)
   }
 
   protected def coll: MongoCollection[Document] = collection
@@ -128,21 +159,37 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
   // internal object for raw document access
   object Raw extends MongoDAO[Document](provider, collectionName)
 
+  /** Imports a file with one JSON document per line. All lines are parsed before anything is written: if a line cannot be parsed, nothing is
+    * imported and an [[IllegalArgumentException]] with the line number (cause: the parse exception) is thrown. Blank lines are skipped but still counted in the line number.
+    *
+    * @throws java.io.FileNotFoundException
+    *   if the file does not exist
+    */
   def importJsonFile(file: File): SingleObservable[BulkWriteResult] = {
-    val docs = new ArrayBuffer[Document]()
+    if (!file.exists) {
+      throw new FileNotFoundException(s"File to import does not exist: ${file.pathAsString}")
+    }
+    val docs   = new ArrayBuffer[Document]()
+    val reader = file.newBufferedReader(Charset.forName("UTF-8"))
     try {
-      if (file.exists) {
-        val iterator = file.lineIterator(Charset.forName("UTF-8"))
-        iterator.foreach(
-          line => docs.+=(DocumentHelper.documentFromJsonString(line).get)
-        )
+      var lineNumber = 0
+      Iterator.continually(reader.readLine()).takeWhile(_ != null).foreach {
+        line =>
+          lineNumber += 1
+          if (line.trim.nonEmpty) {
+            try docs.+=(DocumentHelper.documentFromJsonString(line).get)
+            catch {
+              case e: Exception =>
+                throw new IllegalArgumentException(s"Cannot parse line $lineNumber of ${file.pathAsString}, nothing was imported: ${e.getMessage}", e)
+            }
+          }
       }
     }
-    catch {
-      case e: JsonParseException =>
-        logger.error(e.getMessage, e)
-    }
-    Raw.bulkWriteMany(docs.toSeq)
+    finally reader.close()
+    if (docs.isEmpty) SingleObservable(
+        com.mongodb.bulk.BulkWriteResult.acknowledged(0, 0, 0, 0, java.util.Collections.emptyList(), java.util.Collections.emptyList())
+      )
+    else Raw.bulkWriteMany(docs.toSeq)
   }
 
   def importJsonFile(url: URL): SingleObservable[BulkWriteResult] = {
@@ -151,13 +198,12 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     }
     else {
       val file       = FileUtils.getFile(url)
-      val observable = importJsonFile(file)
-      file.delete()
-      observable
+      try importJsonFile(file)
+      finally file.delete()
     }
   }
 
   def importJsonFile(uri: URI): SingleObservable[BulkWriteResult] = importJsonFile(uri.toURL)
 
-  override def toString: String = "%s:%s@%s, %s".format(databaseName, collectionName, provider.config, super.toString)
+  override def toString: String = "%s:%s".format(databaseName, collectionName)
 }

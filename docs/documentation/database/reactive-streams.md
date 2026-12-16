@@ -2,7 +2,7 @@
 
 * The MongoDB Scala driver is built upon [Reactive Streams](https://www.reactive-streams.org/)
 * mongocamp wraps around the scala driver => Full support of Reactive Streams
-* For Blocking Results (implicit) conversion to Result Objects is provided
+* For blocking results, extension methods (`result()`, `resultList()`, ...) are provided
 * Conversion of Observable to Future is available
 
 
@@ -11,7 +11,7 @@ The MongoDB Scala Driver is an asynchronous and non blocking driver. Using the O
 
 Additional Info for [Reactive Streams JVM](https://github.com/reactive-streams/reactive-streams-jvm/)
 
-Additional Info for [Mongo Scala Reactive Streams](https://mongodb.github.io/mongo-java-driver/4.0/driver-scala/getting-started/quick-start-primer/)
+Additional Info for [Mongo Scala Reactive Streams](https://www.mongodb.com/docs/languages/scala/scala-driver/current/)
 :::
 
 ## Blocking Results
@@ -41,25 +41,38 @@ take longer than the default 10 seconds, so raise this value (and `MongoConfig`'
 `TimeoutException`/`MongoTimeoutException` around your `.result()`/`.resultList()` calls, since
 this library does not retry or swallow them.
 
-### Implicit Result Conversion (Blocking)
+### Extension methods
 
-To use implicit result conversion, you have to import the mongocamp mongodb base package object.
+Import the mongocamp mongodb base package object to get the extension methods
+`result`, `results`, `resultList`, `resultOption` and `asFuture` on every `Observable`
+(and other useful implicits, e.g. Map -> Bson).
 
 ```scala
 import dev.mongocamp.driver.mongodb._
 ```
 
-After that, implicit conversion and other useful implicits (e.g. Map -> Bson) are available.
+The import does not convert an `Observable` automatically into a `Long`, `List` or `Option`; call the extension method explicitly.
 
 ```scala
-val imagesCount: Long      = ImageFilesDAO.count()
-val seq: Seq[Person]       = PersonDAO.find()
-val list: List[Person]     = PersonDAO.find()
-val option: Option[Person] = PersonDAO.find("id", 42)
+val imagesCount: Long      = ImageFilesDAO.count().result()
+val seq: Seq[Person]       = PersonDAO.find().results()
+val list: List[Person]     = PersonDAO.find().resultList()
+val option: Option[Person] = PersonDAO.find("id", 42).resultOption()
+```
+
+### Opt-in implicit conversion
+
+If you want `Observable[T]` converted implicitly to `T`, `List[T]` or `Option[T]`, mix in `MongoImplicits`.
+This is not recommended for new code, because blocking calls become invisible.
+
+```scala
+class MyService extends dev.mongocamp.driver.MongoImplicits {
+  val list: List[Person] = PersonDAO.find()
+}
 ```
 
 ## Future Results
-DAO Instances support (implicit) conversion to Future,
+Observables can be converted to a Future with `asFuture()`,
 
 ```scala
 val future: Future[Seq[Person]] = PersonDAO.find().asFuture()

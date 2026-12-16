@@ -14,6 +14,18 @@ The Pagination over an aggregation pipeline supports only the response of `Docum
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/pagination/PaginationFilterSuite.scala#filter-pagination
 
+## Default rows
+
+The default page size is read from the config key `dev.mongocamp.mongodb.pagination.rows`. The default value is `100`.
+
+```hocon
+dev.mongocamp.mongodb.pagination.rows = 100
+```
+
+* `foreach` without a row argument uses this value as page size.
+* `foreach(rows)` with `rows < 1` loads everything in a single page.
+* `paginate(page, rows)` with `rows <= 0` throws a `MongoCampPaginationException`.
+
 ## Foreach over Pagination result
 
 ### With default row count

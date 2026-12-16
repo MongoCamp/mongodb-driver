@@ -73,7 +73,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("getURL should return connection string") {
-    assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test")
+    assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000")
   }
 
   test("getUserName should return user name") {
@@ -732,7 +732,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("getDatabaseMinorVersion should return the minor version") {
-    assertEquals(connection.getMetaData.getDatabaseMinorVersion, 3) // Replace with the actual minor version
+    assertEquals(connection.getMetaData.getDatabaseMinorVersion, 4) // Replace with the actual minor version
   }
 
   test("getJDBCMajorVersion should return the JDBC major version") {

@@ -1,6 +1,8 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import java.sql.Connection
 import java.sql.SQLFeatureNotSupportedException
@@ -191,5 +193,148 @@ class ConnectionSuite extends BaseJdbcSuite {
   test("close should close the connection") {
     connection.close()
     assertEquals(connection.isClosed, true)
+  }
+
+  test("closing a connection twice is a no-op") {
+    val c = new MongoJdbcDriver().connect(
+      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      new Properties()
+    )
+    c.close()
+    c.close()
+    assert(c.isClosed)
+  }
+
+  test("closing a connection twice releases the client only once") {
+    val releases = new java.util.concurrent.atomic.AtomicInteger(0)
+    val provider = new DatabaseProvider(MongoConfig.fromPath("unit.test.mongo")) {
+      override def closeClient(): Unit = {
+        releases.incrementAndGet()
+        super.closeClient()
+      }
+    }
+    val c = new MongoJdbcConnection(provider)
+    c.createStatement().executeQuery("select * from people limit 1").close()
+    c.close()
+    assertEquals(releases.get(), 1, "closing the connection must release the client")
+    c.close()
+    assertEquals(releases.get(), 1, "a second close must not release the client again")
+  }
+
+  test("closing a statement twice is a no-op") {
+    val c = new MongoJdbcDriver().connect(
+      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      new Properties()
+    )
+    try {
+      val statement = c.createStatement()
+      statement.close()
+      statement.close()
+      assert(statement.isClosed)
+    }
+    finally c.close()
+  }
+
+  test("using a closed statement still throws SQLException") {
+    val c = new MongoJdbcDriver().connect(
+      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      new Properties()
+    )
+    try {
+      val statement = c.createStatement()
+      statement.close()
+      intercept[java.sql.SQLException](statement.executeQuery("select 1"))
+    }
+    finally c.close()
+  }
+
+  private def withConfig[T](url: String, props: Properties = new Properties())(f: dev.mongocamp.driver.mongodb.database.MongoConfig => T): T = {
+    val c = new MongoJdbcDriver().connect(url, props)
+    try f(c.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.config)
+    finally c.close()
+  }
+
+  private def settingsOf(url: String, props: Properties = new Properties()) = withConfig(url, props)(_.clientSettings)
+
+  private def credProps(user: String, password: Option[String], authDb: Option[String] = None): Properties = {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser, user)
+    password.foreach(props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword, _))
+    authDb.foreach(props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthDatabase, _))
+    props
+  }
+
+  test("ApplicationName property and default application name are kept") {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.ApplicationName, "my-app")
+    assertEquals(settingsOf("jdbc:mongodb://localhost:27017/db", props).getApplicationName, "my-app")
+    assertEquals(settingsOf("jdbc:mongodb://localhost:27017/db").getApplicationName, "mongocampdb-app")
+    assertEquals(settingsOf("jdbc:mongodb://localhost:27017/db?appName=urlApp", props).getApplicationName, "urlApp")
+  }
+
+  test("URL authSource applies to credentials from properties, then authDatabase property, then admin") {
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db?authSource=authdb", credProps("u", Some("p"), Some("propdb"))).getCredential.getSource, "authdb")
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db?AUTHSOURCE=authdb", credProps("u", Some("p"))).getCredential.getSource, "authdb")
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", Some("p"), Some("propdb"))).getCredential.getSource, "propdb")
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", Some("p"))).getCredential.getSource, "admin")
+  }
+
+  test("user property without password creates no credential") {
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", None)).getCredential, null)
+  }
+
+  test("pool defaults are kept unless URL overrides them") {
+    val defaults = settingsOf("jdbc:mongodb://localhost/db").getConnectionPoolSettings
+    assertEquals(defaults.getMaxSize, 50)
+    assertEquals(defaults.getMinSize, 0)
+    assertEquals(defaults.getMaxConnectionIdleTime(java.util.concurrent.TimeUnit.SECONDS), 60L)
+    assertEquals(settingsOf("jdbc:mongodb://localhost/db?maxPoolSize=7").getConnectionPoolSettings.getMaxSize, 7)
+  }
+
+  test("user name from URL credentials is exposed in the config") {
+    assertEquals(withConfig("jdbc:mongodb://u:p@localhost/db")(_.userName), Some("u"))
+  }
+
+  test("connect applies tls, authSource, replicaSet and credentials from URL") {
+    val s = settingsOf("jdbc:mongodb://u:p%40ss@localhost:27017/db?tls=true&authSource=authdb&replicaSet=rs0")
+    assert(s.getSslSettings.isEnabled)
+    assertEquals(s.getCredential.getSource, "authdb")
+    assertEquals(s.getCredential.getUserName, "u")
+    assertEquals(new String(s.getCredential.getPassword), "p@ss")
+    assertEquals(s.getClusterSettings.getRequiredReplicaSetName, "rs0")
+  }
+
+  test("properties user/password are used when URL has no credentials") {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser, "propUser")
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword, "propPw")
+    val s = settingsOf("jdbc:mongodb://localhost:27017/db", props)
+    assertEquals(s.getCredential.getUserName, "propUser")
+    assertEquals(new String(s.getCredential.getPassword), "propPw")
+  }
+
+  test("URL credentials take precedence over properties") {
+    val props = new Properties()
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser, "propUser")
+    props.setProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword, "propPw")
+    assertEquals(settingsOf("jdbc:mongodb://u:p@localhost:27017/db", props).getCredential.getUserName, "u")
+  }
+
+  test("connection without tls option stays plain") {
+    val s = settingsOf("jdbc:mongodb://localhost:27017/db")
+    assert(!s.getSslSettings.isEnabled)
+    assertEquals(s.getCredential, null)
+  }
+
+  test("URL timeouts are applied") {
+    val s = settingsOf("jdbc:mongodb://localhost:27017/db?serverSelectionTimeoutMS=1234&retryWrites=false")
+    assertEquals(s.getClusterSettings.getServerSelectionTimeout(java.util.concurrent.TimeUnit.MILLISECONDS), 1234L)
+    assertEquals(s.getRetryWrites, false)
+  }
+
+  test("mongodb+srv URL is accepted") {
+    val d = new MongoJdbcDriver()
+    assert(d.acceptsURL("jdbc:mongodb+srv://cluster.example.com/db"))
+    assert(d.acceptsURL("mongodb+srv://cluster.example.com/db"))
   }
 }

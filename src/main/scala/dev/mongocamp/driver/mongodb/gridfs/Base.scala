@@ -4,8 +4,10 @@ import better.files.File
 import com.mongodb.client.gridfs.model.GridFSUploadOptions
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.Converter
+import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.TimeoutException
 import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.gridfs.GridFSBucket
@@ -15,6 +17,12 @@ import org.mongodb.scala.Observable
 import org.mongodb.scala.ReadConcern
 import org.mongodb.scala.ReadPreference
 import org.mongodb.scala.WriteConcern
+import scala.concurrent.duration.Duration
+import scala.concurrent.Await
+
+object Base {
+  val DefaultChunkSize: Int = 1024 * 256
+}
 
 abstract class Base extends LazyLogging {
 
@@ -40,7 +48,7 @@ abstract class Base extends LazyLogging {
 
   def readConcern: ReadConcern = gridfsBucket.readConcern
 
-  def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int = 1024 * 256): Observable[ObjectId] = {
+  def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int = Base.DefaultChunkSize): Observable[ObjectId] = {
     val metadataDocument = {
       metadata match {
         case document: Document => document
@@ -51,15 +59,17 @@ abstract class Base extends LazyLogging {
     gridfsBucket.uploadFromObservable(fileName, source, options)
   }
 
-  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = 1204 * 256): Observable[ObjectId] = {
-    upload(fileName, GridFSStreamObservable(file.newInputStream, chunkSizeBytes), metadata, chunkSizeBytes)
+  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = Base.DefaultChunkSize): Observable[ObjectId] = {
+    upload(fileName, GridFSStreamObservable(() => file.newInputStream, chunkSizeBytes), metadata, chunkSizeBytes)
   }
 
   def download(oid: ObjectId): GridFSDownloadObservable = gridfsBucket.downloadToObservable(oid)
 
   def download(id: ObjectId, file: File): GridFSStreamObserver = download(id, file.newOutputStream)
 
-  def downloadFileResult(id: ObjectId, file: File): Long = streamObserverResult(download(id, file))
+  def downloadFileResult(id: ObjectId, file: File): Long = downloadFileResult(id, file, DefaultMaxWaitDuration)
+
+  def downloadFileResult(id: ObjectId, file: File, maxWait: Duration): Long = streamObserverResult(download(id, file), maxWait)
 
   def download(oid: ObjectId, outputStream: OutputStream): GridFSStreamObserver = {
     val observable: GridFSDownloadObservable = gridfsBucket.downloadToObservable(oid)
@@ -68,11 +78,22 @@ abstract class Base extends LazyLogging {
     observer
   }
 
-  def downloadStreamResult(id: ObjectId, outputStream: OutputStream): Long = streamObserverResult(download(id, outputStream))
+  def downloadStreamResult(id: ObjectId, outputStream: OutputStream): Long = downloadStreamResult(id, outputStream, DefaultMaxWaitDuration)
 
-  protected def streamObserverResult(observer: GridFSStreamObserver): Long = {
-    while (!observer.completed.get) {}
-    observer.resultLength.get()
-  }
+  def downloadStreamResult(id: ObjectId, outputStream: OutputStream, maxWait: Duration): Long =
+    streamObserverResult(download(id, outputStream), maxWait)
+
+  private[mongodb] def streamObserverResult(observer: GridFSStreamObserver, maxWait: Duration = DefaultMaxWaitDuration): Long =
+    try Await.result(observer.done, maxWait)
+    catch {
+      case e: TimeoutException =>
+        // stop writing into the OutputStream of the caller
+        observer.cancel()
+        throw e
+      case e: InterruptedException =>
+        observer.cancel()
+        Thread.currentThread.interrupt()
+        throw e
+    }
 
 }

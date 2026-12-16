@@ -5,6 +5,7 @@ import com.mongodb.MongoCommandException
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.mongodb.scala.bson.ObjectId
@@ -27,6 +28,7 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
     }
   }
 
+  // characterization
   test("withTransaction commits all operations on success") {
     assumeTransactionSupport {
       val countBefore = PersonDAO.count().result()
@@ -106,6 +108,45 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
           assert(results.nonEmpty, "Expected documents visible inside transaction")
       }
     }
+  }
+
+  test("runTransaction propagates commit failure and does not abort") {
+    var aborted = 0
+    val ex = intercept[MongoClientException] {
+      DatabaseProvider.runTransaction(
+        1,
+        throw new MongoClientException("commit failed"), {
+          aborted += 1
+          throw new IllegalStateException("Cannot call abortTransaction after calling commitTransaction")
+        }
+      )
+    }
+    assertEquals(ex.getMessage, "commit failed")
+    assertEquals(aborted, 0)
+  }
+
+  test("runTransaction aborts on block failure and suppresses abort errors") {
+    val abortError = new IllegalStateException("abort failed")
+    val ex         = intercept[RuntimeException](DatabaseProvider.runTransaction[Int](throw new RuntimeException("boom"), (), throw abortError))
+    assertEquals(ex.getMessage, "boom")
+    assert(ex.getSuppressed.contains(abortError))
+  }
+
+  test("runTransaction keeps the block failure when abort rethrows the same instance") {
+    val boom = new RuntimeException("boom")
+    val ex   = intercept[RuntimeException](DatabaseProvider.runTransaction[Int](throw boom, (), throw boom))
+    assert(ex eq boom)
+    assertEquals(ex.getMessage, "boom")
+    assertEquals(ex.getSuppressed.length, 0)
+  }
+
+  test("runTransaction commits once and returns the block result") {
+    var commits = 0
+    var aborts  = 0
+    val result  = DatabaseProvider.runTransaction(42, commits += 1, aborts += 1)
+    assertEquals(result, 42)
+    assertEquals(commits, 1)
+    assertEquals(aborts, 0)
   }
 
 }

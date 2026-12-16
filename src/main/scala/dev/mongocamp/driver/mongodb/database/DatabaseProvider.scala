@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.database
 
 import com.mongodb.client.model.TimeSeriesGranularity
+import com.typesafe.scalalogging.Logger
 import dev.mongocamp.driver.mongodb._
 import java.util.concurrent.TimeUnit
 import org.bson.BsonDocument
@@ -14,15 +15,17 @@ import org.mongodb.scala.model.TimeSeriesOptions
 import org.reactivestreams.Publisher
 import org.reactivestreams.Subscriber
 import org.reactivestreams.Subscription
-import scala.collection.mutable
+import scala.collection.concurrent.TrieMap
 import scala.concurrent.duration._
 import scala.concurrent.Await
 import scala.concurrent.Promise
 
 class DatabaseProvider(val config: MongoConfig) extends Serializable {
-  private val cachedDatabaseMap                 = new mutable.HashMap[String, MongoDatabase]()
-  private val cachedMongoDAOMap                 = new mutable.HashMap[String, MongoDAO[Document]]()
-  private var cachedClient: Option[MongoClient] = None
+  @transient private lazy val providerLogger = Logger(classOf[DatabaseProvider])
+
+  private val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
+  private val cachedMongoDAOMap = new TrieMap[String, MongoDAO[Document]]()
+  @volatile private var cachedClient: Option[MongoClient] = None
 
   private var defaultDatabaseName: String = config.database
 
@@ -41,20 +44,29 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     defaultDatabaseName = databaseName
   }
 
+  protected def createClient(): MongoClient = MongoClient(config.clientSettings)
+
   def client: MongoClient = {
-    if (isClosed) {
-      cachedDatabaseMap.clear()
-      cachedMongoDAOMap.clear()
-      cachedClient = Some(MongoClient(config.clientSettings))
+    cachedClient.getOrElse {
+      synchronized {
+        cachedClient.getOrElse {
+          cachedDatabaseMap.clear()
+          cachedMongoDAOMap.clear()
+          val created = createClient()
+          cachedClient = Some(created)
+          created
+        }
+      }
     }
-    cachedClient.get
   }
 
   def isClosed: Boolean = cachedClient.isEmpty
 
-  def closeClient(): Unit = {
-    client.close()
+  def closeClient(): Unit = synchronized {
+    cachedClient.foreach(_.close())
     cachedClient = None
+    cachedDatabaseMap.clear()
+    cachedMongoDAOMap.clear()
   }
 
   def databases: ListDatabasesObservable[Document] = client.listDatabases()
@@ -80,9 +92,11 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     collectionNames(databaseName).flatMap(
       collectionName => {
         try
-          dao(collectionName).compact.result(maxWaitPerCollection)
+          dao(s"$databaseName${DatabaseProvider.CollectionSeparator}$collectionName").compact.result(maxWaitPerCollection)
         catch {
-          case _: MongoCommandException => None
+          case e: MongoCommandException =>
+            providerLogger.debug(s"compact of collection '$collectionName' in database '$databaseName' failed: ${e.getMessage}")
+            None
         }
       }
     )
@@ -97,25 +111,17 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   }
 
   def database(databaseName: String = DefaultDatabaseName): MongoDatabase = {
-    if (!cachedDatabaseMap.contains(databaseName)) {
-      cachedDatabaseMap.put(databaseName, client.getDatabase(databaseName))
-    }
-    cachedDatabaseMap(databaseName)
+    cachedDatabaseMap.getOrElse(databaseName, synchronized(cachedDatabaseMap.getOrElseUpdate(databaseName, client.getDatabase(databaseName))))
   }
 
   def withTransaction[T](block: ClientSession => T): T = {
     val session = client.startSession().result()
     session.startTransaction()
-    try {
-      val result = block(session)
-      awaitVoidPublisher(session.commitTransaction())
-      result
-    }
-    catch {
-      case ex: Exception =>
+    try DatabaseProvider.runTransaction(
+        block(session),
+        awaitVoidPublisher(session.commitTransaction()),
         awaitVoidPublisher(session.abortTransaction())
-        throw ex
-    }
+      )
     finally session.close()
   }
 
@@ -267,17 +273,14 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   }
 
   def dao(collectionName: String): MongoDAO[Document] = {
-    if (!cachedMongoDAOMap.contains(collectionName)) {
-      cachedMongoDAOMap.put(collectionName, DocumentDao(this, collectionName))
-    }
-    cachedMongoDAOMap(collectionName)
+    cachedMongoDAOMap.getOrElse(collectionName, synchronized(cachedMongoDAOMap.getOrElseUpdate(collectionName, DocumentDao(this, collectionName))))
   }
 
   def cachedDatabaseNames(): List[String] = cachedDatabaseMap.keys.toList
 
   def cachedCollectionNames(): List[String] = cachedMongoDAOMap.keys.toList
 
-  case class DocumentDao(provider: DatabaseProvider, collectionName: String) extends MongoDAO[Document](this, collectionName)
+  case class DocumentDao(provider: DatabaseProvider, collectionName: String) extends MongoDAO[Document](provider, collectionName)
 
   private def awaitVoidPublisher[T](publisher: Publisher[T]): Unit = {
     val promise = Promise[Unit]()
@@ -295,6 +298,22 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 object DatabaseProvider {
   val ObjectIdKey         = "_id"
   val CollectionSeparator = ":"
+
+  private[mongodb] def runTransaction[T](block: => T, commit: => Unit, abort: => Unit): T = {
+    val result =
+      try block
+      catch {
+        case ex: Exception =>
+          try abort
+          catch {
+            case abortError: Exception if abortError ne ex => ex.addSuppressed(abortError)
+            case _: Exception                              => ()
+          }
+          throw ex
+      }
+    commit
+    result
+  }
 
   def apply(config: MongoConfig): DatabaseProvider = {
     new DatabaseProvider(config)
