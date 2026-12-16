@@ -306,7 +306,8 @@ object DatabaseProvider {
         case ex: Exception =>
           try abort
           catch {
-            case abortError: Exception => ex.addSuppressed(abortError)
+            case abortError: Exception if abortError ne ex => ex.addSuppressed(abortError)
+            case _: Exception                              => ()
           }
           throw ex
       }
