@@ -86,7 +86,8 @@ object LuceneQueryConverter extends LazyLogging {
         val queryMap       = getMongoDbSearchMap(c.query(), negateSubquery, searchWithValueAndString)
         var thisTypeAnd    = true
 
-        if (c.occur == Occur.MUST) {
+        // FILTER is MUST without scoring, which does not matter for a MongoDB filter
+        if (c.occur == Occur.MUST || c.occur == Occur.FILTER) {
           thisTypeAnd = true
         }
         else if (c.occur == Occur.SHOULD) {
