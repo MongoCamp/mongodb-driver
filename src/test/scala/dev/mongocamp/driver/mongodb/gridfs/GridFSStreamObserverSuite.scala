@@ -148,19 +148,20 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
             def write(b: Int): Unit = ()
             override def close(): Unit = counter.incrementAndGet()
           })
-          barrier.await()
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
           observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
-          barrier.await()
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
           if (counter.get() != 1 || observer.resultLength.get() != -1L) failures.incrementAndGet()
       }
     }
     val canceller = guarded {
-      (1 to iterations).foreach { _ => barrier.await(); observer.cancel(); barrier.await() }
+      (1 to iterations).foreach { _ => barrier.await(10, java.util.concurrent.TimeUnit.SECONDS); observer.cancel(); barrier.await(10, java.util.concurrent.TimeUnit.SECONDS) }
     }
     writer.start()
     canceller.start()
-    writer.join()
-    canceller.join()
+    writer.join(60000)
+    canceller.join(60000)
+    assert(!writer.isAlive && !canceller.isAlive, "worker thread did not finish in time")
     assert(errors.isEmpty, s"worker thread failed: $errors")
     assertEquals(failures.get(), 0, "every iteration closes the stream exactly once")
   }

@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.utils
 
 import better.files.File
+import dev.mongocamp.driver.mongodb.test.ImportTempFiles
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
@@ -86,27 +87,6 @@ class FileUtilsSuite extends munit.FunSuite {
     finally jarFile.delete(swallowIOExceptions = true)
   }
 
-  // Other processes may create "mongodb-driver-import*" files in the shared tmpdir at the same time, so only new files that can be
-  // attributed to this test count as leaked: `belongsToTest` looks at the file content.
-  private def leakedImportFiles(before: Set[String])(belongsToTest: Array[Byte] => Boolean): Set[String] = {
-    val dir = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"))
-    val ds  = java.nio.file.Files.newDirectoryStream(dir, "mongodb-driver-import*")
-    try {
-      val it = ds.iterator()
-      Iterator
-        .continually(it)
-        .takeWhile(_.hasNext)
-        .map(_.next())
-        .filterNot(path => before.contains(path.getFileName.toString))
-        .filter(path => try belongsToTest(java.nio.file.Files.readAllBytes(path)) catch { case _: java.io.IOException => false })
-        .map(_.getFileName.toString)
-        .toSet
-    }
-    finally ds.close()
-  }
-
-  private def importTempFiles(): Set[String] = leakedImportFiles(Set.empty)(_ => true)
-
   test("getFile leaves no temp file behind when opening the URL fails") {
     val server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("localhost", 0), 0)
     server.createContext(
@@ -118,11 +98,11 @@ class FileUtilsSuite extends munit.FunSuite {
     )
     server.start()
     try {
-      val before = importTempFiles()
+      val before = ImportTempFiles.snapshot()
       val port   = server.getAddress.getPort
       intercept[java.io.IOException](FileUtils.getFile(new java.net.URL(s"http://localhost:$port/missing.json")))
       // a failed open leaves an empty temp file behind (if at all)
-      assertEquals(leakedImportFiles(before)(_.isEmpty), Set.empty[String])
+      assertEquals(ImportTempFiles.leaked(before)(_.isEmpty), Set.empty[String])
     }
     finally server.stop(0)
   }

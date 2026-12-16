@@ -2,6 +2,7 @@ package dev.mongocamp.driver.mongodb.dao
 
 import better.files.File
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.test.ImportTempFiles
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.TestDatabase.ImportUrlTestDAO
 import dev.mongocamp.driver.MongoImplicits
@@ -116,27 +117,6 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     intercept[java.io.FileNotFoundException](allOrNothingDao.importJsonFile(missing))
   }
 
-  // Other processes may create "mongodb-driver-import*" files in the shared tmpdir at the same time, so only new files that can be
-  // attributed to this test count as leaked: `belongsToTest` looks at the file content.
-  private def leakedImportFiles(before: Set[String])(belongsToTest: Array[Byte] => Boolean): Set[String] = {
-    val dir = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"))
-    val ds  = java.nio.file.Files.newDirectoryStream(dir, "mongodb-driver-import*")
-    try {
-      val it = ds.iterator()
-      Iterator
-        .continually(it)
-        .takeWhile(_.hasNext)
-        .map(_.next())
-        .filterNot(path => before.contains(path.getFileName.toString))
-        .filter(path => try belongsToTest(java.nio.file.Files.readAllBytes(path)) catch { case _: java.io.IOException => false })
-        .map(_.getFileName.toString)
-        .toSet
-    }
-    finally ds.close()
-  }
-
-  private def importTempFiles(): Set[String] = leakedImportFiles(Set.empty)(_ => true)
-
   test("importJsonFile(url) removes the temp file even if the import fails") {
     val marker = "name-" + java.util.UUID.randomUUID()
     val server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("localhost", 0), 0)
@@ -151,10 +131,10 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     )
     server.start()
     try {
-      val before = importTempFiles()
+      val before = ImportTempFiles.snapshot()
       val port   = server.getAddress.getPort
       intercept[IllegalArgumentException](allOrNothingDao.importJsonFile(new java.net.URL(s"http://localhost:$port/bad.json")))
-      assertEquals(leakedImportFiles(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
+      assertEquals(ImportTempFiles.leaked(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
     }
     finally server.stop(0)
   }
