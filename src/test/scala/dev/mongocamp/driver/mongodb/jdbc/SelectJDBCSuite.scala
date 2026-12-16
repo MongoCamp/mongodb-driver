@@ -29,6 +29,27 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(countRows(stmt.executeQuery("select * from people order by id asc limit 2")), 2)
   }
 
+  test("characterization: negative setMaxRows and setFetchSize throw SQLException") {
+    val stmt = connection.createStatement()
+    intercept[java.sql.SQLException](stmt.setMaxRows(-1))
+    intercept[java.sql.SQLException](stmt.setFetchSize(-1))
+    assertEquals(stmt.getMaxRows, 0)
+  }
+
+  test("characterization: setMaxRows bounds GROUP BY results") {
+    val stmt = connection.createStatement()
+    stmt.setMaxRows(2)
+    assertEquals(countRows(stmt.executeQuery("select age, count(*) as cnt from people group by age")), 2)
+  }
+
+  test("characterization: setMaxRows bounds the rows after OFFSET") {
+    val stmt = connection.createStatement()
+    stmt.setMaxRows(3)
+    assertEquals(countRows(stmt.executeQuery("select * from people order by id asc limit 50 offset 10")), 3)
+    stmt.setMaxRows(0)
+    assertEquals(countRows(stmt.executeQuery("select * from people order by id asc limit 50 offset 10")), 50)
+  }
+
   test("getMaxRows returns the configured value") {
     val stmt = connection.createStatement()
     assertEquals(stmt.getMaxRows, 0)
