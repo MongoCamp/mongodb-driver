@@ -37,17 +37,10 @@ object BsonConverter {
       val newKey   = newKeyFromRelation(key)
       val relation = relationKey(key)
 
-      if (document.contains(relation) && documentValueOption(document, relation).isDefined) {
-        val value = documentValueOption(document, relation).get
-        value match {
-          case document: Document =>
-            documentValueOption(document, newKey)
-          case _ =>
-            None
-        }
-      }
-      else {
-        None
+      val relationValue = if (document.contains(relation)) documentValueOption(document, relation) else None
+      relationValue match {
+        case Some(related: Document) => documentValueOption(related, newKey)
+        case _                       => None
       }
     }
     else if (document.contains(key)) {
@@ -58,53 +51,48 @@ object BsonConverter {
     }
   }
 
+  /** Sets a (possibly nested, dot separated) key on a copy of the document. Existing BSON types are preserved, missing parent
+    * documents are created. If a parent key exists but is not a document an [[IllegalArgumentException]] is thrown, so no data
+    * is silently dropped. The input document is never modified.
+    */
   def updateDocumentValue(document: Document, key: String, value: Any): Document = {
-    val doc    = org.mongodb.scala.bson.collection.mutable.Document(document.toJson())
-    val result = updateDocumentValueInternal(doc, key, value)
-    Document(result.toJson())
+    val copy = document.toBsonDocument.clone()
+    updateBsonDocument(copy, key, detach(toBson(value)))
+    Document(copy)
   }
 
-  private def updateDocumentValueInternal(
-    document: org.mongodb.scala.bson.collection.mutable.Document,
-    key: String,
-    value: Any,
-    root: Option[org.mongodb.scala.bson.collection.mutable.Document] = None
-  ): org.mongodb.scala.bson.collection.mutable.Document =
+  // documents and arrays handed in by the caller are copied, so later changes on the caller's side do not reach the result
+  private def detach(value: BsonValue): BsonValue =
+    value match {
+      case d: org.bson.BsonDocument => d.clone()
+      case a: org.bson.BsonArray    => a.clone()
+      case other                    => other
+    }
+
+  private def updateBsonDocument(document: org.bson.BsonDocument, key: String, value: BsonValue): Unit =
     if (hasRelation(key)) {
-      val newKey   = newKeyFromRelation(key)
       val relation = relationKey(key)
-
-      var relatedDocument = Document()
-      val relationValue   = documentValueOption(Document(document.toJson()), relation)
-      if (relationValue.isDefined) {
-        val value = relationValue.get
-        value match {
-          case document: Document =>
-            relatedDocument = document
-          case _ =>
+      val newKey   = newKeyFromRelation(key)
+      val child =
+        if (document.containsKey(relation)) {
+          val existing = document.get(relation)
+          if (!existing.isDocument) {
+            throw new IllegalArgumentException(s"Cannot set '$key': '$relation' exists and is not a document (${existing.getBsonType})")
+          }
+          existing.asDocument()
         }
-      }
-      val mutableDoc = org.mongodb.scala.bson.collection.mutable.Document.apply(relatedDocument.toJson())
-      document.put(relation, mutableDoc)
-      if (root.isEmpty) {
-        updateDocumentValueInternal(mutableDoc, newKey, value, Some(document))
-      }
-      else {
-        updateDocumentValueInternal(mutableDoc, newKey, value, root)
-      }
-
+        else {
+          val created = new org.bson.BsonDocument()
+          document.put(relation, created)
+          created
+        }
+      updateBsonDocument(child, newKey, value)
     }
     else {
-      document.put(key, toBson(value))
-      if (root.isEmpty) {
-        document
-      }
-      else {
-        root.get
-      }
+      document.put(key, value)
     }
 
-  var converterPlugin: AbstractConverterPlugin = new BaseConverterPlugin()
+  @volatile var converterPlugin: AbstractConverterPlugin = new BaseConverterPlugin()
 
   def toBson(value: Any): BsonValue =
     value match {
@@ -141,6 +129,15 @@ object BsonConverter {
       case v @ (_: org.joda.time.LocalTime | _: org.joda.time.Period | _: org.joda.time.DateTimeZone | _: org.joda.time.YearMonth |
           _: org.joda.time.MonthDay) =>
         BsonString(v.toString)
+      case t: Throwable =>
+        // reflective conversion of JDK internals fails on modern JVMs, so only keep the readable parts
+        val message: BsonValue = Option(t.getMessage).map(m => BsonString(m): BsonValue).getOrElse(BsonNull())
+        // an exception read back from the sync log keeps the class name it was stored with
+        val className = t match {
+          case stored: HasStoredClassName => stored.className.getOrElse(t.getClass.getName)
+          case _                                                             => t.getClass.getName
+        }
+        BsonDocument("message" -> message, "className" -> BsonString(className))
       case oid: ObjectId            => BsonObjectId(oid)
       case b: Byte                  => BsonInt32(b.toInt)
       case s: Short                 => BsonInt32(s.toInt)

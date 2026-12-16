@@ -1,16 +1,18 @@
 # Database
 
-Database Connection can be done using MongConfig.
+Database connections are configured with a [MongoConfig](config.md).
 
-DatabaseProvider Instance contains setup for registries and databases.
+A `DatabaseProvider` instance holds the `MongoClient`, databases and collections.
 
-Database provider will ues database by name from MongoConfig by default.
-Multiple databases access is supported on the same client is supported. For different MongoDBs you have to use different providers.
+The database provider uses the database named in the `MongoConfig` by default.
+Access to multiple databases is supported on the same client. For different MongoDB servers you have to use different providers.
+
+For synchronizing data between two MongoDB servers see the [Sync documentation](../sync.md).
 
 ## DatabaseProvider
-DatabaseProvider is the central repository for MongoClient, registries, databases and collections.
+DatabaseProvider is the central repository for the MongoClient, databases and collections.
 
-Every [Mongo DAO](../mongo-dao/index.md) / [GridFs DAO](../gridfs-dao/index.md) Instance needs this class.
+Every [Mongo DAO](../mongo-dao/index.md) / [GridFs DAO](../gridfs-dao/index.md) instance needs this class.
 
 ```scala
 val provider: DatabaseProvider = DatabaseProvider(MongoConfig.fromPath())
@@ -20,3 +22,7 @@ val database: MongoDatabase = provider.database()
 // Infos for all collections in the default database
 val collectionInfos: List[CollectionInfo] = provider.collectionInfos()
 ```
+
+## Index information
+Reading index information (`indexList()`, `indexForName()`, `hasIndexForField()`) throws an exception, for example a `TimeoutException`, if the indexes cannot be read.
+An empty list or `false` is only returned if the collection really has no matching index. Wrap the call in `Try` if you need a fallback.

@@ -26,9 +26,9 @@ case class User(id: Long, name: String, loginId: String)
 case class Login(id: String, email: String, password: String)
 case class Friend(id: Long, name: String, userId: Long)
 
-object UserDAO extends MongoDAO[User](database, "user")
-object LoginDAO extends MongoDAO[Login](database, "login")
-object FriendDAO extends MongoDAO[Friend](database, "friend")
+object UserDAO extends MongoDAO[User](provider, "user")
+object LoginDAO extends MongoDAO[Login](provider, "login")
+object FriendDAO extends MongoDAO[Friend](provider, "friend")
 ```
 
 For relationship setup we create two Relationships in the UserDAO.
@@ -46,4 +46,17 @@ We extend the User case class with the Relations trait and add relation specific
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/relation/RelationDemoDatabase.scala#user_class
 
+## Caching
 
+Caching is opt-in: relationships with `useCache = true` cache related records in `RelationCache`. The default cache (`BoundedTtlRelationCache`) is backed by Caffeine, thread-safe and bounded by size and TTL (1000 entries, 5 minutes after write); use `removeFromCache` on a relationship or `RelationCache.removeCachedValue` to invalidate entries. The cache implementation can be exchanged by assigning
+your own implementation of the `RelationCaching` trait (`addCachedValue`, `getCachedValue`, `hasCachedValue`, `removeCachedValue`).
+
+```scala
+import dev.mongocamp.driver.mongodb.relation.{ RelationCache, RelationCaching }
+
+class MyRelationCache extends RelationCaching {
+  // implement the four cache methods
+}
+
+RelationCache.relationCaching = new MyRelationCache
+```

@@ -41,6 +41,37 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getString("name"), "test_name")
   }
 
+  test("getString() throws SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    intercept[SQLException](resultSet.getString("does_not_exist"))
+  }
+
+  test("label based getters throw SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val label = "does_not_exist"
+    intercept[SQLException](resultSet.getBoolean(label))
+    intercept[SQLException](resultSet.getByte(label))
+    intercept[SQLException](resultSet.getShort(label))
+    intercept[SQLException](resultSet.getInt(label))
+    intercept[SQLException](resultSet.getLong(label))
+    intercept[SQLException](resultSet.getFloat(label))
+    intercept[SQLException](resultSet.getDouble(label))
+    intercept[SQLException](resultSet.getObject(label))
+    intercept[SQLException](resultSet.getTimestamp(label))
+    intercept[SQLException](resultSet.getDate(label))
+    intercept[SQLException](resultSet.getTime(label))
+    intercept[SQLException](resultSet.getBytes(label))
+  }
+
+  test("getString() returns null for a known column missing in the current row") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getString("date"), null)
+  }
+
   test("getBoolean() should return the correct value") {
     val resultSet = initializeResultSet()
     resultSet.next()
@@ -319,6 +350,11 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.findColumn("id"), 1)
   }
 
+  test("findColumn() throws SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    intercept[SQLException](resultSet.findColumn("does_not_exist"))
+  }
+
   test("getWarnings() should return null") {
     val resultSet = initializeResultSet()
     assert(resultSet.getWarnings == null)
@@ -451,12 +487,42 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("null values for not implemented get methods") {
     val resultSet = initializeResultSet()
-    assertEquals(resultSet.getAsciiStream(1), null)
     assertEquals(resultSet.getUnicodeStream(1), null)
     assertEquals(resultSet.getBinaryStream(1), null)
-    assertEquals(resultSet.getAsciiStream("id"), null)
     assertEquals(resultSet.getUnicodeStream("id"), null)
     assertEquals(resultSet.getBinaryStream("id"), null)
+  }
+
+  test("text readers throw for an unknown column and read the value of a known one") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.next())
+    intercept[SQLException](resultSet.getCharacterStream("does_not_exist"))
+    intercept[SQLException](resultSet.getAsciiStream("does_not_exist"))
+    intercept[SQLException](resultSet.getNString("does_not_exist"))
+    intercept[SQLException](resultSet.getClob("does_not_exist"))
+    assertEquals(scala.io.Source.fromString("").mkString + { val r = resultSet.getCharacterStream("name"); val sb = new StringBuilder; var c = r.read(); while (c != -1) { sb.append(c.toChar); c = r.read() }; sb.toString }, "test_name")
+    assertEquals(new String(resultSet.getAsciiStream("name").readAllBytes()), "test_name")
+    assertEquals(resultSet.getNString("name"), "test_name")
+    assertEquals(resultSet.getNString(2), "test_name")
+    assertEquals(resultSet.getClob("name").getSubString(1, 9), "test_name")
+    assertEquals(resultSet.getClob(2).length(), 9L)
+  }
+
+  test("text readers return null for a null value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getCharacterStream("date"), null)
+    assertEquals(resultSet.getAsciiStream("date"), null)
+    assertEquals(resultSet.getNString("date"), null)
+    assertEquals(resultSet.getClob("date"), null)
+  }
+
+  test("closing a result set twice is a no-op") {
+    val resultSet = initializeResultSet()
+    resultSet.close()
+    resultSet.close()
+    assert(resultSet.isClosed)
   }
 
 }

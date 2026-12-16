@@ -43,9 +43,7 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
     fieldName: String,
     maxWait: Duration = DefaultMaxWaitDuration
   ): Boolean = {
-    convertIndexDocumentsToMongoIndexList(listIndexesObservable, maxWait).exists(
-      index => index.fields.contains(fieldName)
-    )
+    hasIndexForFieldInDocuments(listIndexesObservable.resultList(maxWait), fieldName)
   }
 
   def convertIndexDocumentsToMongoIndexList(listIndexesObservable: ListIndexesObservable[Map[String, Any]], maxWait: Int): List[MongoIndex] = {
@@ -55,36 +53,32 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
   def convertIndexDocumentsToMongoIndexList(
     listIndexesObservable: ListIndexesObservable[Map[String, Any]],
     maxWait: Duration = DefaultMaxWaitDuration
-  ): List[MongoIndex] = {
-    var result = List[MongoIndex]()
-    try
-      result = listIndexesObservable
-        .resultList(maxWait)
-        .map(
-          indexOptions =>
-            MongoIndex(
-              indexOptions("name").toString,
-              if (indexOptions.contains("textIndexVersion"))
-                indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, _]].keys.toList
-              else
-                indexOptions.getOrElse("key", Map).asInstanceOf[Map[String, _]].keys.toList,
-              indexOptions.getOrElse("unique", indexOptions("name").toString.equalsIgnoreCase("_id_")).asInstanceOf[Boolean],
-              indexOptions.getOrElse("v", -1).asInstanceOf[Int],
-              indexOptions.getOrElse("ns", "").toString,
-              indexOptions.getOrElse("key", Map).asInstanceOf[Map[String, _]],
-              indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, _]],
-              indexOptions.contains("expireAfterSeconds"),
-              indexOptions.getOrElse("expireAfterSeconds", -1).toString.toLong,
-              indexOptions.contains("textIndexVersion"),
-              new Date(),
-              indexOptions
-            )
-        )
-    catch {
-      case e: Exception => logger.error(e.getMessage, e)
-    }
+  ): List[MongoIndex] = convertIndexDocuments(listIndexesObservable.resultList(maxWait))
 
-    result
+  private[database] def hasIndexForFieldInDocuments(docs: => Seq[Map[String, Any]], fieldName: String): Boolean =
+    convertIndexDocuments(docs).exists(_.fields.contains(fieldName))
+
+  private[database] def convertIndexDocuments(docs: => Seq[Map[String, Any]]): List[MongoIndex] = {
+    docs.map(
+      indexOptions =>
+        MongoIndex(
+          indexOptions("name").toString,
+          if (indexOptions.contains("textIndexVersion"))
+            indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, _]].keys.toList
+          else
+            indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, _]].keys.toList,
+          indexOptions.getOrElse("unique", indexOptions("name").toString.equalsIgnoreCase("_id_")).asInstanceOf[Boolean],
+          indexOptions.getOrElse("v", -1).asInstanceOf[Int],
+          indexOptions.getOrElse("ns", "").toString,
+          indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, _]],
+          indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, _]],
+          indexOptions.contains("expireAfterSeconds"),
+          indexOptions.getOrElse("expireAfterSeconds", -1).toString.toLong,
+          indexOptions.contains("textIndexVersion"),
+          new Date(),
+          indexOptions
+        )
+    ).toList
   }
 
 }

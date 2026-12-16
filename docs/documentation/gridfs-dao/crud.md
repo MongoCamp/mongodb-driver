@@ -1,8 +1,10 @@
 # CRUD Functions
 
+The functions return `Observable`s of the MongoDB Scala driver. The examples use `.result()`, `.resultList()` and `.resultOption()` from `import dev.mongocamp.driver.mongodb._` to wait for the result.
+
 ## Create
 
-You need a filename, an input stream and some kind of metadata.
+You need a filename, a source of data and some kind of metadata.
 
 Possible Metadata types:
 
@@ -10,28 +12,105 @@ Possible Metadata types:
 * Map
 * Scala Case Class
 
-Return Observable of ObjectId.
+The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file and defaults to 256 KiB (`1024 * 256` bytes).
+
+### From a file
+
+```scala
+def uploadFile(fileName: String, file: better.files.File, metadata: AnyRef = Document(), chunkSizeBytes: Int): Observable[ObjectId]
+```
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-upload{scala}
+
+### From an InputStream
+
+```scala
+def insertOne(fileName: String, stream: java.io.InputStream, metadata: AnyRef = Document(), chunkSizeBytes: Int): Observable[ObjectId]
+```
 
 ```scala
 ImageFilesDAO.insertOne(filename, stream, metadata)
 ```
 
-## Update
-::: warning Official_MongoDB_Documentation
-Do not use GridFS if you need to update the content of the entire file atomically. As an alternative you can store multiple versions of each file and specify the current version of the file in the metadata. You can update the metadata field that indicates “latest” status in an atomic update after uploading the new version of the file, and later remove previous versions if needed.Do not use GridFS if you need to update the content of the entire file atomically. As an alternative you can store multiple versions of each file and specify the current version of the file in the metadata. You can update the metadata field that indicates “latest” status in an atomic update after uploading the new version of the file, and later remove previous versions if needed.
-:::
-
-## Delete
-GridFSFile will be deleted by a given ObjectID.
-
-With implicit conversion you can use for OID Parameter:
-
-* ObjectID
-* GridFSFile
-* String
+### From an Observable
 
 ```scala
-import dev.mongocamp.driver.mongodb._
+def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int): Observable[ObjectId]
+```
 
-ImageFilesDAO.deleteOne(oid)
+## Find
+
+The find functions return a `GridFSFindObservable`.
+
+```scala
+def find(filter: Bson = Document(), sort: Bson = Document(), limit: Int): GridFSFindObservable
+def find(key: String, value: Any): GridFSFindObservable
+def findById(oid: ObjectId): GridFSFindObservable
+def findByMetadataValue(key: String, value: Any): GridFSFindObservable
+```
+
+The optional `limit` restricts the number of returned files, `0` (default) means no limit. `findByMetadataValue` prefixes the key with `metadata.` if it does not start with `metadata`.
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-find{scala}
+
+The conversion of a `GridFSFindObservable` to a `List[GridFSFile]` by assignment is only available with the opt-in `MongoImplicits`; without it use `.resultList()`.
+
+## Download
+
+```scala
+def download(oid: ObjectId): GridFSDownloadObservable
+def download(id: ObjectId, file: better.files.File): GridFSStreamObserver
+def download(oid: ObjectId, outputStream: java.io.OutputStream): GridFSStreamObserver
+def downloadFileResult(id: ObjectId, file: better.files.File): Long
+def downloadFileResult(id: ObjectId, file: better.files.File, maxWait: Duration): Long
+def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream): Long
+def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration): Long
+```
+
+`downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes. They wait at most `maxWait` (the variants without `maxWait` use the configured `maxWait`, 10 seconds). Stream errors (for example a failing `OutputStream`) are thrown as an exception and a download that does not finish in time throws a `TimeoutException`. On a timeout (or when the waiting thread is interrupted) the download is cancelled: no further write is admitted and the stream is closed, so the content is incomplete. A write that is already running is not interrupted, the stream is closed right after it. The `GridFSStreamObserver` returned by `download(...)` can be cancelled the same way with `cancel()`.
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-download{scala}
+
+## Update
+
+For file content there is no update. Metadata can be changed, see [Metadata](./metadata.md).
+
+::: warning Official_MongoDB_Documentation
+Do not use GridFS if you need to update the content of the entire file atomically. As an alternative you can store multiple versions of each file and specify the current version of the file in the metadata. You can update the metadata field that indicates “latest” status in an atomic update after uploading the new version of the file, and later remove previous versions if needed.
+:::
+
+### Rename
+
+```scala
+def renameFile(id: ObjectId, newFilename: String): Observable[Unit]
+def renameFile(file: GridFSFile, newFilename: String): Observable[Unit]
+```
+
+## Delete
+
+A file is deleted by its `ObjectId`.
+
+```scala
+def deleteOne(id: ObjectId): Observable[Unit]
+```
+
+A `String` id is converted to an `ObjectId` by the implicit from `import dev.mongocamp.driver.mongodb._`. A `GridFSFile` can be passed where an `ObjectId` is expected only with the opt-in `MongoImplicits`.
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/gridfs/GridFsExamplesSuite.scala#gridfs-rename-delete{scala}
+
+## Bucket configuration
+
+Read only accessors:
+
+* `bucketName: String`
+* `chunkSizeBytes: Int`
+* `readConcern`, `writeConcern`, `readPreference`
+
+Configuration functions return `Unit`. The settings add up: every call keeps the settings of the earlier calls and changes only its own one. The DAO resolves its bucket from the current database of the `DatabaseProvider` on every use, so it keeps working after `closeClient()` and keeps its settings.
+
+```scala
+ImageFilesDAO.withReadConcern(readConcern: ReadConcern)
+ImageFilesDAO.withWriteConcern(writeConcern: WriteConcern)
+ImageFilesDAO.withChunkSizeBytes(chunkSizeBytes: Int)
+ImageFilesDAO.withReadPreference(readPreference: ReadPreference)
 ```

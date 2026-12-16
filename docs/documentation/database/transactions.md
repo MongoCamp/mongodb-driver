@@ -20,6 +20,11 @@ def withTransaction[T](block: ClientSession => T): T
 * **Aborts** the transaction (rolls back) if `block` throws any exception — the exception is re-thrown.
 * Always closes the session in a `finally` block.
 
+### Error behavior
+
+* If `commitTransaction` fails, that error is thrown unchanged. No abort is attempted, because the driver does not allow `abortTransaction` after a commit attempt.
+* If `block` throws, the transaction is aborted and the original exception is re-thrown. An error raised by the abort itself is attached to it and available via `getSuppressed`.
+
 ### Example — commit
 
 ```scala

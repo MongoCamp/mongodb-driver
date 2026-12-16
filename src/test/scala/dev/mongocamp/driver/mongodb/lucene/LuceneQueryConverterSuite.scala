@@ -2,6 +2,10 @@ package dev.mongocamp.driver.mongodb.lucene
 
 import dev.mongocamp.driver.mongodb._
 import java.util.TimeZone
+import org.apache.lucene.index.Term
+import org.apache.lucene.search.BooleanClause
+import org.apache.lucene.search.BooleanQuery
+import org.apache.lucene.search.TermQuery
 import org.bson.BsonDocument
 import org.mongodb.scala.bson.conversions.Bson
 
@@ -138,6 +142,86 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("code:20141319T224427", """{"code": {"$eq": "20141319T224427"}}""")
   }
 
+  test("field names starting with $ are rejected") {
+    intercept[IllegalArgumentException](toJson("$comment:x", "name"))
+    intercept[IllegalArgumentException](toJson("-$comment:x", "name"))
+    intercept[IllegalArgumentException](toJson("x", "$where"))
+  }
+
+  test("operator-like field in range/prefix/wildcard/phrase queries is rejected") {
+    intercept[IllegalArgumentException](toJson("$where:a*"))
+    intercept[IllegalArgumentException](toJson("$where:*a"))
+    intercept[IllegalArgumentException](toJson("-$where:a*"))
+    intercept[IllegalArgumentException](toJson("$expr:[1 TO 2]"))
+    intercept[IllegalArgumentException](toJson("-$expr:[1 TO 2]"))
+    intercept[IllegalArgumentException](toJson("$x:\"a b\""))
+  }
+
+  test("a dollar sign in a dotted path segment is rejected") {
+    intercept[IllegalArgumentException](toJson("a.$where:x"))
+    intercept[IllegalArgumentException](toJson("$a.b:x"))
+    intercept[IllegalArgumentException](toJson("a.$expr:[1 TO 2]"))
+  }
+
+  test("operator-like field in fuzzy, regexp and boosted queries is rejected") {
+    intercept[IllegalArgumentException](toJson("$where:x~"))
+    intercept[IllegalArgumentException](toJson("$where:/x/"))
+    intercept[IllegalArgumentException](toJson("$where:x^2"))
+  }
+
+  test("a FILTER clause is converted like a MUST clause") {
+    def convert(occur: BooleanClause.Occur): org.bson.BsonDocument = {
+      val query = new BooleanQuery.Builder()
+        .add(new TermQuery(new Term("a", "x")), occur)
+        .add(new TermQuery(new Term("b", "y")), BooleanClause.Occur.MUST)
+        .build()
+      val bson: Bson = LuceneQueryConverter.toDocument(query)
+      bson.toBsonDocument
+    }
+    assertEquals(convert(BooleanClause.Occur.FILTER), convert(BooleanClause.Occur.MUST))
+  }
+
+  test("boosted queries are converted like the wrapped query") {
+    assertQuery("name:John^2", """{"name": {"$eq": "John"}}""")
+    assertQuery("(name:John name:Jane)^2", """{"$or": [{"name": {"$eq": "John"}}, {"name": {"$eq": "Jane"}}]}""")
+    assertQuery("+name:John +(age:5 age:6)^3", """{"$and": [{"name": {"$eq": "John"}}, {"$or": [{"age": {"$eq": 5}}, {"age": {"$eq": 6}}]}]}""")
+  }
+
+  test("query types without a conversion are rejected instead of matching everything") {
+    val fuzzy = intercept[IllegalArgumentException](toJson("name:John~"))
+    assert(fuzzy.getMessage.contains("FuzzyQuery"), fuzzy.getMessage)
+    val regexp = intercept[IllegalArgumentException](toJson("name:/jo.n/"))
+    assert(regexp.getMessage.contains("RegexpQuery"), regexp.getMessage)
+    val boosted = intercept[IllegalArgumentException](toJson("name:John~^2"))
+    assert(boosted.getMessage.contains("FuzzyQuery"), boosted.getMessage)
+    intercept[IllegalArgumentException](toJson("name:x AND name:y~"))
+  }
+
+  test("match all query is converted to an empty filter") {
+    assertQuery("*:*", "{}")
+  }
+
+  test("invalid field name message uses the same format as the Filter validation") {
+    val lucene = intercept[IllegalArgumentException](toJson("$where:x"))
+    assert(lucene.getMessage.startsWith("Invalid field name: '$where'"), lucene.getMessage)
+    val filter = intercept[IllegalArgumentException](Filter.validateFieldName("$where"))
+    assertEquals(filter.getMessage, "Invalid field name: '$where'")
+  }
+
+  test("empty field names and empty path segments are rejected") {
+    intercept[IllegalArgumentException](toJson("x", ""))
+    intercept[IllegalArgumentException](toJson("a..b:x"))
+    intercept[IllegalArgumentException](toJson("a.:x"))
+  }
+
+  test("dotted field names are still accepted") {
+    assertQuery("address.city:Berlin", """{"address.city": {"$eq": "Berlin"}}""")
+  }
+
+  test("non numeric values fall back to string") {
+    assertQuery("name:abc", """{"name": {"$eq": "abc"}}""")
+  }
+
   test("open ranges") {
     assertQuery("n:[5 TO *]", """{"n": {"$gte": 5}}""")
     assertQuery("n:[* TO 5]", """{"n": {"$lte": 5}}""")
@@ -175,12 +259,14 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("-n:*", """{"$and": [{"n": {"$exists": false}}]}""")
   }
 
-  test("match all documents") {
-    assertQuery("*:*", """{}""")
+  test("operator-like field in exists queries is rejected") {
+    intercept[IllegalArgumentException](toJson("_exists_:$where"))
+    intercept[IllegalArgumentException](toJson("$where:*"))
+    intercept[IllegalArgumentException](toJson("a.$expr:[* TO *]"))
   }
 
   test("unsupported queries throw IllegalArgumentException") {
-    List("name:foo~", "name:foo^2").foreach(
+    List("name:foo~", "name:foo~^2").foreach(
       query => intercept[IllegalArgumentException](toJson(query))
     )
   }

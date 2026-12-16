@@ -5,12 +5,58 @@ The JDBC driver is a way to use the SQL queries in your application and run them
 ## Usage
 
 ### Register Driver
-In some environments you have to register the driver manually. This is the case for example in the tests. 
+The driver is registered automatically through the Java `ServiceLoader` (`META-INF/services/java.sql.Driver`). In some environments you have to register the driver manually. This is the case for example in the tests. `DriverManager` discovers drivers with the `ServiceLoader` of the system class loader, and `getConnection` only returns a driver that the calling class's class loader can also load (the same driver class). Under sbt (layered class loaders) and in containers with isolated class loaders the driver is not visible through the system class loader, so `DriverManager.getConnection` fails with "No suitable driver"; call `DriverManager.registerDriver(new MongoJdbcDriver())` from your own code in that case. This is a class loader effect, not a defect of the service registration.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/jdbc/BaseJdbcSuite.scala#register-driver
 
 After the driver is registered you can use the driver like a normal [JDBC driver](https://www.baeldung.com/java-jdbc).
 
+### Connection URL
+
+The URL has the format `jdbc:mongodb://[username:password@]host1[:port1][,host2[:port2],...[,hostN[:portN]]][/[database][?options]]`. The schemes `mongodb://` and `mongodb+srv://` are accepted, with or without the `jdbc:` prefix.
+
+### Driver properties
+
+Additional settings are passed as `java.util.Properties`.
+
+| Property | Description | Default |
+|---|---|---|
+| `user` | user name | |
+| `password` | password | |
+| `auth_database` | database used for authentication | `admin` |
+| `appName` | application name sent to the server (URL option `appName` wins) | `mongocampdb-app` |
+| `database` | database to use | `admin` |
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/jdbc/JdbcPropertiesSuite.scala#jdbc-properties
+
+### Liquibase
+
+The driver can be used to migrate your database with Liquibase, see `LiquibaseJdbcSuite` in the tests of the repository for an example.
+
 :::tip
 The most default sql statements are supported, but because the difference between MongoDb and SQL the driver can't support SQL statements with subselects. 
 :::
+
+### Connection URL
+The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, so its options are applied: `tls`, `authSource`, `replicaSet`, timeouts such as `serverSelectionTimeoutMS`, credentials in the URL (`jdbc:mongodb://user:password@host:27017/db`) and `mongodb+srv://` hosts. The `user` and `password` properties (both required) are only used when the URL contains no credentials. For those credentials the authentication database is the URL option `authSource`, then the `auth_database` property, then `admin`. Without pool options in the URL the library defaults apply (max pool size 50, max idle time 60s); the `appName` URL option wins over the `appName` property (default `mongocampdb-app`).
+
+### Error behavior
+`execute` and `executeQuery` throw a `java.sql.SQLException` when the SQL cannot be parsed, is not supported, or fails on execution (including `null` SQL), instead of returning `false` or an empty result set. Unsupported statements (for example `CREATE VIEW`, also when issued by a Liquibase changelog) now fail with a `SQLException` instead of being silently ignored.
+
+### Closing
+`close()` is idempotent on connections, statements and result sets, so calling it again on a closed object does nothing. Most other methods of a closed object throw a `java.sql.SQLException`, except a few plain getters and setters: `getFetchSize` and `isReadOnly` still return their value, and `getQueryTimeout` / `setQueryTimeout` keep working on a closed statement.
+
+### Reading columns
+The label based getters of `ResultSet` (`getString`, `getInt`, `getBoolean`, `getObject`, `getTimestamp`, `getNString`, `getClob`, `getCharacterStream`, `getAsciiStream`, ...) throw a `java.sql.SQLException` for a column that is not part of the result. A column that exists in the result but is missing in the current row (documents of a collection do not all have the same fields) returns `null`. `getNString`, `getClob`, `getCharacterStream` and `getAsciiStream` read the value as text (`getAsciiStream` as US-ASCII); the `getNCharacterStream`, `getNClob`, `getBinaryStream` and `getUnicodeStream` getters are not supported (the last two return `null`). `findColumn` throws a `java.sql.SQLException` for an unknown label as well, instead of returning `0`.
+
+### Unsupported parameter and batch methods
+`setNString`, `setCharacterStream`, `setNCharacterStream`, `setClob` and `setNClob` bind the text like `setString` (readers are read completely, or up to the given length). Parameter types without a SQL representation (`setBlob`, `setBinaryStream`, `setAsciiStream`, `setUnicodeStream`, `setRef`, `setRowId`, `setSQLXML`, `setArray`) and the batch methods `addBatch` and `executeBatch` throw a `java.sql.SQLFeatureNotSupportedException` instead of silently doing nothing. `execute(sql)` makes its result available through `getResultSet`.
+
+### Metadata, URL and client info
+`DatabaseMetaData` methods that read from the server (`getTables`, `getColumns`, `getSchemas`, `getPrimaryKeys`, `getIndexInfo`) throw a `java.sql.SQLException` (with the original exception as cause) when the server cannot be reached or the call fails. `DatabaseMetaData.getURL` returns the URL the connection was created with, without the `jdbc:` prefix and without user name, password and credential bearing options (`authMechanismProperties` and every option whose name contains `password`, `secret` or `token`). `Connection.setClientInfo("ApplicationName", ...)` only changes the value returned by `getClientInfo`; the application name sent to the server is the one from the URL (`appName=...`) or the connection properties, so set it there.
+
+### Result size
+`setMaxRows(n)` is supported and limits the rows of all following queries of the statement (`0` means unlimited; an explicit smaller SQL `LIMIT` still wins). `setFetchSize` only stores the value, the driver does not stream: result sets are always held completely in memory, so use `setMaxRows` or `LIMIT` for large collections.
+
+### Prepared Statements
+Parameters set with `setString` or `setObject(String)` are escaped as SQL string literals (a single quote is written as two single quotes), so a value can never end the literal and change the statement. A `?` inside a string literal, a quoted identifier or a comment (`--`, `/* */`) is not treated as a placeholder, and a `?` inside a bound value is not substituted again. Backtick quoted identifiers are skipped too, square bracket quoting is not (a `?` inside `[...]` is a placeholder, so array literals can contain parameters). A string value that contains a backslash directly followed by a single quote (`\'`) cannot be bound: the SQL parser reads it as an escape and rejects the statement with a `SQLException`. `setObject` with an `Iterable` or `Array[Byte]` renders the value as JSON text; an `Iterable` whose JSON contains an escaped double quote (a `"` inside a string element or key) is rejected with a `java.sql.SQLException`, because the quote would end a double-quoted identifier in the SQL text.

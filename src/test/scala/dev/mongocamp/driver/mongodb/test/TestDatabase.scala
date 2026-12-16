@@ -39,6 +39,8 @@ object TestDatabase extends LazyLogging {
 
   object ImportUrlTestDAO extends MongoDAO[Document](provider, "import-url-test")
 
+  // #region gridfs-dao
   object ImageFilesDAO extends GridFSDAO(provider, "images")
+  // #endregion gridfs-dao
 
 }
