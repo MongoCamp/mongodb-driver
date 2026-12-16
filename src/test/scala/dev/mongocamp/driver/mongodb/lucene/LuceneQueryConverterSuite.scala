@@ -165,6 +165,26 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     intercept[IllegalArgumentException](toJson("$where:x^2"))
   }
 
+  test("boosted queries are converted like the wrapped query") {
+    assertQuery("name:John^2", """{"name": {"$eq": "John"}}""")
+    assertQuery("(name:John name:Jane)^2", """{"$or": [{"name": {"$eq": "John"}}, {"name": {"$eq": "Jane"}}]}""")
+    assertQuery("+name:John +(age:5 age:6)^3", """{"$and": [{"name": {"$eq": "John"}}, {"$or": [{"age": {"$eq": 5}}, {"age": {"$eq": 6}}]}]}""")
+  }
+
+  test("query types without a conversion are rejected instead of matching everything") {
+    val fuzzy = intercept[IllegalArgumentException](toJson("name:John~"))
+    assert(fuzzy.getMessage.contains("FuzzyQuery"), fuzzy.getMessage)
+    val regexp = intercept[IllegalArgumentException](toJson("name:/jo.n/"))
+    assert(regexp.getMessage.contains("RegexpQuery"), regexp.getMessage)
+    val boosted = intercept[IllegalArgumentException](toJson("name:John~^2"))
+    assert(boosted.getMessage.contains("FuzzyQuery"), boosted.getMessage)
+    intercept[IllegalArgumentException](toJson("name:x AND name:y~"))
+  }
+
+  test("match all query is converted to an empty filter") {
+    assertQuery("*:*", "{}")
+  }
+
   test("empty field names and empty path segments are rejected") {
     intercept[IllegalArgumentException](toJson("x", ""))
     intercept[IllegalArgumentException](toJson("a..b:x"))
