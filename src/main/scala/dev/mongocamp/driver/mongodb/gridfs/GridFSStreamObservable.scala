@@ -17,6 +17,18 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
   val isPublishing = new AtomicBoolean(false)
   private val activeSubscriptions = new AtomicInteger(0)
 
+  // counter and flag change together, so isPublishing never reflects an outdated count
+  private def adjustSubscriptions(delta: Int): Unit = synchronized {
+    isPublishing.set(activeSubscriptions.addAndGet(delta) > 0)
+  }
+
+  /** Same as the generated copy, but a lazy observable stays lazy: when the stream is not replaced, the copy opens its own stream per subscription as well. */
+  def copy(inputStream: InputStream = this.inputStream, bufferSize: Int = this.bufferSize): GridFSStreamObservable = {
+    val copied = new GridFSStreamObservable(inputStream, bufferSize)
+    if (inputStream eq this.inputStream) copied.openStream = openStream
+    copied
+  }
+
   @deprecated("no longer used, every emission gets its own buffer", "3.3.6")
   lazy val buffer: Array[Byte] = new Array[Byte](bufferSize)
 
@@ -31,14 +43,19 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       subscription.reject(new IllegalStateException("The input stream of this GridFSStreamObservable is already consumed, create a new observable for every upload"))
     }
     else {
-      activeSubscriptions.incrementAndGet()
-      isPublishing.set(true)
-      subscriber.onSubscribe(subscription)
+      adjustSubscriptions(1)
+      try subscriber.onSubscribe(subscription)
+      catch {
+        case t: Throwable =>
+          subscription.unsubscribe()
+          throw t
+      }
     }
   }
 
   case class GridFSSubscription(subscriber: Observer[_ >: ByteBuffer]) extends Subscription {
     private val terminated                  = new AtomicBoolean(false)
+    private val streamClosed                = new AtomicBoolean(false)
     private val demand                      = new AtomicLong(0)
     private val wip                         = new AtomicInteger(0)
     private val pendingError                = new AtomicReference[Throwable](null)
@@ -49,25 +66,27 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       val stream = openStream.map(open => open()).getOrElse(inputStream)
       opened = Some(stream)
       // cancelled while the stream was being opened: nobody else will close it
-      if (terminated.get()) {
-        try stream.close()
-        catch {
-          case e: Exception => logger.warn(e.getMessage, e)
-        }
-      }
+      if (terminated.get()) closeOnce()
       stream
     }
+
+    // terminate and a concurrent open both may try to close: the stream is closed by the first one only
+    private def closeOnce(): Unit =
+      opened.foreach {
+        stream =>
+          if (streamClosed.compareAndSet(false, true)) {
+            try stream.close()
+            catch {
+              case e: Exception => logger.warn(e.getMessage, e)
+            }
+          }
+      }
 
     // true for the one call that terminates the subscription: the stream is closed exactly once
     private def terminate(closeStream: Boolean): Boolean =
       if (terminated.compareAndSet(false, true)) {
-        if (activeSubscriptions.decrementAndGet() <= 0) isPublishing.set(false)
-        if (closeStream) {
-          try opened.foreach(_.close())
-          catch {
-            case e: Exception => logger.warn(e.getMessage, e)
-          }
-        }
+        adjustSubscriptions(-1)
+        if (closeStream) closeOnce()
         true
       }
       else false

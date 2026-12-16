@@ -229,4 +229,104 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     second.subscription.unsubscribe()
     assert(!observable.isPublishing.get())
   }
+
+  test("request(0) before the first request signals IllegalArgumentException (lazy, never opens)") {
+    var opened     = false
+    val observable = GridFSStreamObservable(() => { opened = true; new ByteArrayInputStream(bytes(16)) }, 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    observer.subscription.request(0)
+    assert(observer.error.exists(_.isInstanceOf[IllegalArgumentException]))
+    assert(!opened)
+    assert(observer.subscription.isUnsubscribed)
+    assert(!observable.isPublishing.get())
+  }
+
+  test("request(-1) before the first request signals IllegalArgumentException and closes the eager stream") {
+    val in         = new CloseTrackingInputStream(bytes(16))
+    val observable = GridFSStreamObservable(in, 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    observer.subscription.request(-1)
+    assert(observer.error.exists(_.isInstanceOf[IllegalArgumentException]))
+    assert(in.closed.get())
+    assertEquals(observer.buffers.size, 0)
+  }
+
+  test("isPublishing returns to false after complete, error and cancel") {
+    val completing = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val first      = new CollectingObserver
+    completing.subscribe(first)
+    assert(completing.isPublishing.get())
+    first.subscription.request(10)
+    assert(!completing.isPublishing.get())
+
+    val failing = GridFSStreamObservable((() => throw new java.io.IOException("boom")): () => InputStream, 8)
+    val second  = new CollectingObserver
+    failing.subscribe(second)
+    second.subscription.request(1)
+    assert(!failing.isPublishing.get())
+
+    val cancelled = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val third     = new CollectingObserver
+    cancelled.subscribe(third)
+    third.subscription.unsubscribe()
+    assert(!cancelled.isPublishing.get())
+  }
+
+  test("isPublishing is not stuck when onSubscribe throws") {
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val observer = new CollectingObserver {
+      override def onSubscribe(s: Subscription): Unit = throw new IllegalStateException("no")
+    }
+    intercept[IllegalStateException](observable.subscribe(observer))
+    assert(!observable.isPublishing.get())
+  }
+
+  test("copy keeps the lazy behaviour: every subscription of the copy opens its own stream") {
+    var opens      = 0
+    val observable = GridFSStreamObservable(() => { opens += 1; new ByteArrayInputStream(bytes(16)) }, 8)
+    val copied     = observable.copy(bufferSize = 4)
+    assertEquals(copied.bufferSize, 4)
+    val first  = new CollectingObserver
+    val second = new CollectingObserver
+    copied.subscribe(first)
+    first.subscription.request(10)
+    copied.subscribe(second)
+    second.subscription.request(10)
+    assertEquals(opens, 2)
+    assert(first.completed && second.completed)
+    assertEquals(first.buffers.size, 4)
+  }
+
+  test("copy with another stream is a plain eager observable") {
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8)
+    val copied     = observable.copy(inputStream = new ByteArrayInputStream(bytes(8)))
+    val observer   = new CollectingObserver
+    copied.subscribe(observer)
+    observer.subscription.request(10)
+    assertEquals(observer.buffers.size, 1)
+  }
+
+  test("cancel racing the open closes the stream at most once") {
+    (1 to 3000).foreach {
+      _ =>
+        val closes = new java.util.concurrent.atomic.AtomicInteger(0)
+        val in = new ByteArrayInputStream(bytes(16)) {
+          override def close(): Unit = { closes.incrementAndGet(); super.close() }
+        }
+        val observable = GridFSStreamObservable(() => in, 8)
+        val observer   = new CollectingObserver
+        observable.subscribe(observer)
+        val start = new java.util.concurrent.CountDownLatch(1)
+        val requester = new Thread(() => { start.await(); observer.subscription.request(1) })
+        val canceller = new Thread(() => { start.await(); observer.subscription.unsubscribe() })
+        requester.start()
+        canceller.start()
+        start.countDown()
+        requester.join()
+        canceller.join()
+        assert(closes.get() <= 1, "closed " + closes.get() + " times")
+    }
+  }
 }
