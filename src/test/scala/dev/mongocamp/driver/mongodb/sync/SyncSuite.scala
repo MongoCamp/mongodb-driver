@@ -5,6 +5,7 @@ import dev.mongocamp.driver.mongodb.sync.TestSync._
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase
 import dev.mongocamp.driver.mongodb._
 import munit.FunSuite
+import scala.jdk.CollectionConverters._
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.Updates.set
@@ -123,17 +124,19 @@ class SyncSuite extends FunSuite {
 
   private val BatchCollection = "sync-test-batches"
 
-  private def runBatchSync(batchSize: Int, count: Int, sizes: java.util.concurrent.ConcurrentLinkedQueue[Int]): MongoSyncResult = {
+  private def runBatchSync(
+    batchSize: Int,
+    count: Int,
+    sizes: java.util.concurrent.ConcurrentLinkedQueue[Int],
+    configure: MongoSyncOperation => Unit = _ => ()
+  ): MongoSyncResult = {
     TestSync.resetCollection(BatchCollection)
-    try {
-      val docs = (1 to count).map(i => org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "n" -> i))
-      TestSync.mongoSyncer.source.collection(BatchCollection).insertMany(docs).result()
-      MongoSyncOperation.batchListener = size => sizes.add(size)
-      MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = batchSize)
-        .excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target)
-        .head
-    }
-    finally MongoSyncOperation.batchListener = _ => ()
+    val docs = (1 to count).map(i => org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "n" -> i))
+    TestSync.mongoSyncer.source.collection(BatchCollection).insertMany(docs).result()
+    val operation = MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = batchSize)
+    operation.batchListener = size => sizes.add(size)
+    configure(operation)
+    operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
   }
 
   test("sync of more documents than one batch works and reports correct counts") {
@@ -152,7 +155,7 @@ class SyncSuite extends FunSuite {
     val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
     try {
       runBatchSync(100, 250, sizes)
-      assertEquals(sizes.toArray.toList.map(_.asInstanceOf[Int]), List(100, 100, 50))
+      assertEquals(sizes.asScala.toList, List(100, 100, 50))
     }
     finally TestSync.resetCollection(BatchCollection)
   }

@@ -45,6 +45,9 @@ case class MongoSyncOperation(
 
   require(batchSize > 0, s"batchSize must be greater than 0 but was $batchSize")
 
+  // test hook of this instance: called with the number of ids of every batch before its `$in` query is issued
+  @volatile private[sync] var batchListener: Int => Unit = _ => ()
+
   private[sync] def maxWaitDuration: Duration = Duration(MongoSyncOperation.MaxWait, SECONDS)
 
   def excecute(source: DatabaseProvider, target: DatabaseProvider): List[MongoSyncResult] =
@@ -90,7 +93,7 @@ case class MongoSyncOperation(
       documentsToSync.grouped(batchSize).foreach {
         batch =>
           val idSet: Set[ObjectId] = batch.map(doc => doc.getObjectId(idColumnName)).toSet
-          MongoSyncOperation.batchListener(idSet.size)
+          batchListener(idSet.size)
           val filtered: Seq[Document] = left.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait)
           val requests: List[WriteModel[Document]] = filtered
             .map(
@@ -117,9 +120,6 @@ object MongoSyncOperation extends ConfigHelper {
 
   val BatchSizeDefault = 1000
   val BatchSize: Int   = intConfig(configPath = "dev.mongocamp.mongodb.sync", key = "batchSize", default = BatchSizeDefault)
-
-  // test hook: called with the number of ids of every batch before its `$in` query is issued
-  @volatile private[sync] var batchListener: Int => Unit = _ => ()
 
   val SyncColumnLastSync: String   = stringConfig(configPath = "dev.mongocamp.mongodb.sync", key = "syncColumnLastSync", default = "_lastSync").get
   val SyncColumnLastUpdate: String = stringConfig(configPath = "dev.mongocamp.mongodb.sync", key = "syncColumnLastUpdate", default = "_lastUpdate").get
