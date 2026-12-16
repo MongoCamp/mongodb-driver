@@ -3,8 +3,8 @@ package dev.mongocamp.driver.mongodb.operation
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
-import scala.concurrent.duration.Duration
 import scala.annotation.nowarn
+import scala.concurrent.duration.Duration
 import scala.concurrent.duration.SECONDS
 
 class ObservableIncludesSuite extends BasePersonSuite {

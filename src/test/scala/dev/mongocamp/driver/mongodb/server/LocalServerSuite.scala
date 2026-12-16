@@ -10,18 +10,25 @@ class LocalServerSuite extends munit.FunSuite {
     finally socket.close()
   }
 
-  private def exists(path: String): Boolean = File(path).exists || File(path + ".mv.db").exists || File(path + ".trace.db").exists
+  private def h2Files(path: String): List[String] = List(path, path + ".mv.db", path + ".trace.db")
+
+  private def assertDatabaseFileExists(path: String): Unit = {
+    assert(File(path).exists, s"H2 database file $path must exist")
+  }
+
+  private def assertNoH2Files(path: String): Unit =
+    h2Files(path).foreach(file => assert(!File(file).exists, s"$file must not exist"))
 
   test("shutdown deletes the generated temporary H2 file") {
     val server = LocalServer(ServerConfig(port = freePort, backend = ServerBackend.H2, h2BackendConfig = Some(H2BackendConfig(inMemory = false))))
     val path   = server.h2FilePath
     try {
-      assert(exists(path))
+      assertDatabaseFileExists(path)
     }
     finally {
       server.shutdown()
     }
-    assert(!exists(path))
+    assertNoH2Files(path)
     server.shutdown()
   }
 
@@ -35,7 +42,7 @@ class LocalServerSuite extends munit.FunSuite {
     finally {
       server.shutdown()
     }
-    try assert(exists(path))
+    try assertDatabaseFileExists(path)
     finally dir.delete(true)
   }
 

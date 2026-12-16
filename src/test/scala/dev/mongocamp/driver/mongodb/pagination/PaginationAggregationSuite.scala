@@ -15,7 +15,12 @@ import org.mongodb.scala.model.Filters.equal
 
 class PaginationAggregationSuite extends BasePersonSuite {
 
-  val filterStage: Bson = filter(and(equal("gender", "female"), notNullFilter("balance")))
+  val filterCondition: Bson = and(equal("gender", "female"), notNullFilter("balance"))
+
+  val filterStage: Bson = filter(filterCondition)
+
+  // derived from the fixture, not hardcoded
+  lazy val filteredCount: Long = PersonDAO.count(filterCondition).result()
 
   val groupStage: Bson = group(Map("age" -> "$age"), sumField("balance"), firstField("age"))
 
@@ -31,11 +36,12 @@ class PaginationAggregationSuite extends BasePersonSuite {
     val page = pagination.paginate(1, 10)
     // #endregion aggregation-pagination
 
-    assertEquals(pagination.countResult, 98L)
+    assert(filteredCount > 10L)
+    assertEquals(pagination.countResult, filteredCount)
 
-    assertEquals(page.paginationInfo.allCount, 98L)
+    assertEquals(page.paginationInfo.allCount, filteredCount)
 
-    assertEquals(page.paginationInfo.pagesCount, 10L)
+    assertEquals(page.paginationInfo.pagesCount, (filteredCount + 9) / 10)
 
     assertEquals(page.databaseObjects.size, 10)
   }
@@ -105,15 +111,15 @@ class PaginationAggregationSuite extends BasePersonSuite {
     val pagination = MongoPaginatedAggregation(PersonDAO, List(filterStage))
     val page       = pagination.paginate(1000, 10)
     assertEquals(page.databaseObjects.size, 0)
-    assertEquals(page.paginationInfo.allCount, 98L)
-    assertEquals(pagination.countResult, 98L)
+    assertEquals(page.paginationInfo.allCount, filteredCount)
+    assertEquals(pagination.countResult, filteredCount)
   }
 
   test("countResult pipeline ends with $count and has no $facet") {
     val pipeline = MongoPaginatedAggregation(PersonDAO, List(filterStage)).countPipeline
-    val json     = pipeline.map(_.toBsonDocument.toJson)
-    assert(json.last.contains("$count"), json.last)
-    assert(!json.exists(_.contains("$facet")), json.toString)
+    val stages   = pipeline.map(_.toBsonDocument)
+    assert(stages.last.containsKey("$count"), stages.last.toJson)
+    assert(!stages.exists(_.containsKey("$facet")), stages.toString)
   }
 
   test("facet result without metadata or data yields an empty page with total 0") {
