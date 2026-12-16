@@ -83,4 +83,49 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     assertEquals(out.writes.get(), 0)
     assertEquals(out.closes.get(), 1)
   }
+
+  test("cancel from inside the write of the caller defers the close until the write returned") {
+    val closeDuringWrite = new AtomicBoolean(false)
+    val writing          = new AtomicBoolean(false)
+    val closes           = new AtomicInteger(0)
+    var observer: GridFSStreamObserver = null
+    val out = new OutputStream {
+      def write(b: Int): Unit = {
+        writing.set(true)
+        observer.cancel()
+        writing.set(false)
+      }
+      override def close(): Unit = {
+        if (writing.get()) closeDuringWrite.set(true)
+        closes.incrementAndGet()
+      }
+    }
+    observer = GridFSStreamObserver(out)
+    observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
+    assert(!closeDuringWrite.get(), "stream closed during the write that called cancel")
+    assertEquals(closes.get(), 1)
+    assertEquals(observer.resultLength.get(), -1L)
+  }
+
+  test("cancel racing a write: the stream is closed exactly once and resultLength is -1") {
+    (1 to 20000).foreach {
+      _ =>
+        val closes = new AtomicInteger(0)
+        val out = new OutputStream {
+          def write(b: Int): Unit = ()
+          override def close(): Unit = closes.incrementAndGet()
+        }
+        val observer = GridFSStreamObserver(out)
+        val start    = new CountDownLatch(1)
+        val writer   = new Thread(() => { start.await(); observer.onNext(ByteBuffer.wrap(Array[Byte](1))) })
+        val canceller = new Thread(() => { start.await(); observer.cancel() })
+        writer.start()
+        canceller.start()
+        start.countDown()
+        writer.join()
+        canceller.join()
+        assertEquals(closes.get(), 1)
+        assertEquals(observer.resultLength.get(), -1L)
+    }
+  }
 }
