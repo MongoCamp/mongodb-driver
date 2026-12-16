@@ -13,6 +13,9 @@ final class StoredSyncException(val className: Option[String], storedMessage: Op
     case _                         => false
   }
 
+  // a plain MongoSyncException must not consider itself equal to a stored one, otherwise equals is not symmetric
+  override def canEqual(other: Any): Boolean = other.isInstanceOf[StoredSyncException]
+
   override def hashCode(): Int = (className, Option(getMessage)).hashCode()
 
   override def copy(message: String = getMessage): MongoSyncException = new StoredSyncException(className, Option(message))
