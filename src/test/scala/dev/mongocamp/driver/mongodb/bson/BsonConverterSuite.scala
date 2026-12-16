@@ -254,6 +254,12 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(doc.getString("className").getValue, classOf[CustomTestException].getName)
   }
 
+  test("Throwable with a stored class name is converted with that class name") {
+    class StoredNameException(override val className: Option[String]) extends Exception("stored") with HasStoredClassName
+    assertEquals(BsonConverter.toBson(new StoredNameException(Some("a.b.Stored"))).asDocument().getString("className").getValue, "a.b.Stored")
+    assertEquals(BsonConverter.toBson(new StoredNameException(None)).asDocument().getString("className").getValue, classOf[StoredNameException].getName)
+  }
+
   test("Throwable without message is converted to null message") {
     val doc = BsonConverter.toBson(new RuntimeException()).asDocument()
     assert(doc.get("message").isNull)

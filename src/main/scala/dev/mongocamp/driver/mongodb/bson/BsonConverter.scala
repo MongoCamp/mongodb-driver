@@ -134,7 +134,7 @@ object BsonConverter {
         val message: BsonValue = Option(t.getMessage).map(m => BsonString(m): BsonValue).getOrElse(BsonNull())
         // an exception read back from the sync log keeps the class name it was stored with
         val className = t match {
-          case stored: dev.mongocamp.driver.mongodb.sync.StoredSyncException => stored.className.getOrElse(t.getClass.getName)
+          case stored: HasStoredClassName => stored.className.getOrElse(t.getClass.getName)
           case _                                                             => t.getClass.getName
         }
         BsonDocument("message" -> message, "className" -> BsonString(className))
