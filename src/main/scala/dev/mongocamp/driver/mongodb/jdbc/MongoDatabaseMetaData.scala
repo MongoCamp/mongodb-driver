@@ -32,6 +32,14 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
       case e: Exception    => throw new SQLException(s"reading the indexes failed: ${e.getMessage}", e)
     }
 
+  /** Wraps failures of the underlying MongoDB calls (server selection, timeouts, ...) in a SQLException. */
+  private def sqlErrors[A](body: => A): A =
+    try body
+    catch {
+      case e: SQLException => throw e
+      case e: Exception    => throw new SQLException(e.getMessage, e)
+    }
+
   override def allProceduresAreCallable() = false
 
   override def allTablesAreSelectable(): Boolean = false
@@ -283,7 +291,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(null, List.empty, 10)
   }
 
-  override def getTables(catalog: String, schemaPattern: String, tableNamePattern: String, types: Array[String]): ResultSet = {
+  override def getTables(catalog: String, schemaPattern: String, tableNamePattern: String, types: Array[String]): ResultSet = sqlErrors {
     val internalSchemaPattern    = Option(schemaPattern).getOrElse("(.*?)")
     val internalTableNamePattern = Option(tableNamePattern).getOrElse("(.*?)")
     val documents: List[Document] = connection.getDatabaseProvider.databaseNames
@@ -331,7 +339,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(null, documents, 10)
   }
 
-  override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = {
+  override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = sqlErrors {
     val schemaRegex     = schemaPattern.replace("%", "(.*?)").r
     val tableNameRegex  = tableNamePattern.replace("%", "(.*?)").r
     val columnNameRegex = columnNamePattern.replace("%", "(.*?)").r
@@ -434,7 +442,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     null
   }
 
-  override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = {
+  override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = sqlErrors {
     val dao           = connection.getDatabaseProvider.dao(s"$schema$CollectionSeparator$table")
     val uniqueIndices = readIndexes(dao.indexList()).filter(_.unique)
     val pkDocuments = uniqueIndices.map(
@@ -524,7 +532,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     )
   }
 
-  override def getIndexInfo(catalog: String, schema: String, table: String, unique: Boolean, approximate: Boolean): ResultSet = {
+  override def getIndexInfo(catalog: String, schema: String, table: String, unique: Boolean, approximate: Boolean): ResultSet = sqlErrors {
     val schemaRegex    = schema.r
     val tableNameRegex = table.r
     val databaseNames = connection.getDatabaseProvider.databaseNames.filter(
@@ -642,7 +650,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getRowIdLifetime: RowIdLifetime = null
 
-  override def getSchemas(catalog: String, schemaPattern: String): ResultSet = {
+  override def getSchemas(catalog: String, schemaPattern: String): ResultSet = sqlErrors {
     val documents = connection.getDatabaseProvider.databaseNames
       .filter(
         s => schemaPattern.r.findFirstMatchIn(s).nonEmpty
