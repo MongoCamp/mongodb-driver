@@ -4,8 +4,10 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.SqlDateTimeConverter
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.Reader
+import java.io.StringReader
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
@@ -28,6 +30,7 @@ import java.time.Instant
 import java.util
 import java.util.Calendar
 import javax.sql.rowset.serial.SerialBlob
+import javax.sql.rowset.serial.SerialClob
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32
@@ -144,10 +147,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getTimestamp(columnIndex: Int): Timestamp = getTimestamp(metaData.getColumnName(columnIndex))
 
-  override def getAsciiStream(columnIndex: Int): InputStream = {
-    checkClosed()
-    null
-  }
+  override def getAsciiStream(columnIndex: Int): InputStream = getAsciiStream(metaData.getColumnName(columnIndex))
 
   override def getUnicodeStream(columnIndex: Int): InputStream = {
     checkClosed()
@@ -256,7 +256,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getAsciiStream(columnLabel: String): InputStream = {
     checkClosed()
-    null
+    Option(getString(columnLabel)).map(text => new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII)): InputStream).orNull
   }
 
   override def getUnicodeStream(columnLabel: String): InputStream = {
@@ -320,14 +320,11 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     metaData.getColumnIndex(columnLabel)
   }
 
-  override def getCharacterStream(columnIndex: Int): Reader = {
-    checkClosed()
-    null
-  }
+  override def getCharacterStream(columnIndex: Int): Reader = getCharacterStream(metaData.getColumnName(columnIndex))
 
   override def getCharacterStream(columnLabel: String): Reader = {
     checkClosed()
-    null
+    Option(getString(columnLabel)).map(text => new StringReader(text): Reader).orNull
   }
 
   override def getBigDecimal(columnIndex: Int): java.math.BigDecimal = {
@@ -705,8 +702,8 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def updateNString(columnIndex: Int, nString: String): Unit    = sqlFeatureNotSupported()
   override def updateNString(columnLabel: String, nString: String): Unit = sqlFeatureNotSupported()
-  override def getNString(columnIndex: Int): String                      = sqlFeatureNotSupported()
-  override def getNString(columnLabel: String): String                   = sqlFeatureNotSupported()
+  override def getNString(columnIndex: Int): String                      = getString(columnIndex)
+  override def getNString(columnLabel: String): String                   = getString(columnLabel)
 
   override def getNClob(columnIndex: Int): NClob                    = sqlFeatureNotSupported()
   override def getNClob(columnLabel: String): NClob                 = sqlFeatureNotSupported()
@@ -831,9 +828,12 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     updateString(columnLabel, text)
   }
 
-  override def getClob(columnIndex: Int): Clob = sqlFeatureNotSupported()
+  override def getClob(columnIndex: Int): Clob = getClob(metaData.getColumnName(columnIndex))
 
-  override def getClob(columnLabel: String): Clob = sqlFeatureNotSupported()
+  override def getClob(columnLabel: String): Clob = {
+    checkClosed()
+    Option(getString(columnLabel)).map(text => new SerialClob(text.toCharArray): Clob).orNull
+  }
 
   override def updateClob(columnIndex: Int, x: Clob): Unit = {
     val text = new String(x.getAsciiStream.readAllBytes(), StandardCharsets.UTF_8)
