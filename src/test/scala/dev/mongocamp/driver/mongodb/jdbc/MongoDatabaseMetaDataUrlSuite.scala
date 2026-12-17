@@ -16,7 +16,6 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
   test("srv url with slash and at sign in password and query") {
     val r = strip("mongodb+srv://u:a@b/c@h.example/db?x=y@z")
     assertEquals(r, "mongodb+srv://h.example/db?x=y@z")
-    assert(!r.contains("u:a"))
   }
 
   test("url without credentials is unchanged") {
@@ -32,5 +31,16 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
 
   test("simple credentials are removed") {
     assertEquals(strip("mongodb://u:p@host:27017/db"), "mongodb://host:27017/db")
+  }
+
+  test("hash in the password is removed with the credentials") {
+    assertEquals(strip("mongodb://u:p#ss@host/db"), "mongodb://host/db")
+    assertEquals(strip("mongodb://u:p#ss@h1:1,h2:2/db?replicaSet=rs"), "mongodb://h1:1,h2:2/db?replicaSet=rs")
+  }
+
+  test("at sign in the database name keeps host, port and database") {
+    assertEquals(strip("mongodb://host:27017/db@x"), "mongodb://host:27017/db@x")
+    assertEquals(strip("mongodb://h1:1,h2:2/db@x"), "mongodb://h1:1,h2:2/db@x")
+    assertEquals(strip("mongodb://[::1]:27017/db@x"), "mongodb://[::1]:27017/db@x")
   }
 }
