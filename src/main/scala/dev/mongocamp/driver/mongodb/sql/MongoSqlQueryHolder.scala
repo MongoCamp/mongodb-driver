@@ -767,8 +767,22 @@ class MongoSqlQueryHolder {
             "$group" -> (ListMap[String, Any]("_id" -> ListMap.from(fields.map(f => f -> ("$" + f)))) ++ fields.map(f => f -> Map("$first" -> ("$" + f))))
           )
         }
+        // with DISTINCT only the selected output exists after $group: ORDER BY must name a selected column, alias or aggregate (standard SQL)
+        def selected(expression: Expression): Boolean =
+          selectItems.exists {
+            se =>
+              (itemExpression(se), expression) match {
+                case (c: Column, o: Column) => columnPath(c) == columnPath(o)
+                case (item, o)              => isFunction(item) && item.toString.equalsIgnoreCase(o.toString)
+              }
+          }
         Option(plainSelect.getOrderByElements).foreach {
           orderBy =>
+            if (maybeDistinct.nonEmpty) {
+              orderBy.asScala.map(_.getExpression).find(e => !selected(aliasTarget(e))).foreach {
+                e => throw new IllegalArgumentException(s"ORDER BY with DISTINCT needs a selected column, '$e' is not selected")
+              }
+            }
             val keys = orderBy.asScala.toList.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
             // in ORDER BY order, the first occurrence of a field decides
             aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))

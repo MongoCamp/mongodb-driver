@@ -689,6 +689,17 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     )
   }
 
+  test("ORDER BY with DISTINCT on an unselected column is a SQLException") {
+    val e = intercept[java.sql.SQLException](
+      connection.createStatement().executeQuery("select distinct age, count(*) as c from people group by age, gender order by gender")
+    )
+    assert(e.getMessage.contains("ORDER BY with DISTINCT needs a selected column"), e.getMessage)
+    assertEquals(
+      longRows("select distinct age, count(*) as c from people group by age, gender order by age desc, c", "age", "c"),
+      longRows("select age, gender, count(*) as c from people group by age, gender", "age", "c").distinct.sortBy(r => (-r.head, r(1)))
+    )
+  }
+
   test("an aggregate label with a dot is a flat key of getDocument") {
     val rs = connection.createStatement().executeQuery("select p.age, sum(p.age), count(*) as c from people p group by p.age order by p.age")
     assert(rs.next())
