@@ -41,6 +41,15 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   private def bytes(n: Int): Array[Byte] = (0 until n).map(i => ('a' + (i / 8)).toByte).toArray
 
+  test("a non-positive bufferSize is rejected") {
+    List(0, -1).foreach {
+      size =>
+        intercept[IllegalArgumentException](GridFSStreamObservable(new ByteArrayInputStream(bytes(8)), size))
+        intercept[IllegalArgumentException](GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), size))
+        intercept[IllegalArgumentException](GridFSStreamObservable(new ByteArrayInputStream(bytes(8)), 8).copy(bufferSize = size))
+    }
+  }
+
   test("stream is not opened before subscribe") {
     var opened = false
     val open: () => InputStream = () => {
