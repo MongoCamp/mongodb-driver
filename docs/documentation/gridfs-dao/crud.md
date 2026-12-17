@@ -40,6 +40,8 @@ def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = 
 
 `GridFSStreamObservable` wraps an `InputStream` as `Observable[ByteBuffer]`. Its `bufferSize` (default 64 KiB) must be greater than 0, otherwise an `IllegalArgumentException` is thrown when the observable is created. `isPublishing` is `true` while a subscription is active and `false` again after completion, failure or cancellation, so it is not a "completed" flag.
 
+`insertOne(..., stream, ...)` and `uploadFile` with a `chunkSizeBytes` <= 0 throw an `IllegalArgumentException` immediately, before an `Observable` is returned.
+
 ## Find
 
 The find functions return a `GridFSFindObservable`.
