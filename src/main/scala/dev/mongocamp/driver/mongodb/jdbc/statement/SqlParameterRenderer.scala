@@ -5,7 +5,10 @@ import scala.collection.mutable
 /** Renders JDBC parameters as SQL literals and binds them to `?` placeholders. */
 private[jdbc] object SqlParameterRenderer {
 
-  /** Quotes a string as SQL literal (`'` becomes `''`), `null` becomes `NULL`. */
+  /**
+    * Quotes a string as SQL literal (`'` becomes `''`), `null` becomes `NULL`. Backslashes stay untouched: injection safety relies on jsqlparser's default
+    * `allowBackslashEscapeCharacter=false`, never enable it (see `JdbcBackslashParameterSuite`).
+    */
   def stringLiteral(s: String): String = {
     if (s == null) "NULL" else "'" + s.replace("'", "''") + "'"
   }

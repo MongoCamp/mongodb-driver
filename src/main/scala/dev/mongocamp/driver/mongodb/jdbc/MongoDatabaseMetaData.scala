@@ -697,9 +697,17 @@ object MongoDatabaseMetaData {
   }
 
   /**
-    * Removes the user info of a connection URL. The user info ends at the last `@` before the first `?` or `#`, so an `@` in the query stays. A password may contain `/`
-    * or `@` unescaped: text before that `@` counts as user info if it has no `/`, or if a `:` precedes its first `/` (`user:pa/ss`), so an `@` in the path stays.
+    * Removes the user info of a connection URL. The user info ends at the last `@` before the first `?` (a `#` belongs to the password, as in the Java driver), so an `@` in
+    * the query stays. Text before that `@` counts as user info unless the part before its first `/` is a valid host list, so an `@` in the database name stays.
     */
+  private def isHostList(text: String): Boolean = {
+    text.split(',').forall {
+      host =>
+        val colon = host.lastIndexOf(':')
+        host.nonEmpty && (colon < 0 || host.endsWith("]") || (colon + 1 < host.length && host.substring(colon + 1).forall(_.isDigit)))
+    }
+  }
+
   private def withoutUserInfoPart(url: String): String = {
     val schemeEnd = url.indexOf("://")
     if (schemeEnd < 0 || !url.startsWith("mongodb")) {
@@ -707,7 +715,7 @@ object MongoDatabaseMetaData {
     }
     else {
       val authorityStart = schemeEnd + 3
-      val queryStart     = url.indexWhere(c => c == '?' || c == '#', authorityStart)
+      val queryStart     = url.indexOf('?', authorityStart)
       val head           = if (queryStart < 0) url.length else queryStart
       val at             = url.lastIndexOf('@', head - 1)
       if (at < authorityStart) {
@@ -716,7 +724,7 @@ object MongoDatabaseMetaData {
       else {
         val userInfo   = url.substring(authorityStart, at)
         val slash      = userInfo.indexOf('/')
-        val isUserInfo = slash < 0 || (userInfo.indexOf(':') >= 0 && userInfo.indexOf(':') < slash)
+        val isUserInfo = slash < 0 || !isHostList(userInfo.substring(0, slash))
         if (isUserInfo) url.substring(0, authorityStart) + url.substring(at + 1) else url
       }
     }
