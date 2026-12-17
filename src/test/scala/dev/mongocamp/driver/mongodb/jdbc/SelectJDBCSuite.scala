@@ -194,4 +194,21 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assert(rs.getString("_id") != null)
   }
 
+  test("characterization: LIKE with a bound string parameter behaves like a literal (anchored, wildcards)") {
+    val ps = connection.prepareStatement("select name from people where name like ?")
+    ps.setString(1, "Massey%")
+    assertEquals(countRows(ps.executeQuery()), 1)
+    ps.setString(1, "Massey")
+    assertEquals(countRows(ps.executeQuery()), 0)
+  }
+
+  test("LIKE with a non-string bound parameter or a column is rejected naming LIKE and the string literal requirement") {
+    val ps = connection.prepareStatement("select name from people where name like ?")
+    ps.setObject(1, 5)
+    val e1 = intercept[java.sql.SQLException](ps.executeQuery())
+    assert(e1.getMessage.contains("LIKE") && e1.getMessage.contains("string literal"), e1.getMessage)
+    val e2 = intercept[java.sql.SQLException](connection.createStatement().executeQuery("select name from people where name like email"))
+    assert(e2.getMessage.contains("LIKE") && e2.getMessage.contains("string literal"), e2.getMessage)
+  }
+
 }

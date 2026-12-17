@@ -37,3 +37,15 @@ Other statement types throw a `SqlCommandNotSupportedException`.
 * `LIMIT` and `OFFSET`
 * `DISTINCT`
 * aggregate functions like `count(*)` and `sum(...)`
+
+## String literals and LIKE
+
+* **Quotes:** a doubled single quote decodes to one quote (`'it''s'` is `it's`), in `WHERE`, `INSERT`, `UPDATE` and `LIKE` patterns. This is the only escape in a plain literal.
+* **Backslash:** a backslash is an ordinary character (the SQL parser has no backslash escape): `name = 'a\b'` compares with the three characters `a`, `\`, `b`. A backslash directly in front of a quote cannot be parsed.
+* **`'null'`:** `WHERE x = 'null'` compares with the string `null`. It does not match a `null` or a missing field; use `x IS NULL` for those (earlier versions turned the literal into a Mongo `null`).
+* **Literal patterns only:** the right-hand side of `LIKE` has to be a string literal (or a `?` parameter bound to a string). `col LIKE other_col`, a number, a function call or a parameter bound to a non-string throws an `IllegalArgumentException` ("LIKE requires a string literal on the right-hand side ...", a `SQLException` through JDBC). There is no fallback to another evaluation.
+* **Anchored match:** the pattern has to match the whole value (`'a%'` matches `ab`, not `xab`; `'a'` matches only `a`). `%` is any sequence (consecutive `%` collapse), `_` exactly one character, every other character is literal.
+* **Case and line breaks:** matching is always case-insensitive and `.` (from `_` and `%`) also matches line breaks, because the query uses the regex options `is`.
+* **`NOT LIKE`, `ILIKE`, `NOT ILIKE`:** `NOT LIKE` negates the match. `ILIKE` is parsed and behaves exactly like `LIKE` (which is already case-insensitive).
+* **`ESCAPE`:** `LIKE 'a!%b' ESCAPE '!'` takes a single character literal; the escape character followed by `%`, `_` or itself is that literal character, anything else throws an `IllegalArgumentException`. Without `ESCAPE` a backslash in a pattern is a normal character.
+* **Shared translation:** the SQL `LIKE` and the JDBC `DatabaseMetaData` patterns (`getTables`, `getColumns`, `getSchemas`) use the same pattern translation, but the metadata methods compare in Java, with the backslash as fixed escape character and a case-sensitive match.
