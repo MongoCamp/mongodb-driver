@@ -551,4 +551,43 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(result.map(_.keys.toList.filterNot(_ == "_id").sorted).distinct, List(List("a", "cnt")))
   }
 
+
+  // --- fix round 3: unqualified columns with an aliased or joined FROM clause ---
+
+  test("unqualified columns next to * read their value with an aliased FROM clause") {
+    assertEquals(rows("select *, name as n from people p where p.id = 1").head.getString("n"), "Bowen Leon")
+    assertEquals(rows("select name as nm, * from people p where p.id = 1").head.getString("nm"), "Bowen Leon")
+    assertEquals(rows("select p.*, name as n from people p where p.id = 1").head.getString("n"), "Bowen Leon")
+    assertEquals(rows("select p.*, age from people p where p.id = 1").head.getInteger("age").toInt, 25)
+  }
+
+  test("unqualified columns next to * read their value with a join") {
+    withOrders {
+      assertEquals(rows("select *, total as t from people join t11_orders on people.id = t11_orders.pid where people.id = 1").head.getInteger("t").toInt, 10)
+      assertEquals(rows("select p.*, total as t from people p join t11_orders o on p.id = o.pid where p.id = 1").head.getInteger("t").toInt, 10)
+    }
+  }
+
+  test("unqualified columns without * read their value with an aliased FROM clause or a join") {
+    val doc = rows("select name from people p where p.id = 1").head
+    assertEquals(doc.getString("name"), "Bowen Leon")
+    assertEquals(rows("select name as n, age from people p where p.id = 1").head.getString("n"), "Bowen Leon")
+    withOrders {
+      val joined = rows("select name, total as t from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(joined.getString("name"), "Bowen Leon")
+      assertEquals(joined.getInteger("t").toInt, 10)
+    }
+  }
+
+  test("the same column qualified and unqualified is not ambiguous") {
+    val doc = rows("select p.name, name from people p where p.id = 1").head
+    assertEquals(doc.getString("name"), "Bowen Leon")
+    assertEquals(doc.keys.toList.filterNot(_ == "_id").count(_ == "name"), 1)
+  }
+
+  test("the table name is not a qualifier once the table has an alias") {
+    val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select people.name from people p"))
+    assert(e.getMessage.contains("unknown table or alias people"), e.getMessage)
+  }
+
 }
