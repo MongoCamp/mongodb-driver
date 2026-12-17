@@ -171,6 +171,14 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(columnLabels(rs), List("docId"))
   }
 
+  test("select p.* keeps the _id column") {
+    val stmt = connection.createStatement()
+    val rs   = stmt.executeQuery("select p.* from people p where p.id = 1")
+    assert(rs.next())
+    assert(rs.getString("_id") != null)
+    assert(rs.getString("name") != null)
+  }
+
   test("characterization: select name hides the _id column") {
     val stmt = connection.createStatement()
     val rs   = stmt.executeQuery("select name from people where id = 1")
