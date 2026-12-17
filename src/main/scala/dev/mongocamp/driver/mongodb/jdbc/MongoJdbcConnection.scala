@@ -87,7 +87,10 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     }
   }
 
-  override def getMetaData: DatabaseMetaData = new MongoDatabaseMetaData(this)
+  override def getMetaData: DatabaseMetaData = {
+    checkClosed()
+    new MongoDatabaseMetaData(this)
+  }
 
   override def setReadOnly(readOnly: Boolean): Unit = {
     checkClosed()
