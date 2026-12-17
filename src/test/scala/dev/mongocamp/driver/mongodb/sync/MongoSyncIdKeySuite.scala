@@ -26,4 +26,17 @@ class MongoSyncIdKeySuite extends FunSuite {
     assertEquals(operation.idKey(BsonString("a")), BsonString("a"): Any)
     assertNotEquals(operation.idKey(BsonDouble(Double.NaN)), operation.idKey(BsonInt32(0)))
   }
+
+  test("a Decimal128 negative zero key equals the Int32 0 and the Double 0.0 key") {
+    val key = operation.idKey(BsonDecimal128(Decimal128.NEGATIVE_ZERO))
+    assertEquals(key, operation.idKey(BsonInt32(0)))
+    assertEquals(key, operation.idKey(BsonDouble(0.0)))
+  }
+
+  test("Double and Decimal128 NaN and Infinity ids match each other") {
+    assertEquals(operation.idKey(BsonDouble(Double.NaN)), operation.idKey(BsonDecimal128(Decimal128.NaN)))
+    assertEquals(operation.idKey(BsonDouble(Double.PositiveInfinity)), operation.idKey(BsonDecimal128(Decimal128.POSITIVE_INFINITY)))
+    assertEquals(operation.idKey(BsonDouble(Double.NegativeInfinity)), operation.idKey(BsonDecimal128(Decimal128.NEGATIVE_INFINITY)))
+    assertNotEquals(operation.idKey(BsonDouble(Double.PositiveInfinity)), operation.idKey(BsonDouble(Double.NegativeInfinity)))
+  }
 }
