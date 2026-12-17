@@ -39,6 +39,11 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   val name: String = provider.guessName(collectionName)
 
+  // used by the relation cache keys, no public API
+  private[mongodb] def relationProvider: DatabaseProvider = provider
+
+  private[mongodb] def elementClassName: String = ct.runtimeClass.getName
+
   def collection: MongoCollection[Document] = provider.collection(collectionName)
 
   def topologyType(): Observable[TopologyType.TopologyType] = provider.topologyType()
