@@ -13,6 +13,10 @@ import org.mongodb.scala.Subscription
 import scala.runtime.AbstractFunction2
 import scala.util.control.NonFatal
 
+/** Publishes the content of an InputStream as ByteBuffers of at most `bufferSize` bytes (must be positive). The observable can be subscribed more than once: the
+  * lazy variant opens a fresh stream for every subscription, the eager variant (stream passed by the caller) signals onError to a second subscriber because the
+  * stream cannot be read twice. The stream is closed once when the subscription completes, fails or is cancelled.
+  */
 case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
   require(bufferSize > 0, "bufferSize must be positive, was " + bufferSize)
 
