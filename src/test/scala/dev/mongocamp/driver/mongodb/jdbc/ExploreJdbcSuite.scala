@@ -741,6 +741,15 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.getDatabaseMinorVersion, versionArray(1))
   }
 
+  test("the server version is read once per connection") {
+    val meta = connection.getMetaData
+    val first = meta.getDatabaseMajorVersion
+    val cached = connection.asInstanceOf[MongoJdbcConnection].serverBuildInfo
+    assert(cached.isDefined)
+    assertEquals(connection.getMetaData.getDatabaseMajorVersion, first)
+    assert(connection.asInstanceOf[MongoJdbcConnection].serverBuildInfo.get eq cached.get)
+  }
+
   test("getDatabaseProductVersion is the buildInfo version and agrees with major and minor version") {
     val version = serverBuildInfo("version").asString().getValue
     val meta    = connection.getMetaData
