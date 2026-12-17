@@ -605,6 +605,41 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(ps.getString(1), "abc")
   }
 
+  test("setObject binds java.util.Collection and object arrays like a Scala Iterable") {
+    preparedStatement.setObject(1, java.util.List.of("a", "b"))
+    assertEquals(preparedStatement.getString(1), "[\"a\",\"b\"]")
+    preparedStatement.setObject(1, new java.util.LinkedHashSet[String](java.util.Arrays.asList("a", "b")))
+    assertEquals(preparedStatement.getString(1), "[\"a\",\"b\"]")
+    preparedStatement.setObject(1, java.util.List.of(1, 2, 3))
+    assertEquals(preparedStatement.getString(1), "[1,2,3]")
+    preparedStatement.setObject(1, Array("a", "b"))
+    assertEquals(preparedStatement.getString(1), "[\"a\",\"b\"]")
+    preparedStatement.setObject(1, Array(1, 2, 3))
+    assertEquals(preparedStatement.getString(1), "[1,2,3]")
+  }
+
+  test("characterization: setObject keeps Array[Byte] as bytes") {
+    preparedStatement.setObject(1, Array[Byte](1, 2, 3))
+    assertEquals(preparedStatement.getString(1), "[1,2,3]")
+  }
+
+  test("setObject with a java.util.Collection or array rejects double quotes like an Iterable") {
+    intercept[SQLException](preparedStatement.setObject(1, java.util.List.of("a\"b")))
+    intercept[SQLException](preparedStatement.setObject(1, java.util.Set.of("a\"b")))
+    intercept[SQLException](preparedStatement.setObject(1, Array("a\"b")))
+    intercept[SQLException](preparedStatement.setObject(1, List("a\"b")))
+  }
+
+  test("setObject with a java.util.Collection or array containing a single quote behaves like an Iterable") {
+    def render(x: Any): String = {
+      preparedStatement.setObject(1, x)
+      preparedStatement.getString(1)
+    }
+    val expected = render(List("it's"))
+    assertEquals(render(java.util.List.of("it's")), expected)
+    assertEquals(render(Array("it's")), expected)
+  }
+
   test("setObject with an Iterable cannot comment out the rest of a DELETE") {
     val before = PersonDAO.count().result()
     val del    = newStatement("DELETE FROM people WHERE name = ? AND guid = ?")
