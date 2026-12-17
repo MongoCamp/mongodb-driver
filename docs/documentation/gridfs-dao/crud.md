@@ -38,6 +38,8 @@ ImageFilesDAO.insertOne(filename, stream, metadata)
 def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int): Observable[ObjectId]
 ```
 
+`GridFSStreamObservable` wraps an `InputStream` as `Observable[ByteBuffer]`. Its `bufferSize` (default 64 KiB) must be greater than 0, otherwise an `IllegalArgumentException` is thrown when the observable is created.
+
 ## Find
 
 The find functions return a `GridFSFindObservable`.
