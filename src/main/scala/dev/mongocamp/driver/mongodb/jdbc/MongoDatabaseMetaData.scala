@@ -102,15 +102,19 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getDatabaseProductName: String = DatabaseNameKey
 
-  override def getDatabaseProductVersion: String = {
+  // the server's buildInfo: `version` and `versionArray` (major, minor, patch, ...)
+  private def serverBuildInfo: Document = {
     checkConnectionOpen()
-    connection.getDatabaseProvider
-      .runCommand(Document("buildInfo" -> 1))
-      .map(
-        doc => doc.getString("version")
-      )
-      .result(10)
+    sqlErrors(connection.getDatabaseProvider.runCommand(Document("buildInfo" -> 1)).result(10))
   }
+
+  override def getDatabaseProductVersion: String = serverBuildInfo.getString("version")
+
+  private def serverVersionPart(index: Int): Int =
+    serverBuildInfo
+      .get("versionArray")
+      .map(_.asArray().get(index).asNumber().intValue())
+      .getOrElse(throw new SQLException("buildInfo has no versionArray"))
 
   override def getDriverName: String = BuildInfo.name
 
@@ -693,9 +697,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getResultSetHoldability: Int = ResultSet.HOLD_CURSORS_OVER_COMMIT
 
-  override def getDatabaseMajorVersion: Int = semVer.getMajor
+  /** The major version of the MongoDB server (buildInfo), not the version of this driver (see getDriverMajorVersion). */
+  override def getDatabaseMajorVersion: Int = serverVersionPart(0)
 
-  override def getDatabaseMinorVersion: Int = semVer.getMinor
+  /** The minor version of the MongoDB server (buildInfo), not the version of this driver (see getDriverMinorVersion). */
+  override def getDatabaseMinorVersion: Int = serverVersionPart(1)
 
   override def getJDBCMajorVersion: Int = jdbcSemVer.getMajor
 
