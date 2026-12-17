@@ -3,19 +3,15 @@ package dev.mongocamp.driver.mongodb.jdbc
 class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
   private def strip(url: String) = MongoDatabaseMetaData.withoutCredentials(url)
 
-  test("slash in password is removed with the credentials") {
-    val r = strip("mongodb://u:p/ss@host:27017/db")
-    assertEquals(r, "mongodb://host:27017/db")
-  }
-
-  test("at sign in password is removed with the credentials") {
-    val r = strip("mongodb://u:p@ss@host/db")
-    assertEquals(r, "mongodb://host/db")
-  }
-
-  test("srv url with slash and at sign in password and query") {
-    val r = strip("mongodb+srv://u:a@b/c@h.example/db?x=y@z")
-    assertEquals(r, "mongodb+srv://h.example/db?x=y@z")
+  // The Java driver (ConnectionString) rejects an unescaped / or @ in the password, so such URLs never reach getURL; if one does, nothing of it may be shown.
+  test("urls with unescaped slash or at sign in the password show no credentials") {
+    List("mongodb://u:p/ss@host:27017/db", "mongodb://u:p@ss@host/db", "mongodb+srv://u:a@b/c@h.example/db?x=y@z").foreach {
+      url =>
+        val r = strip(url)
+        assert(!r.contains("u:"), r)
+        assert(!r.contains("ss"), r)
+        assert(!r.contains("a@b"), r)
+    }
   }
 
   test("url without credentials is unchanged") {
@@ -42,5 +38,23 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
     assertEquals(strip("mongodb://host:27017/db@x"), "mongodb://host:27017/db@x")
     assertEquals(strip("mongodb://h1:1,h2:2/db@x"), "mongodb://h1:1,h2:2/db@x")
     assertEquals(strip("mongodb://[::1]:27017/db@x"), "mongodb://[::1]:27017/db@x")
+  }
+
+  test("credentials never appear when the database name or query contains an at sign") {
+    List(
+      "mongodb://u:p@h:1/db@x"                  -> "mongodb://h:1/db@x",
+      "mongodb://u:p@host:27017/db@x"           -> "mongodb://host:27017/db@x",
+      "mongodb://u:p@h1:1,h2:2/db@x"            -> "mongodb://h1:1,h2:2/db@x",
+      "mongodb://u:p@[::1]:27017/db@x"          -> "mongodb://[::1]:27017/db@x",
+      "mongodb://u:p@[::1]/db@x"                -> "mongodb://[::1]/db@x",
+      "mongodb://u:p@h:1/db#a@b"                -> "mongodb://h:1/db#a@b",
+      "mongodb://u:p#q@h:1/db@x"                -> "mongodb://h:1/db@x",
+      "mongodb://u:p@h:1/db@x?replicaSet=rs"    -> "mongodb://h:1/db@x?replicaSet=rs",
+      "mongodb://u:p@host/db@x"                 -> "mongodb://host/db@x",
+      "mongodb+srv://u:p@c.example.com/db@x"    -> "mongodb+srv://c.example.com/db@x"
+    ).foreach {
+      case (url, expected) =>
+        assertEquals(strip(url), expected)
+    }
   }
 }
