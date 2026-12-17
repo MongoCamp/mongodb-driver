@@ -717,6 +717,20 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     }
   }
 
+  test("an empty result: no row with GROUP BY, one row with count 0 without GROUP BY, metadata from the select list") {
+    assertEquals(longRows("select age, count(*) as c from people where age > 1000 group by age", "age", "c"), Nil)
+    val rs = connection.createStatement().executeQuery("select count(*) as c, sum(age) as s from people where age > 1000")
+    assert(rs.next())
+    assertEquals(rs.getLong("c"), 0L)
+    assert(!rs.wasNull())
+    assertEquals(rs.getObject("s"), null)
+    assert(!rs.next())
+    val empty = connection.createStatement().executeQuery("select name, age as a from people where age > 1000")
+    val md    = empty.getMetaData
+    assertEquals((1 to md.getColumnCount).map(md.getColumnLabel).toList, List("name", "a"))
+    assert(!empty.next())
+  }
+
   test("an aggregate label with a dot is a flat key of getDocument") {
     val rs = connection.createStatement().executeQuery("select p.age, sum(p.age), count(*) as c from people p group by p.age order by p.age")
     assert(rs.next())

@@ -87,10 +87,11 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     try {
       val queryHolder = MongoSqlQueryHolder(sql)
       var response    = queryHolder.run(connection.getDatabaseProvider, maxRows = _maxRows).results(getQueryTimeout)
-      if (response.isEmpty && queryHolder.hasFunctionCallInSelect) {
+      // an aggregate without GROUP BY over no rows is one row (count 0, every other aggregate NULL); with GROUP BY or DISTINCT there is no row
+      if (response.isEmpty && queryHolder.hasFunctionCallInSelect && !queryHolder.hasGroupingColumns) {
         val emptyDocument = mutable.Map[String, Any]()
-        queryHolder.getKeysFromSelect.foreach(
-          key => emptyDocument.put(key, null)
+        queryHolder.getSelectColumns.foreach(
+          key => emptyDocument.put(key, if (queryHolder.getCountColumns.contains(key)) 0 else null)
         )
         val doc = Converter.toDocument(emptyDocument.toMap)
         response = Seq(doc)
