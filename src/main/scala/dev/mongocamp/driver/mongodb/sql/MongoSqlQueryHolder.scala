@@ -329,6 +329,9 @@ class MongoSqlQueryHolder {
   /** GROUP BY or DISTINCT: an empty input gives no row. */
   private[mongodb] def hasGroupingColumns: Boolean = groupsByColumns
 
+  /** The pipeline stages built for the query. */
+  private[mongodb] def getAggregatePipeline: List[Document] = aggregatePipeline.toList
+
   /** The labels of the count(...) columns, which are 0 for an empty input without GROUP BY. */
   private[mongodb] def getCountColumns: List[String] = countLabels.toList
 
@@ -676,6 +679,9 @@ class MongoSqlQueryHolder {
         val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument || plainSelect.getHaving != null
         // no fallback row in the JDBC statement: a HAVING decides about the single group of an aggregate query (see the $facet below)
         groupsByColumns = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || plainSelect.getHaving != null
+        // an aggregate without GROUP BY and DISTINCT returns at most one row: its whole ORDER BY cannot change the order and is
+        // ignored (as in 3.3.7), whatever it contains; HAVING is still validated
+        val singleRow = maybeGroupByElement.isEmpty && maybeDistinct.isEmpty && grouped
         if (grouped && hasAllColumns) {
           selectItems.find(se => !isStar(se) && !se.getExpression.isInstanceOf[Column]).foreach {
             se => throw new IllegalArgumentException(s"expression '${se.getExpression}' next to * is not supported, select columns or aliased columns only")
@@ -762,7 +768,7 @@ class MongoSqlQueryHolder {
           else
             (selectItems.toList.map(itemExpression) ++
               Option(plainSelect.getHaving).toList.flatMap(functionsIn) ++
-              Option(plainSelect.getOrderByElements).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))).collect {
+              Option(plainSelect.getOrderByElements).filterNot(_ => singleRow).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))).collect {
               case f: net.sf.jsqlparser.expression.Function => f
             }.distinctBy(_.toString.toLowerCase)
         // only aggregate functions can be evaluated after grouping, other functions (lower(name), ...) are rejected
@@ -844,10 +850,9 @@ class MongoSqlQueryHolder {
         def orderPath(expression: Expression): String = {
           val target = aliasTarget(expression)
           if (grouped) {
-            groupedField(target).getOrElse(target match {
-              case _: Column => target.toString
-              case other     => throw new IllegalArgumentException(s"expression '$other' is not supported in ORDER BY or HAVING with GROUP BY, DISTINCT or aggregate functions, use a group column, an aggregate function or an alias")
-            })
+            groupedField(target).getOrElse(
+              throw new IllegalArgumentException(s"expression '$target' is not supported in ORDER BY or HAVING with GROUP BY, DISTINCT or aggregate functions, use a group column, an aggregate function or an alias")
+            )
           }
           else columnPath(target)
         }
@@ -881,9 +886,10 @@ class MongoSqlQueryHolder {
                 e => throw new IllegalArgumentException(s"ORDER BY with DISTINCT needs a selected column, '$e' is not selected")
               }
             }
-            val keys = orderBy.asScala.toList.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
+            val elements = if (singleRow) List.empty else orderBy.asScala.toList
+            val keys = elements.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
             // in ORDER BY order, the first occurrence of a field decides
-            aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
+            if (keys.nonEmpty) aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
         }
         val seenLabels = mutable.Map[String, String]()
         selectItems.foreach {
