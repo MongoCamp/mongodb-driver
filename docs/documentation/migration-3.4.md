@@ -9,7 +9,7 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * The JDBC driver and the SQL layer are stricter and closer to the JDBC specification (see [SQL and JDBC](#sql-and-jdbc)).
 * Relationship caching is opt-in.
 * Dependencies changed, see [Dependency changes](#dependency-changes).
-* Every item under *Breaking changes by area*, *Connection and statements*, *ResultSet* and *DatabaseMetaData* can change the behaviour of code that worked on 3.3.7. In the two *SQL* sections, items marked **Breaking** change the result of queries that ran without error on 3.3.7; the unmarked SQL items repair queries that failed or returned wrong results on 3.3.7.
+* Every item under *Breaking changes by area* (except *Deprecations*, which still work), *Connection and statements*, *ResultSet* and *DatabaseMetaData* can change the behaviour of code that worked on 3.3.7. In the two *SQL* sections, items marked **Breaking** change the result of queries that ran without error on 3.3.7; the unmarked SQL items repair queries that failed or returned wrong results on 3.3.7.
 
 ## Breaking changes by area
 
@@ -106,8 +106,8 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `LIKE` patterns are anchored: `LIKE 'abc'` no longer matches `xabcx`, use `'%abc%'`. `%` and `_` are wildcards, regex metacharacters are literal, and values with line breaks match.
 * **Breaking:** `LIKE ... ESCAPE` is honoured (3.3.7 ignored it, so the escape character was matched literally; double it to match it literally). An escape character followed by anything other than `%`, `_` or the escape character, or at the end of the pattern, throws. A single quote is accepted as escape character. An `ESCAPE` that is not a single character string literal throws (`IllegalArgumentException` from `MongoSqlQueryHolder`, `SQLException` through JDBC).
-* **Breaking:** string literals `'null'` and `'NULL'` are text and no longer BSON `null` (use `IS NULL` or `setNull`). Doubled quotes in a literal are unescaped (`'O''Neil'` becomes `O'Neil`). Lexer errors in the SQL text are reported as `SQLException` through JDBC.
-* `MongoSqlQueryHolder` reports lexer errors in the SQL text as `SQLException` instead of the parser's `TokenMgrException`.
+* **Breaking:** string literals `'null'` and `'NULL'` are text and no longer BSON `null` (use `IS NULL` or `setNull`). Doubled quotes in a literal are unescaped (`'O''Neil'` becomes `O'Neil`).
+* Lexer errors in the SQL text are reported as `SQLException` (also by `MongoSqlQueryHolder`, instead of the parser's `TokenMgrException`).
 
 ### SQL: column names, select lists and joins
 
