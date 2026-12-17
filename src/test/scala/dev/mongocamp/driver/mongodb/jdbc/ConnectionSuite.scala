@@ -265,6 +265,43 @@ class ConnectionSuite extends BaseJdbcSuite {
     assert(c.getDatabaseProvider.isClosed)
   }
 
+  test("a closed connection rejects getMetaData and metadata created before close creates no new client") {
+    val created = new java.util.concurrent.atomic.AtomicInteger(0)
+    val c       = new MongoJdbcConnection(countingProvider(created))
+    val meta    = c.getMetaData
+    c.createStatement().executeQuery("select * from people limit 1").close()
+    c.close()
+    intercept[java.sql.SQLException](c.getMetaData)
+    intercept[java.sql.SQLException](meta.getTables(null, null, "%", null))
+    intercept[java.sql.SQLException](meta.getColumns(null, null, "%", "%"))
+    intercept[java.sql.SQLException](meta.getSchemas(null, "%"))
+    intercept[java.sql.SQLException](meta.getPrimaryKeys(null, "mongocamp-unit-test", "people"))
+    intercept[java.sql.SQLException](meta.getIndexInfo(null, null, "people", false, false))
+    intercept[java.sql.SQLException](meta.getDatabaseProductVersion)
+    assertEquals(created.get(), 1, "no new MongoClient may be created after close")
+  }
+
+  test("a result set obtained before close cannot write or refresh after the connection is closed") {
+    val created = new java.util.concurrent.atomic.AtomicInteger(0)
+    val c       = new MongoJdbcConnection(countingProvider(created))
+    val rs      = c.createStatement().executeQuery("select * from people limit 1")
+    assert(rs.next())
+    c.close()
+    intercept[java.sql.SQLException](rs.insertRow())
+    intercept[java.sql.SQLException](rs.updateRow())
+    intercept[java.sql.SQLException](rs.deleteRow())
+    intercept[java.sql.SQLException](rs.refreshRow())
+    assertEquals(created.get(), 1, "no new MongoClient may be created after close")
+  }
+
+  test("a statement of a closed connection reports isClosed") {
+    val c         = new MongoJdbcConnection(countingProvider(new java.util.concurrent.atomic.AtomicInteger(0)))
+    val statement = c.createStatement()
+    assert(!statement.isClosed)
+    c.close()
+    assert(statement.isClosed)
+  }
+
   test("closing a statement twice is a no-op") {
     val c = new MongoJdbcDriver().connect(
       "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
