@@ -875,6 +875,10 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
       List(jList("a\"b")),
       jList(quoted),
       jList(quotedKey),
+      List(quotedKey),
+      Array[Any](quotedKey),
+      Map("k\"" -> 1),
+      quotedKey,
       quoted
     ).foreach {
       payload =>
@@ -882,7 +886,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     }
   }
 
-  test("nested Java values run through the SQL layer exactly like the equivalent Scala value") {
+  test("characterization: nested Java values run through the SQL layer exactly like the equivalent Scala value") {
     def outcome(x: Any): String = {
       val ps = newStatement("SELECT * FROM people WHERE name = ?")
       try {
@@ -893,10 +897,61 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
         s"rows=$n"
       }
       catch {
-        case e: Exception => e.getClass.getName
+        case e: Exception => s"${e.getClass.getName}: ${e.getMessage}"
       }
     }
-    assertEquals(outcome(jList(jList("a", "b"), jList("c"))), outcome(List(List("a", "b"), List("c"))))
-    assertEquals(outcome(Array(Array("a", "b"), Array("c"))), outcome(List(List("a", "b"), List("c"))))
+    val scalaOutcome = outcome(List(List("a", "b"), List("c")))
+    assert(scalaOutcome.startsWith("rows=") || scalaOutcome.contains("SQLException"), scalaOutcome)
+    assertEquals(outcome(jList(jList("a", "b"), jList("c"))), scalaOutcome)
+    assertEquals(outcome(Array(Array("a", "b"), Array("c"))), scalaOutcome)
+  }
+
+  test("setObject renders a top-level map as a JSON object, Java and Scala") {
+    val m = new java.util.LinkedHashMap[String, Any]()
+    m.put("a", 1)
+    m.put("b", jList(1, 2))
+    assertEquals(renderParameter(m), "{\"a\":1,\"b\":[1,2]}")
+    assertEquals(renderParameter(Map("a" -> 1, "b" -> List(1, 2))), "{\"a\":1,\"b\":[1,2]}")
+    assertEquals(renderParameter(List(Map("a" -> 1))), "[{\"a\":1}]")
+  }
+
+  test("setObject renders a nested mutable Scala Map like an immutable one") {
+    val mutableMap = scala.collection.mutable.LinkedHashMap[String, Any]("a" -> 1, "b" -> List(1, 2))
+    assertEquals(renderParameter(List(mutableMap)), renderParameter(List(Map("a" -> 1, "b" -> List(1, 2)))))
+    assertEquals(renderParameter(mutableMap), "{\"a\":1,\"b\":[1,2]}")
+  }
+
+  test("setObject rejects self-referencing and very deeply nested values with a SQLException") {
+    val ps   = newStatement("SELECT * FROM people WHERE name = ?")
+    val self = new java.util.ArrayList[Any]()
+    self.add(self)
+    self.add(self)
+    intercept[SQLException](ps.setObject(1, self))
+    val array = new Array[Any](1)
+    array(0) = array
+    intercept[SQLException](ps.setObject(1, array))
+    val selfMap = new java.util.HashMap[String, Any]()
+    selfMap.put("m", selfMap)
+    intercept[SQLException](ps.setObject(1, selfMap))
+    var deep: Any = "x"
+    (1 to 5000).foreach(_ => deep = jList(deep))
+    intercept[SQLException](ps.setObject(1, deep))
+    var deepArray: Any = "x"
+    (1 to 5000).foreach(_ => deepArray = Array[Any](deepArray))
+    intercept[SQLException](ps.setObject(1, deepArray))
+  }
+
+  test("setObject accepts the same collection twice (no cycle)") {
+    val shared = jList(1, 2)
+    assertEquals(renderParameter(jList(shared, shared)), "[[1,2],[1,2]]")
+  }
+
+  test("setObject rejects Java map keys that render to the same text") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    val m  = new java.util.LinkedHashMap[Any, Any]()
+    m.put(1, "a")
+    m.put("1", "b")
+    intercept[SQLException](ps.setObject(1, m))
+    intercept[SQLException](ps.setObject(1, jList(m)))
   }
 }

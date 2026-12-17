@@ -274,14 +274,8 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
         parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(s))
       case a: Array[Byte] =>
         parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
-      case a: Iterable[Any] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(a).asInstanceOf[Iterable[Any]])))
-      case c: java.util.Collection[_] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(c).asInstanceOf[Iterable[Any]])))
-      case m: java.util.Map[_, _] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(m).asInstanceOf[Iterable[Any]])))
-      case a: Array[_] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(a).asInstanceOf[Iterable[Any]])))
+      case c @ (_: Iterable[_] | _: java.util.Collection[_] | _: java.util.Map[_, _] | _: Array[_]) =>
+        parameters.put(parameterIndex, jsonParameter(CirceConverter.encodeAnyToJson(toScalaValue(c)).noSpaces))
       case n @ (_: Number | _: Boolean) =>
         parameters.put(parameterIndex, n.toString)
       case other =>
@@ -289,17 +283,49 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     }
   }
 
-  /** Converts nested Java collections, maps and arrays (also primitive arrays) at any depth into the equivalent Scala values, so they render like Scala Seq and Map. */
-  private def toScalaValue(x: Any): Any = x match {
-    case null                       => null
-    case c: java.util.Collection[_] => c.asScala.toList.map(toScalaValue)
-    case m: java.util.Map[_, _] =>
-      m.asScala.toList.map(e => (String.valueOf(e._1), toScalaValue(e._2))).toMap
-    case a: Array[_]  => a.toList.map(toScalaValue)
-    case m: Map[_, _] => m.toList.map(e => (e._1, toScalaValue(e._2))).toMap
-    case s: Set[_]    => s.toList.map(toScalaValue).toSet
-    case i: Iterable[_] => i.toList.map(toScalaValue)
-    case other        => other
+  private val MaxParameterDepth = 100
+
+  /**
+    * Converts nested Java collections, maps and arrays (also primitive arrays) at any depth into the equivalent Scala values, so they render like Scala Seq
+    * and Map. A self-referencing value, a nesting deeper than 100 levels or two map keys with the same rendered text are rejected with a SQLException.
+    */
+  private def toScalaValue(x: Any): Any = toScalaValue(x, 0, new java.util.IdentityHashMap[AnyRef, AnyRef]())
+
+  private def toScalaValue(x: Any, depth: Int, path: java.util.IdentityHashMap[AnyRef, AnyRef]): Any = {
+    def nested(f: => Any): Any = {
+      if (depth >= MaxParameterDepth) {
+        throw new SQLException(s"Parameter values must not be nested deeper than $MaxParameterDepth levels")
+      }
+      val ref = x.asInstanceOf[AnyRef]
+      if (path.containsKey(ref)) {
+        throw new SQLException("Parameter values must not contain themselves")
+      }
+      path.put(ref, ref)
+      try f
+      finally path.remove(ref)
+    }
+    def convertMap(entries: Iterator[(Any, Any)]): Any = {
+      val result = scala.collection.mutable.LinkedHashMap[String, Any]()
+      entries.foreach {
+        e =>
+          val key = String.valueOf(e._1)
+          if (result.contains(key)) {
+            throw new SQLException(s"Parameter map has two keys that render as '$key'")
+          }
+          result.put(key, toScalaValue(e._2, depth + 1, path))
+      }
+      result.toMap
+    }
+    x match {
+      case null                       => null
+      case c: java.util.Collection[_] => nested(c.asScala.toList.map(toScalaValue(_, depth + 1, path)))
+      case m: java.util.Map[_, _]     => nested(convertMap(m.asScala.iterator.map(e => (e._1: Any, e._2: Any))))
+      case a: Array[_]                => nested(a.toList.map(toScalaValue(_, depth + 1, path)))
+      case m: scala.collection.Map[_, _] => nested(convertMap(m.iterator.map(e => (e._1: Any, e._2: Any))))
+      case s: scala.collection.Set[_] => nested(s.toList.map(toScalaValue(_, depth + 1, path)).toSet)
+      case i: Iterable[_]             => nested(i.toList.map(toScalaValue(_, depth + 1, path)))
+      case other                      => other
+    }
   }
 
   /** Renders a value as JSON text. An escaped double quote (`\"`) would end a double-quoted identifier in SQL, so such values are rejected. */
