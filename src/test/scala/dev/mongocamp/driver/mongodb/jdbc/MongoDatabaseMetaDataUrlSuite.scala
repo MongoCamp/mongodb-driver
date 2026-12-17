@@ -81,4 +81,12 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
     assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db+x")
     assertEquals(new com.mongodb.ConnectionString(r).getCollection, "coll+y")
   }
+
+  test("space in the collection name stays encoded and the url is a valid URI") {
+    val r = strip("mongodb://h/db.coll%20y")
+    assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db")
+    assertEquals(new com.mongodb.ConnectionString(r).getCollection, "coll y")
+    assert(!r.contains(" "), r)
+    new java.net.URI(r)
+  }
 }

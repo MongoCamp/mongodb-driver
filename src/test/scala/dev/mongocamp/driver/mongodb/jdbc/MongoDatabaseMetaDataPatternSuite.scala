@@ -49,9 +49,9 @@ class MongoDatabaseMetaDataPatternSuite extends BaseJdbcSuite {
     assert(values(metaData.getColumns(null, schema, null, null), "TABLE_NAME").contains("people"))
     assert(values(metaData.getIndexInfo(null, null, "people", false, false), "TABLE_NAME").contains("people"))
     assert(values(metaData.getIndexInfo(null, schema, null, false, false), "TABLE_NAME").contains("people"))
-    val primaryKeys = metaData.getPrimaryKeys(null, null, null)
-    assert(values(primaryKeys, "TABLE_NAME").forall(_ != null))
-    assert(values(metaData.getPrimaryKeys(null, schema, null), "TABLE_NAME").forall(_ != null))
+    assert(values(metaData.getPrimaryKeys(null, null, null), "TABLE_NAME").nonEmpty)
+    assert(values(metaData.getPrimaryKeys(null, schema, null), "TABLE_NAME").nonEmpty)
+    assert(values(metaData.getPrimaryKeys(null, null, "people"), "TABLE_NAME").nonEmpty)
   }
 
   test("getSchemas without arguments lists the schemas") {
