@@ -59,6 +59,14 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   private var _fetchSize: Int           = 0
   private lazy val parameters           = mutable.Map[Int, String]()
 
+  // a statement of a closed connection must not run: the provider would otherwise create a new, never closed client
+  override protected def checkClosed(): Unit = {
+    super.checkClosed()
+    if (connection.isClosed) {
+      throw new SQLException("Closed " + connection.getClass.getSimpleName)
+    }
+  }
+
   override def execute(sql: String): Boolean = {
     checkClosed()
     if (sql == null) {
