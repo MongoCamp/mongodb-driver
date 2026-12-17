@@ -52,7 +52,7 @@ trait Filter {
     expr(BsonDocument(op -> org.mongodb.scala.bson.BsonArray("$" + first, "$" + second)))
   }
 
-  @deprecated("Use fieldComparisonFilter, which builds a $expr filter instead of a JavaScript $where.", "3.4.0")
+  @deprecated("Use fieldComparisonFilter, which builds a $expr filter instead of a JavaScript $where.", "4.0.0")
   def fieldComparisonFilterJs(firstFieldName: String, secondFieldName: String, operator: String): Bson = {
     val first  = Filter.validateFieldName(firstFieldName)
     val second = Filter.validateFieldName(secondFieldName)

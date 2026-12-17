@@ -3,7 +3,7 @@ package dev.mongocamp.driver.mongodb.relation
 import scala.collection.mutable
 
 /** Unbounded, not thread-safe cache kept for source and binary compatibility. `RelationCache` now defaults to the `BoundedTtlRelationCache`. */
-@deprecated("use BoundedTtlRelationCache (bounded and thread-safe)", "3.4.0")
+@deprecated("use BoundedTtlRelationCache (bounded and thread-safe)", "4.0.0")
 class DefaultRelationCache extends RelationCaching {
   val cachedRelations = new mutable.HashMap[String, AnyRef]()
 

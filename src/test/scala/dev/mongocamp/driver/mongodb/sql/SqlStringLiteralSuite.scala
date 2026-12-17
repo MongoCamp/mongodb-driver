@@ -7,7 +7,7 @@ import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.documentToUntypedDocument
 
 /**
-  * Pins the semantics of string literals and LIKE in the SQL converter (REVIEW-3.4.0 item 8). Tests labelled `characterization` passed before the message change.
+  * Pins the semantics of string literals and LIKE in the SQL converter (release review, item 8). Tests labelled `characterization` passed before the message change.
   */
 class SqlStringLiteralSuite extends BasePersonSuite {
 
