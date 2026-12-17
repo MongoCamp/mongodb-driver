@@ -31,23 +31,26 @@ Other statement types throw a `SqlCommandNotSupportedException`.
 * `IN` / `NOT IN`
 * `BETWEEN` / `NOT BETWEEN`
 * `IS NULL` / `IS NOT NULL`
-* `JOIN` (converted to a `$lookup`), tables with or without alias, also the comma join with the condition in `WHERE`
+* `JOIN` (converted to a `$lookup`), tables with or without alias, also the comma join with the condition in `WHERE` (`FROM a, b WHERE a.id = b.aid`, several comma joins, operands in either order)
 * `GROUP BY` and `HAVING`
 * `ORDER BY`
 * `LIMIT` and `OFFSET`
-* `DISTINCT`
-* aggregate functions like `count(*)` and `sum(...)`
+* `DISTINCT` (groups by the selected columns, so `SELECT DISTINCT fruit, count(*)` counts per value)
+* aggregate functions like `count(*)`, `sum(...)`, `avg(...)`, `min(...)` and `max(...)`, with and without `GROUP BY`
 * `*`, `table.*` and aliases in one select list (later item wins, `*` expands every table of the FROM clause, see [JDBC driver](jdbc-driver.md#column-lists-table-and-aliases))
 
 ## Column names
 
-One rule finds the column of a name in every clause: the select list, `ON`, `WHERE`, `GROUP BY`, aggregate arguments (`sum(age)`), `HAVING` and `ORDER BY`.
+One rule finds the column of a name in every clause: the select list, `ON`, the join conditions of a comma join, `WHERE`, `GROUP BY`, `DISTINCT`, aggregate arguments (`sum(age)`), `HAVING` and `ORDER BY`.
 
 * A qualified column `t.col` is read from the table or alias `t`. Once a table has an alias, its table name is no qualifier any more: `SELECT people.name FROM people p` and `... FROM people p JOIN orders o ON p.id = o.pid WHERE orders.total > 1` throw `unknown table or alias`.
 * A dotted name whose first part is no table or alias of the FROM clause is a nested field: `address.city`, `p.address.city`.
 * A column without qualifier belongs to the only table of the FROM clause, with or without alias (`SELECT name FROM people p WHERE age > 30 ORDER BY name`). In a join it is read from the merged row of all tables in FROM order: a field that exists in several tables has the value of the later table, like `*`. The driver knows no schema and cannot report such a column as ambiguous, so qualify a column whose name exists in more than one table.
-* In `ON` one side is a column of the joined table, the other a qualified column of an earlier table, in either order.
+* In `ON` one side is a column of the joined table, the other a qualified column of an earlier table, in either order. A comma join takes every `a.x = b.y` of the `WHERE` clause (combined with `AND`) that compares the joined table with an earlier table as its condition; without one it is a cross join. Any other comparison in `WHERE` compares a column with a value: `WHERE name = nickname` compares with the text `nickname`.
+* `ORDER BY` and `HAVING` look for a select alias first: `SELECT name AS n ... ORDER BY n`, `SELECT name AS age ... ORDER BY age` sorts by the name, `SELECT age, count(*) AS cnt ... GROUP BY age HAVING cnt > 1 ORDER BY cnt DESC`.
 * A `GROUP BY` key is matched by the column it resolves to: after `GROUP BY p.age` the key can be selected, sorted and filtered as `p.age` or `age` (`ORDER BY p.age`, `HAVING p.age > 30`). Keys with the same plain name from different tables (`GROUP BY p.age, o.age`) stay separate keys; select them with aliases (`SELECT p.age AS pa, o.age AS oa`), without aliases both are labelled `age` and the query is rejected as ambiguous.
+* With `GROUP BY`, `DISTINCT` or an aggregate function every selected column is a group key or inside an aggregate function, as in standard SQL: `SELECT name, max(age) FROM people` is rejected (`column 'name' must be in GROUP BY or inside an aggregate function`), and so is `*`. With `DISTINCT` the selected columns are the keys.
+* A grouped row holds the keys in `_id` (as before); a key whose plain name is not unique, contains a dot or is `_id` is stored there under a generated name (`_mongocamp_group_<n>`). `_id` is not a column of the JDBC result unless it is selected.
 
 ## String literals and LIKE
 
