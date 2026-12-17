@@ -1,6 +1,9 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.sql.ResultSet
+import org.mongodb.scala.Document
 import scala.collection.mutable.ArrayBuffer
 
 class SelectJDBCSuite extends BaseJdbcSuite {
@@ -128,6 +131,59 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(result.getInt("count(*)"), 71)
     assertEquals(result.getString(1), "strawberry")
     assertEquals(result.getInt(2), 71)
+  }
+
+  private def columnLabels(rs: ResultSet): List[String] = {
+    val md = rs.getMetaData
+    (1 to md.getColumnCount).map(md.getColumnLabel).toList
+  }
+
+  test("select * keeps the _id column") {
+    val stmt = connection.createStatement()
+    val rs   = stmt.executeQuery("select * from people where id = 1")
+    assert(rs.next())
+    assert(columnLabels(rs).contains("_id"), columnLabels(rs).toString)
+    assert(rs.getString("_id") != null)
+  }
+
+  test("select * with a prepared _id parameter returns the _id column") {
+    val collection = TestDatabase.provider.dao("jdbc_task4_ids")
+    collection.drop().result()
+    collection.insertOne(Document("_id" -> "doc-1", "name" -> "one")).result()
+    val ps = connection.prepareStatement("select * from jdbc_task4_ids where _id = ?")
+    ps.setString(1, "doc-1")
+    val rs = ps.executeQuery()
+    assert(rs.next())
+    assert(columnLabels(rs).contains("_id"), columnLabels(rs).toString)
+    assertEquals(rs.getString("_id"), "doc-1")
+    assert(!rs.next())
+    collection.drop().result()
+  }
+
+  test("characterization: select _id as docId returns the document id under the alias") {
+    val stmt       = connection.createStatement()
+    val idRs       = stmt.executeQuery("select _id from people where id = 1")
+    assert(idRs.next())
+    val documentId = idRs.getString("_id")
+    val rs         = stmt.executeQuery("select _id as docId from people where id = 1")
+    assert(rs.next())
+    assertEquals(rs.getString("docId"), documentId)
+    assertEquals(columnLabels(rs), List("docId"))
+  }
+
+  test("characterization: select name hides the _id column") {
+    val stmt = connection.createStatement()
+    val rs   = stmt.executeQuery("select name from people where id = 1")
+    assert(rs.next())
+    assert(!columnLabels(rs).contains("_id"), columnLabels(rs).toString)
+  }
+
+  test("characterization: select _id, name keeps the _id column") {
+    val stmt = connection.createStatement()
+    val rs   = stmt.executeQuery("select _id, name from people where id = 1")
+    assert(rs.next())
+    assert(columnLabels(rs).contains("_id"), columnLabels(rs).toString)
+    assert(rs.getString("_id") != null)
   }
 
 }

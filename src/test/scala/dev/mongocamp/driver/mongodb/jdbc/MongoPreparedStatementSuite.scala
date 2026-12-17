@@ -87,11 +87,11 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(rs.getString("_id"), "n1")
   }
 
-  test("select * keeps today's behaviour (no _id column)") {
+  test("select * keeps the _id column") {
     prepareIdCollection()
     val rs = connection.createStatement().executeQuery("select * from id_detect_jdbc where user_id = 'u1'")
     assertEquals(rs.next(), true)
-    assert(!columnNames(rs).contains("_id"))
+    assert(columnNames(rs).contains("_id"))
     assert(columnNames(rs).contains("user_id"))
     connection.createStatement().executeUpdate("delete from id_detect_jdbc where user_id = 'u1'")
   }
