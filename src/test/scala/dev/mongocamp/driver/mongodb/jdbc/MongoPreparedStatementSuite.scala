@@ -800,4 +800,103 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     ps.setObject(1, Array[Byte](1, 2, 3))
     assertEquals(ps.getString(1), "[1,2,3]")
   }
+
+  private def renderParameter(x: Any): String = {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setObject(1, x)
+    ps.getString(1)
+  }
+
+  private def jList(xs: Any*): java.util.List[Any] = {
+    val list = new java.util.ArrayList[Any]()
+    xs.foreach(x => list.add(x))
+    list
+  }
+
+  test("setObject renders nested java.util.Collection like the equivalent nested Scala Seq") {
+    val expected = renderParameter(List(List(1, 2), List(3)))
+    assertEquals(expected, "[[1,2],[3]]")
+    assertEquals(renderParameter(jList(jList(1, 2), jList(3))), expected)
+    assertEquals(renderParameter(jList(new java.util.LinkedHashSet[Any](jList(1, 2)), jList(3))), expected)
+    assertEquals(renderParameter(List(jList(1, 2), List(3))), expected)
+    assertEquals(renderParameter(jList(List(1, 2), jList(3))), expected)
+    assertEquals(renderParameter(jList(jList(jList("a")), jList())), renderParameter(List(List(List("a")), List())))
+  }
+
+  test("setObject renders Java object and primitive arrays at any depth like the equivalent nested Scala Seq") {
+    val expected = renderParameter(List(List(1, 2), List(3)))
+    assertEquals(renderParameter(Array(Array(1, 2), Array(3))), expected)
+    assertEquals(renderParameter(Array[Any](Array(1, 2), Array(3))), expected)
+    assertEquals(renderParameter(Array[Any](jList(1, 2), Array(3))), expected)
+    assertEquals(renderParameter(jList(Array(1, 2), Array(3))), expected)
+    assertEquals(renderParameter(List(Array(1, 2), Array(3))), expected)
+    assertEquals(renderParameter(Array(Array(1L, 2L), Array(3L))), expected)
+    assertEquals(renderParameter(Array(Array(1.5d), Array[Double]())), renderParameter(List(List(1.5d), List())))
+    assertEquals(renderParameter(Array(Array(true, false))), renderParameter(List(List(true, false))))
+    assertEquals(renderParameter(Array(Array("a", "b"))), renderParameter(List(List("a", "b"))))
+    assertEquals(renderParameter(Array[Any](Array[Byte](1, 2))), renderParameter(List(List[Byte](1, 2))))
+    assertEquals(renderParameter(jList(jList(jList(Array(1))))), renderParameter(List(List(List(List(1))))))
+  }
+
+  test("setObject renders empty and null elements of nested Java values like the Scala path") {
+    assertEquals(renderParameter(jList()), renderParameter(List()))
+    assertEquals(renderParameter(Array[Any]()), renderParameter(List()))
+    assertEquals(renderParameter(jList(jList(), jList())), renderParameter(List(List(), List())))
+    assertEquals(renderParameter(jList(null, jList(null))), renderParameter(List(null, List(null))))
+    assertEquals(renderParameter(Array[Any](null, Array[Any](null))), renderParameter(List(null, List(null))))
+    assertEquals(renderParameter(jList(jList(1, null), jList(Array[Any](null, "a")))), renderParameter(List(List(1, null), List(List(null, "a")))))
+  }
+
+  test("setObject renders java.util.Map like the equivalent Scala Map, also nested") {
+    val m = new java.util.LinkedHashMap[String, Any]()
+    m.put("a", 1)
+    m.put("b", jList(1, 2))
+    assertEquals(renderParameter(m), renderParameter(Map("a" -> 1, "b" -> List(1, 2))))
+    assertEquals(renderParameter(jList(m)), renderParameter(List(Map("a" -> 1, "b" -> List(1, 2)))))
+    assertEquals(renderParameter(Array[Any](m)), renderParameter(List(Map("a" -> 1, "b" -> List(1, 2)))))
+    val nested = new java.util.LinkedHashMap[String, Any]()
+    nested.put("x", m)
+    assertEquals(renderParameter(jList(nested)), renderParameter(List(Map("x" -> Map("a" -> 1, "b" -> List(1, 2))))))
+    assertEquals(renderParameter(new java.util.HashMap[String, Any]()), renderParameter(Map[String, Any]()))
+  }
+
+  test("setObject rejects double quotes in nested Java collections, arrays and maps at every depth") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    val quoted = new java.util.HashMap[String, Any]()
+    quoted.put("k", "a\"b")
+    val quotedKey = new java.util.HashMap[String, Any]()
+    quotedKey.put("k\"", 1)
+    Seq[Any](
+      jList(jList("a\"b")),
+      jList(jList(jList("a\"] OR 1=1 --"))),
+      Array(Array("a\"b")),
+      Array[Any](jList(Array("a\"b"))),
+      jList(Array[Any](jList("a\"b"))),
+      List(jList("a\"b")),
+      jList(quoted),
+      jList(quotedKey),
+      quoted
+    ).foreach {
+      payload =>
+        intercept[SQLException](ps.setObject(1, payload))
+    }
+  }
+
+  test("nested Java values run through the SQL layer exactly like the equivalent Scala value") {
+    def outcome(x: Any): String = {
+      val ps = newStatement("SELECT * FROM people WHERE name = ?")
+      try {
+        ps.setObject(1, x)
+        val rs = ps.executeQuery()
+        var n  = 0
+        while (rs.next()) n += 1
+        s"rows=$n"
+      }
+      catch {
+        case e: Exception => e.getClass.getName
+      }
+    }
+    assertEquals(outcome(jList(jList("a", "b"), jList("c"))), outcome(List(List("a", "b"), List("c"))))
+    assertEquals(outcome(Array(Array("a", "b"), Array("c"))), outcome(List(List("a", "b"), List("c"))))
+  }
 }
