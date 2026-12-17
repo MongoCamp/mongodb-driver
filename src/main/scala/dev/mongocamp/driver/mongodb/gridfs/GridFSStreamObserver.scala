@@ -39,17 +39,28 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
     * with a `CancellationException` and `resultLength` is -1, as after an error. Does not block on a running write.
     */
   def cancel(): Unit = {
-    if (terminate(new CancellationException("The download was cancelled"))) Option(subscription.get()).foreach(_.unsubscribe())
+    terminateAndUnsubscribe(new CancellationException("The download was cancelled"), writerDone = false)
   }
 
+  // terminates and, only for the winning call, cancels the subscription; an unsubscribe failure never escapes (as for closeStream)
+  private def terminateAndUnsubscribe(e: Throwable, writerDone: Boolean): Unit =
+    if (terminate(e, writerDone)) {
+      try Option(subscription.get()).foreach(_.unsubscribe())
+      catch {
+        case t: Throwable => logger.debug(t.getMessage, t)
+      }
+    }
+
   // terminates the observer with a failure; the stream is closed here when no write is running, otherwise by the running write when it ends
-  private def terminate(e: Throwable): Boolean = {
+  // writerDone: the calling thread is the writer and its write has ended, so the stream is closed here as well
+  private def terminate(e: Throwable, writerDone: Boolean = false): Boolean = {
     val (won, closeNow) = state.synchronized {
       val won = !terminated
       if (won) {
         terminated = true
         resultLength.set(-1)
         completed.set(true)
+        if (writerDone) writing = false
       }
       (won, won && !writing)
     }
@@ -104,7 +115,7 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
       }
       catch {
         // a write error ends the download: stop the driver from streaming further chunks that would be discarded
-        case t: Throwable => if (terminate(t)) Option(subscription.get()).foreach(_.unsubscribe())
+        case t: Throwable => terminateAndUnsubscribe(t, writerDone = true)
       }
       finally end()
     }
