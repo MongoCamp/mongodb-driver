@@ -728,11 +728,11 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("getDatabaseMajorVersion should return the major version") {
-    assertEquals(connection.getMetaData.getDatabaseMajorVersion, 3) // Replace with the actual major version
+    assertEquals(connection.getMetaData.getDatabaseMajorVersion, 4) // Replace with the actual major version
   }
 
   test("getDatabaseMinorVersion should return the minor version") {
-    assertEquals(connection.getMetaData.getDatabaseMinorVersion, 4) // Replace with the actual minor version
+    assertEquals(connection.getMetaData.getDatabaseMinorVersion, 0) // Replace with the actual minor version
   }
 
   test("getJDBCMajorVersion should return the JDBC major version") {
