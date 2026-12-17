@@ -945,6 +945,8 @@ object MongoSqlQueryHolder {
     catch {
       case e: net.sf.jsqlparser.parser.ParseException =>
         throw new SQLException("The given SQL is not parsable.", e)
+      case e: net.sf.jsqlparser.parser.TokenMgrException =>
+        throw new SQLException(s"The given SQL is not parsable: ${e.getMessage}", e)
     }
   }
 
