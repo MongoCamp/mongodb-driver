@@ -4,6 +4,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
+import dev.mongocamp.driver.mongodb.test.TestServer
 import java.sql.Connection
 import java.sql.SQLFeatureNotSupportedException
 import java.sql.Savepoint
@@ -15,7 +16,7 @@ class ConnectionSuite extends BaseJdbcSuite {
   test("new MongoJdbcDriver should return the database provider") {
     val driver = new MongoJdbcDriver()
     val connectionUrl =
-      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000"
+      TestServer.jdbcUrl
     val propertiesInfo = driver.getPropertyInfo(connectionUrl, new Properties())
     assertEquals(propertiesInfo.length, 5)
   }
@@ -197,7 +198,7 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("closing a connection twice is a no-op") {
     val c = new MongoJdbcDriver().connect(
-      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      TestServer.jdbcUrl,
       new Properties()
     )
     c.close()
@@ -311,7 +312,7 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("closing a statement twice is a no-op") {
     val c = new MongoJdbcDriver().connect(
-      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      TestServer.jdbcUrl,
       new Properties()
     )
     try {
@@ -325,7 +326,7 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("using a closed statement still throws SQLException") {
     val c = new MongoJdbcDriver().connect(
-      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      TestServer.jdbcUrl,
       new Properties()
     )
     try {

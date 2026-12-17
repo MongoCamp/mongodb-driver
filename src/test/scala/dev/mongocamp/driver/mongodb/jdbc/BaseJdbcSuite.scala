@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
+import dev.mongocamp.driver.mongodb.test.TestServer
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.Properties
@@ -15,7 +16,7 @@ class BaseJdbcSuite extends BasePersonSuite {
     val driver          = new MongoJdbcDriver()
     DriverManager.registerDriver(driver)
     connection = DriverManager.getConnection(
-      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      TestServer.jdbcUrl,
       connectionProps
     )
     // #endregion register-driver
