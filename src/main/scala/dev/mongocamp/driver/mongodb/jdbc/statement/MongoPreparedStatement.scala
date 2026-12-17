@@ -106,7 +106,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
           }
         )
       }
-      val resultSet = new MongoDbResultSet(collectionName.orNull, response.toList, getQueryTimeout, queryHolder.getKeysFromSelect)
+      val resultSet = new MongoDbResultSet(collectionName.orNull, response.toList, getQueryTimeout, queryHolder.getSelectColumns)
       resultSet.connectionClosed = () => connection.isClosed
       _lastResultSet = resultSet
       resultSet

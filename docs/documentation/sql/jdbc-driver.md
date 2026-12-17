@@ -52,6 +52,11 @@ The label based getters of `ResultSet` (`getString`, `getInt`, `getBoolean`, `ge
 ### The `_id` column
 `SELECT *` (also `SELECT p.*`) returns the `_id` column, so `SELECT * FROM people WHERE _id = ?` can be read back by `_id`. A selection of single columns returns only those columns: `SELECT name` hides `_id`, `SELECT _id, name` keeps it, and `SELECT _id AS docId` returns the document id as the column `docId`.
 
+### Column lists, `table.*` and aliases
+`ResultSetMetaData.getColumnCount()` equals the number of column labels, and every index from 1 to the count has a label, name and type, so reading by index and by label returns the same value (a column missing in a row is NULL, `wasNull()` is `true`). The labels follow the select list in order. A column qualified with its table or alias (`SELECT p.name`) is labelled with the plain column name (`name`), and an alias is the label (`SELECT name AS n`).
+
+`table.*` returns only the fields of that table: `SELECT p.* FROM people p JOIN orders o ON ...` returns the fields of `people`, and `SELECT o.*` the fields of `orders` (the nested document of the alias or joined collection, `_id` included). `*` and `table.*` can be combined with further columns and aliases (`SELECT p.*, o.total AS amount`, `SELECT *, name AS n`); the aliases are applied. The expanded columns take the position of the `*` in the select list. If an alias has the same name as an expanded field (`SELECT p.*, p.age AS name`), the later item wins and the result has one column of that name (a document cannot hold the same field twice).
+
 ### Unsupported parameter and batch methods
 `setNString`, `setCharacterStream`, `setNCharacterStream`, `setClob` and `setNClob` bind the text like `setString` (readers are read completely, or up to the given length). Parameter types without a SQL representation (`setBlob`, `setBinaryStream`, `setAsciiStream`, `setUnicodeStream`, `setRef`, `setRowId`, `setSQLXML`, `setArray`) and the batch methods `addBatch` and `executeBatch` throw a `java.sql.SQLFeatureNotSupportedException` instead of silently doing nothing. `execute(sql)` makes its result available through `getResultSet`.
 

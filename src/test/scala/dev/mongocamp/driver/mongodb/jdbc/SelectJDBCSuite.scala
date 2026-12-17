@@ -232,4 +232,129 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     intercept[java.sql.SQLException](ps.executeQuery())
   }
 
+
+  // --- ResultSetMetaData column count vs labels (Task 11) ---
+
+  private def assertConsistent(rs: ResultSet): List[String] = {
+    val md     = rs.getMetaData
+    val labels = columnLabels(rs)
+    assertEquals(labels.size, md.getColumnCount)
+    assertEquals(labels.distinct.size, labels.size, labels.toString)
+    (1 to md.getColumnCount).foreach {
+      i =>
+        assertEquals(md.getColumnName(i), labels(i - 1))
+        md.getColumnType(i)
+        md.getColumnTypeName(i)
+        assertEquals(rs.findColumn(labels(i - 1)), i)
+    }
+    labels
+  }
+
+  private def assertRowAgrees(rs: ResultSet, labels: List[String]): Unit = {
+    labels.zipWithIndex.foreach {
+      case (label, i) =>
+        val byIndex = rs.getObject(i + 1)
+        val nullByIndex = rs.wasNull()
+        val byLabel = rs.getObject(label)
+        assertEquals(byIndex, byLabel, label)
+        assertEquals(nullByIndex, rs.wasNull(), label)
+    }
+  }
+
+  private def withOrders[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao("t11_orders")
+    dao.drop().result()
+    dao.insertOne(Document("oid" -> 77, "pid" -> 1, "total" -> 10, "note" -> "first")).result()
+    try body
+    finally dao.drop().result()
+  }
+
+  private val personFieldCount = 18
+
+  test("select p.*, o.total: column count equals the labels and p.* holds only the fields of p") {
+    withOrders {
+      val rs = connection.createStatement().executeQuery("select p.*, o.total from people p join t11_orders o on p.id = o.pid where p.id = 1")
+      assert(rs.next())
+      val labels = assertConsistent(rs)
+      assertEquals(labels.size, personFieldCount + 1)
+      assert(labels.contains("total") && labels.contains("name") && !labels.contains("oid"), labels.toString)
+      assertRowAgrees(rs, labels)
+      assertEquals(rs.getInt("total"), 10)
+      assertEquals(rs.getString("name"), "Bowen Leon")
+    }
+  }
+
+  test("select o.* returns only the columns of the joined collection") {
+    withOrders {
+      val rs = connection.createStatement().executeQuery("select o.* from people p join t11_orders o on p.id = o.pid where p.id = 1")
+      assert(rs.next())
+      val labels = assertConsistent(rs)
+      assertEquals(labels.sorted, List("_id", "note", "oid", "pid", "total"))
+      assertRowAgrees(rs, labels)
+    }
+  }
+
+  test("select *, name as n: the alias is a column, count equals the labels") {
+    val rs = connection.createStatement().executeQuery("select *, name as n from people where id = 1")
+    assert(rs.next())
+    val labels = assertConsistent(rs)
+    assertEquals(labels.size, personFieldCount + 1)
+    assert(labels.contains("n"), labels.toString)
+    assertEquals(rs.getString("n"), "Bowen Leon")
+    assertEquals(rs.getString(labels.indexOf("n") + 1), "Bowen Leon")
+    assertRowAgrees(rs, labels)
+  }
+
+  test("select p.*, p.name as n: the alias is applied") {
+    val rs = connection.createStatement().executeQuery("select p.*, p.name as n from people p where p.id = 1")
+    assert(rs.next())
+    val labels = assertConsistent(rs)
+    assertEquals(labels.size, personFieldCount + 1)
+    assertEquals(rs.getString("n"), "Bowen Leon")
+    assertRowAgrees(rs, labels)
+  }
+
+  test("an alias colliding with an expanded column is one column holding the aliased value") {
+    val rs = connection.createStatement().executeQuery("select p.*, p.age as name from people p where p.id = 1")
+    assert(rs.next())
+    val labels = assertConsistent(rs)
+    assertEquals(labels.size, personFieldCount)
+    assertEquals(rs.getInt("name"), 25)
+    assertRowAgrees(rs, labels)
+  }
+
+  test("rows missing a selected field return NULL by index and by label") {
+    val dao = TestDatabase.provider.dao("t11_rows")
+    dao.drop().result()
+    dao.insertMany(List(Document("a" -> 1, "b" -> 2), Document("a" -> 3))).result()
+    try {
+      val rs = connection.createStatement().executeQuery("select r.*, r.b as bb, r.zzz as zz from t11_rows r order by a")
+      assert(rs.next())
+      val labels = assertConsistent(rs)
+      assertEquals(labels.sorted, List("_id", "a", "b", "bb", "zz"))
+      assertRowAgrees(rs, labels)
+      assertEquals(rs.getInt("bb"), 2)
+      assert(rs.next())
+      assertRowAgrees(rs, labels)
+      assertEquals(rs.getInt("a"), 3)
+      assertEquals(rs.getString("bb"), null)
+      assert(rs.wasNull())
+      assertEquals(rs.getString(labels.indexOf("zz") + 1), null)
+      assert(rs.wasNull())
+      assertEquals(rs.getString(labels.indexOf("b") + 1), null)
+      assert(rs.wasNull())
+    }
+    finally dao.drop().result()
+  }
+
+  test("a qualified column has the plain column name as label and its value") {
+    val rs = connection.createStatement().executeQuery("select p.name, p.age from people p where p.id = 1")
+    assert(rs.next())
+    val labels = assertConsistent(rs)
+    assertEquals(labels, List("name", "age"))
+    assertEquals(rs.getString(1), "Bowen Leon")
+    assertEquals(rs.getInt("age"), 25)
+    assertRowAgrees(rs, labels)
+  }
+
 }
