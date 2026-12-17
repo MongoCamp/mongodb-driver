@@ -38,7 +38,7 @@ ImageFilesDAO.insertOne(filename, stream, metadata)
 def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int): Observable[ObjectId]
 ```
 
-`GridFSStreamObservable` wraps an `InputStream` as `Observable[ByteBuffer]`. Its `bufferSize` (default 64 KiB) must be greater than 0, otherwise an `IllegalArgumentException` is thrown when the observable is created.
+`GridFSStreamObservable` wraps an `InputStream` as `Observable[ByteBuffer]`. Its `bufferSize` (default 64 KiB) must be greater than 0, otherwise an `IllegalArgumentException` is thrown when the observable is created. `isPublishing` is `true` while a subscription is active and `false` again after completion, failure or cancellation, so it is not a "completed" flag.
 
 ## Find
 
