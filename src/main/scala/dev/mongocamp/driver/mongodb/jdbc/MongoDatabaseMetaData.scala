@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import com.mongodb.ConnectionString
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.database.MongoIndex
@@ -19,6 +20,8 @@ import org.mongodb.scala.bson.BsonNull
 import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.documentToUntypedDocument
 import scala.collection.mutable.ArrayBuffer
+import scala.jdk.CollectionConverters._
+import scala.util.Try
 
 class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMetaData {
   private lazy val semVer          = new Semver(BuildInfo.version)
@@ -697,49 +700,21 @@ object MongoDatabaseMetaData {
   }
 
   /**
-    * Removes the user info of a connection URL. The user info ends at the last `@` before the first `?` (a `#` belongs to the password, as in the Java driver), so an `@` in
-    * the query stays. Text before that `@` counts as user info unless the part before its first `/` is a valid host list, so an `@` in the database name stays.
+    * Rebuilds the connection URL from the parsed [[com.mongodb.ConnectionString]] (scheme, hosts, database) and the query options without credential bearing options
+    * (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. If the URL cannot be parsed only the scheme is returned.
     */
-  private def isHostList(text: String): Boolean = {
-    text.split(',').forall {
-      host =>
-        val colon = host.lastIndexOf(':')
-        host.nonEmpty && (colon < 0 || host.endsWith("]") || (colon + 1 < host.length && host.substring(colon + 1).forall(_.isDigit)))
-    }
-  }
-
-  private def withoutUserInfoPart(url: String): String = {
-    val schemeEnd = url.indexOf("://")
-    if (schemeEnd < 0 || !url.startsWith("mongodb")) {
-      url
-    }
-    else {
-      val authorityStart = schemeEnd + 3
-      val queryStart     = url.indexOf('?', authorityStart)
-      val head           = if (queryStart < 0) url.length else queryStart
-      val at             = url.lastIndexOf('@', head - 1)
-      if (at < authorityStart) {
-        url
-      }
-      else {
-        val userInfo   = url.substring(authorityStart, at)
-        val slash      = userInfo.indexOf('/')
-        val isUserInfo = slash < 0 || !isHostList(userInfo.substring(0, slash))
-        if (isUserInfo) url.substring(0, authorityStart) + url.substring(at + 1) else url
-      }
-    }
-  }
-
-  /** Removes user name and password and every credential bearing option (`authMechanismProperties`, `*password*`, ...) from a connection URL. */
   private[jdbc] def withoutCredentials(url: String): String = {
-    val withoutUserInfo = withoutUserInfoPart(url)
-    val queryStart      = withoutUserInfo.indexOf('?')
-    if (queryStart < 0) {
-      withoutUserInfo
-    }
-    else {
-      val options = withoutUserInfo.substring(queryStart + 1).split("[&;]").filter(_.nonEmpty).filterNot(isCredentialOption)
-      withoutUserInfo.substring(0, queryStart) + (if (options.isEmpty) "" else options.mkString("?", "&", ""))
+    val scheme = if (url != null && url.startsWith("mongodb+srv://")) "mongodb+srv://" else "mongodb://"
+    Try(new ConnectionString(url)).toOption match {
+      case None => scheme
+      case Some(parsed) =>
+        val database = Option(parsed.getDatabase).map(
+          db => "/" + db + Option(parsed.getCollection).map("." + _).getOrElse("")
+        ).getOrElse("")
+        val queryStart = url.indexOf('?')
+        val options    = if (queryStart < 0) Array.empty[String] else url.substring(queryStart + 1).split("[&;]").filter(_.nonEmpty).filterNot(isCredentialOption)
+        val query      = if (options.isEmpty) "" else options.mkString("?", "&", "")
+        (if (parsed.isSrvProtocol) "mongodb+srv://" else "mongodb://") + parsed.getHosts.asScala.mkString(",") + database + query
     }
   }
 }
