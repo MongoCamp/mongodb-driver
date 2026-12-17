@@ -1,5 +1,8 @@
 package dev.mongocamp.driver.mongodb.gridfs
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.{ Logger => LogbackLogger }
+import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
 import dev.mongocamp.driver.mongodb.test.TestDatabase.provider
 import dev.mongocamp.driver.mongodb.GridFSDAO
 import dev.mongocamp.driver.MongoImplicits
@@ -7,11 +10,13 @@ import java.io.ByteArrayInputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
+import org.slf4j.LoggerFactory
 import scala.concurrent.duration._
 import scala.concurrent.Future
-import scala.concurrent.ExecutionContext.Implicits.global
+import scala.concurrent.Promise
 
 class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
 
@@ -61,22 +66,37 @@ class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
     assert(observer.done.isCompleted)
   }
 
-  // observer whose completion arrives after the given delay, the stream records whether it was closed
+  private val scheduler = Executors.newSingleThreadScheduledExecutor()
+
+  override def afterAll(): Unit = {
+    scheduler.shutdownNow()
+    super.afterAll()
+  }
+
+  // observer whose completion arrives after the given delay (no thread is blocked), the stream records whether it was closed
   private def delayedObserver(delay: Duration, closed: AtomicBoolean = new AtomicBoolean(false)): GridFSStreamObserver = {
     val out = new OutputStream {
       def write(b: Int): Unit = ()
       override def close(): Unit = closed.set(true)
     }
     new GridFSStreamObserver(out) {
-      override val done: Future[Long] = Future { Thread.sleep(delay.toMillis); 42L }
+      override val done: Future[Long] = {
+        val promise = Promise[Long]()
+        scheduler.schedule(new Runnable { def run(): Unit = promise.trySuccess(42L) }, delay.toMillis, TimeUnit.MILLISECONDS)
+        promise.future
+      }
     }
   }
 
+  // the actual behaviour test of this suite: fails with a TimeoutException on the 10s default
   test("default download overload waits without limit") {
-    val observer = delayedObserver(DefaultMaxWaitDuration + 1.second)
+    val delay = DefaultMaxWaitDuration + 1.second
+    assert(delay < munitTimeout, s"the stub delay $delay must stay below the suite timeout $munitTimeout")
+    val observer = delayedObserver(delay)
     assertEquals(CancelFilesDAO.streamObserverResult(observer), 42L)
   }
 
+  // characterization
   test("explicit maxWait still times out and cancels the download") {
     val closed   = new AtomicBoolean(false)
     val observer = delayedObserver(5.seconds, closed)
@@ -85,10 +105,18 @@ class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
     assert(observer.completed.get())
   }
 
+  // characterization
   test("a failed download still throws") {
-    val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
-    observer.onError(new IllegalStateException("boom"))
-    intercept[IllegalStateException](CancelFilesDAO.streamObserverResult(observer))
+    // the observer logs the error with a stack trace, silence it for this test
+    val logger   = LoggerFactory.getLogger(classOf[GridFSStreamObserver]).asInstanceOf[LogbackLogger]
+    val previous = logger.getLevel
+    logger.setLevel(Level.OFF)
+    try {
+      val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
+      observer.onError(new IllegalStateException("boom"))
+      intercept[IllegalStateException](CancelFilesDAO.streamObserverResult(observer))
+    }
+    finally logger.setLevel(previous)
   }
 
   test("the default wait of the download overloads is unlimited") {
