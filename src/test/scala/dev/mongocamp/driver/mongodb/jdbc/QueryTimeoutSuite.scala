@@ -79,6 +79,21 @@ class QueryTimeoutSuite extends BaseJdbcSuite {
     }
   }
 
+  test("without setQueryTimeout there is no server limit (as in 3.3.7): no maxTimeMS, the client waits 10 seconds") {
+    val statement = listenedConnection.createStatement()
+    assertEquals(statement.getQueryTimeout, 10)
+    val sent = sentCommands {
+      val rs = statement.executeQuery(s"select _id, i, g from $table where i < 3")
+      assert(rs.next())
+      rs.updateInt("g", 7)
+      rs.updateRow()
+    }
+    assertEquals(sent.map(_._1).filterNot(_ == "getMore"), List("aggregate", "update"))
+    sent.foreach {
+      case (name, maxTime) => assertEquals(maxTime, None, name)
+    }
+  }
+
   test("a negative query timeout is rejected") {
     intercept[SQLException](connection.createStatement().setQueryTimeout(-1))
   }

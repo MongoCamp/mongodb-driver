@@ -624,10 +624,15 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     data.updated(index, currentRow)
   }
 
-  // the statement's query timeout (seconds, 0 is no limit) is the server operation timeout of the row operations; the client waits a little longer
+  // set by the statement when setQueryTimeout was called: then the query timeout (seconds, 0 is no limit) is also the server operation timeout
+  // of the row operations and the client waits a little longer; otherwise the client waits the query timeout only, as in 3.3.7
+  private[jdbc] var serverTimeout: Boolean = false
   private def timedCollection: MongoCollection[Document] =
-    if (queryTimeOut > 0) collectionDao.collection.withTimeout(Duration(queryTimeOut.toLong, TimeUnit.SECONDS)) else collectionDao.collection
-  private def clientWait: Duration = if (queryTimeOut > 0) Duration(queryTimeOut.toLong + 5, TimeUnit.SECONDS) else Duration.Inf
+    if (serverTimeout && queryTimeOut > 0) collectionDao.collection.withTimeout(Duration(queryTimeOut.toLong, TimeUnit.SECONDS))
+    else collectionDao.collection
+  private def clientWait: Duration =
+    if (queryTimeOut <= 0) Duration.Inf
+    else Duration(queryTimeOut.toLong + (if (serverTimeout) 5 else 0), TimeUnit.SECONDS)
   private def idFilter(row: Document): Bson =
     Filters.equal("_id", row.get("_id").getOrElse(throw new SQLException("No _id field in current row")))
   private def timed[T](block: => T): T =
