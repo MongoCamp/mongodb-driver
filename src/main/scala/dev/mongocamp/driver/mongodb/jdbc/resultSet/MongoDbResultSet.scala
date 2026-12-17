@@ -256,9 +256,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     // the label is a key of the row (also a flat key with a dot like `sum(p.age)`), otherwise a nested path
     val value: Any = currentRow.get(columnLabel).map(BsonConverter.fromBson).getOrElse(currentRow.getValue(columnLabel))
     value match {
-      case b: BsonInt32  => b.doubleValue()
-      case b: BsonInt64  => b.doubleValue()
-      case b: BsonDouble => b.doubleValue()
+      case n: java.lang.Number => n.doubleValue()
       case _ =>
         Option(value)
           .flatMap(

@@ -37,7 +37,8 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   def this(dao: MongoDAO[Document], data: List[Document], keySet: List[String]) = {
     this()
-    val row: Document = extractDocumentFromDataList(data)
+    // without rows the columns come from the select list (unless a `*` needs the fields of a row)
+    val row: Document = if (data.isEmpty && keySet.nonEmpty && !keySet.exists(isStarMarker)) Document() else extractDocumentFromDataList(data)
     this.document = row
     this.collectionDao = dao
     this.keySet = keySet
