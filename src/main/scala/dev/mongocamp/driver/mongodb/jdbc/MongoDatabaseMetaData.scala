@@ -3,6 +3,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 import com.mongodb.ConnectionString
 import com.mongodb.spi.dns.DnsClient
 import com.vdurmont.semver4j.Semver
+import dev.mongocamp.driver.mongodb.database.CollectionInfo
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
@@ -41,7 +42,13 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     Document(bson)
   }
 
-  private[jdbc] def readIndexes(read: => List[MongoIndex]): List[MongoIndex] =
+  // a result set without rows still reports its columns (getMetaData of an empty result set)
+  private def resultSetOf(documents: List[Document], columns: List[String]): ResultSet =
+    new MongoDbResultSet(null, documents, 10, if (documents.isEmpty) columns else List.empty)
+
+  private def emptyResultSet(columns: List[String]): ResultSet = resultSetOf(List.empty, columns)
+
+  private[jdbc] def readIndexes[A](read: => A): A =
     try read
     catch {
       case e: SQLException => throw e
@@ -351,46 +358,51 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def dataDefinitionIgnoredInTransactions(): Boolean = false
 
-  override def getProcedures(catalog: String, schemaPattern: String, procedureNamePattern: String): ResultSet = { new MongoDbResultSet(null, List.empty, 10) }
+  override def getProcedures(catalog: String, schemaPattern: String, procedureNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.ProceduresColumns)
 
-  override def getProcedureColumns(catalog: String, schemaPattern: String, procedureNamePattern: String, columnNamePattern: String): ResultSet = {
-    new MongoDbResultSet(null, List.empty, 10)
-  }
+  override def getProcedureColumns(catalog: String, schemaPattern: String, procedureNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.ProcedureColumnsColumns)
 
   override def getTables(catalog: String, schemaPattern: String, tableNamePattern: String, types: Array[String]): ResultSet = sqlErrors {
     val schemaMatches    = patternMatcher(schemaPattern)
     val tableNameMatches = patternMatcher(tableNamePattern)
-    val documents: List[Document] = connection.getDatabaseProvider.databaseNames
+    // collections (also time-series) are `TABLE`, the legacy `COLLECTION` of earlier versions is accepted as well; views are `VIEW`;
+    // null or an empty array (which tools and 3.3.7 callers pass for "any type") returns all; system.* namespaces are never listed
+    val anyType     = types == null || types.isEmpty
+    def typeRequested(names: String*): Boolean = anyType || types.exists(t => t != null && names.exists(name => t.equalsIgnoreCase(name)))
+    val wantTables  = typeRequested("TABLE", "COLLECTION")
+    val wantViews   = typeRequested("VIEW")
+    val documents: List[Document] = if (!wantTables && !wantViews) List.empty else connection.getDatabaseProvider.databaseNames
       .filter(
         schemaMatches
       )
       .flatMap(
         dbName => {
-          val collDocuments: List[Document] = connection.getDatabaseProvider
-            .collectionNames(dbName)
-            .filter(
-              tableNameMatches
-            )
-            .map(
-              collName => {
+          val collDocuments: List[Document] = userCollections(dbName, tableNameMatches)
+            .map(info => (info.name, tableType(info)))
+            .filter {
+              case (_, tableTypeName) => if (tableTypeName == "VIEW") wantViews else wantTables
+            }
+            .map {
+              case (collName, tableTypeName) => {
+                val remarks = if (tableTypeName == "VIEW") "VIEW" else "COLLECTION"
                 Document(
                   "TABLE_CAT"                 -> BsonString(DatabaseNameKey),
                   "TABLE_SCHEM"               -> BsonString(dbName),
                   "TABLE_NAME"                -> BsonString(collName),
-                  "TABLE_TYPE"                -> BsonString("TABLE"),
-                  "REMARKS"                   -> BsonString("COLLECTION"),
+                  "TABLE_TYPE"                -> BsonString(tableTypeName),
+                  "REMARKS"                   -> BsonString(remarks),
                   "TYPE_CAT"                  -> BsonString(DatabaseNameKey),
                   "TYPE_SCHEM"                -> BsonString(dbName),
-                  "TYPE_NAME"                 -> BsonString("COLLECTION"),
+                  "TYPE_NAME"                 -> BsonString(remarks),
                   "SELF_REFERENCING_COL_NAME" -> BsonNull(),
                   "REF_GENERATION"            -> BsonNull()
                 )
               }
-            )
+            }
           collDocuments
         }
       )
-    new MongoDbResultSet(null, documents, 10)
+    resultSetOf(documents, MongoDatabaseMetaData.TablesColumns)
   }
 
   override def getSchemas: ResultSet = getSchemas("", null)
@@ -401,7 +413,8 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   }
 
   override def getTableTypes: ResultSet = {
-    val documents = List(Document("TABLE_TYPE" -> "COLLECTION"))
+    // ordered by TABLE_TYPE as the javadoc requires
+    val documents = List(Document("TABLE_TYPE" -> "TABLE"), Document("TABLE_TYPE" -> "VIEW"))
     new MongoDbResultSet(null, documents, 10)
   }
 
@@ -412,22 +425,20 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     val databaseNames     = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
     val documents      = ArrayBuffer[Document]()
     val schemaExplorer = new SchemaExplorer()
-    var i              = 0
     databaseNames.map(
       dbName => {
-        val allCollections = connection.getDatabaseProvider.collectionNames(dbName)
-        val filtered = allCollections.filter(
-          tableNameMatches
-        )
+        // views are listed (JDBC lists view columns), system.* namespaces are not
+        val filtered = userCollections(dbName, tableNameMatches).map(_.name)
         filtered.map(
           table => {
             val dao            = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
             val schemaAnalysis = schemaExplorer.analyzeSchema(dao)
-            val relevantColumns = schemaAnalysis.fields.filter(
-              field => columnNameMatches(field.name)
-            )
-            relevantColumns.foreach(
-              schemaAnalysis => {
+            // the position is the position of the field in the table, the pattern only selects the rows
+            val relevantColumns = schemaAnalysis.fields.zipWithIndex.filter {
+              case (field, _) => columnNameMatches(field.name)
+            }
+            relevantColumns.foreach {
+              case (schemaAnalysis, position) => {
                 val fieldTypeName              = schemaAnalysis.fieldTypes.head.fieldType
                 var decimalDigits: Option[Int] = None
                 val fieldType = fieldTypeName match {
@@ -471,7 +482,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     "SQL_DATA_TYPE"     -> null,
                     "SQL_DATETIME_SUB"  -> null,
                     "CHAR_OCTET_LENGTH" -> null,
-                    "ORDINAL_POSITION"  -> (i + 1),
+                    "ORDINAL_POSITION"  -> (position + 1),
                     "IS_NULLABLE"       -> "YES",
                     "SCOPE_CATALOG"      -> null,
                     "SCOPE_SCHEMA"       -> null,
@@ -483,32 +494,38 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     "SCOPE_CATLOG"       -> null
                   )
                 )
-                i = i + 1
               }
-            )
+            }
           }
         )
       }
     )
-    new MongoDbResultSet(null, documents.toList, 10)
+    resultSetOf(documents.toList, MongoDatabaseMetaData.ColumnsColumns)
   }
 
-  override def getColumnPrivileges(catalog: String, schema: String, table: String, columnNamePattern: String): ResultSet = {
-    null
-  }
+  override def getColumnPrivileges(catalog: String, schema: String, table: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.ColumnPrivilegesColumns)
 
-  override def getTablePrivileges(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = {
-    null
-  }
+  override def getTablePrivileges(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.TablePrivilegesColumns)
 
-  override def getBestRowIdentifier(catalog: String, schema: String, table: String, scope: Int, nullable: Boolean): ResultSet = {
-    null
-  }
+  override def getBestRowIdentifier(catalog: String, schema: String, table: String, scope: Int, nullable: Boolean): ResultSet = emptyResultSet(MongoDatabaseMetaData.BestRowColumns)
 
-  override def getVersionColumns(catalog: String, schema: String, table: String): ResultSet = {
-    null
-  }
+  override def getVersionColumns(catalog: String, schema: String, table: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.BestRowColumns)
 
+  // the collections of a database that match the table name, without the `system.*` namespaces
+  private def userCollections(dbName: String, tableNameMatches: String => Boolean): List[CollectionInfo] =
+    connection.getDatabaseProvider.collectionInfos(dbName).filter(info => tableNameMatches(info.name) && !info.name.startsWith("system."))
+
+  // a missing `type` (servers before 3.4) is a collection
+  private def collectionType(info: CollectionInfo): String = Option(info.collectionType).getOrElse("collection")
+
+  // the TABLE_TYPE of getTables: a view is `VIEW`, collections and time-series collections are `TABLE`
+  private def tableType(info: CollectionInfo): String = if (collectionType(info) == "view") "VIEW" else "TABLE"
+
+  // the collection types whose indexes can be listed (a view has none, listIndexes fails on it)
+  private val IndexedCollectionTypes = Set("collection", "timeseries")
+
+  // MongoDB's primary key is `_id` (unique, named `_id_`); other unique indexes are listed by getIndexInfo.
+  // Views and time-series collections have no `_id_` index, so only collections of type "collection" have a primary key.
   override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = sqlErrors {
     val schemaMatches    = nameMatcher(schema)
     val tableNameMatches = nameMatcher(table)
@@ -516,44 +533,29 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
       .filter(schemaMatches)
       .flatMap(
         dbName =>
-          connection.getDatabaseProvider
-            .collectionNames(dbName)
-            .filter(tableNameMatches)
-            .flatMap(
-              collName => {
-                val dao           = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$collName")
-                val uniqueIndices = readIndexes(dao.indexList()).filter(_.unique)
-                uniqueIndices.map(
-                  i =>
-                    ListMap[String, Any](
-                      "TABLE_CAT"   -> DatabaseNameKey,
-                      "TABLE_SCHEM" -> dbName,
-                      "TABLE_NAME"  -> collName,
-                      "COLUMN_NAME" -> i.fields.head,
-                      "KEY_SEQ"     -> 1,
-                      "PK_NAME"     -> i.name
-                    )
+          userCollections(dbName, tableNameMatches)
+            .filter(info => collectionType(info) == "collection")
+            .map(_.name)
+            .map(
+              collName =>
+                ordered(
+                  ListMap[String, Any](
+                    "TABLE_CAT"   -> DatabaseNameKey,
+                    "TABLE_SCHEM" -> dbName,
+                    "TABLE_NAME"  -> collName,
+                    "COLUMN_NAME" -> "_id",
+                    "KEY_SEQ"     -> 1,
+                    "PK_NAME"     -> "_id_"
+                  )
                 )
-              }
             )
       )
-    new MongoDbResultSet(
-      null,
-      pkDocuments.map(
-        i => ordered(i)
-      ),
-      10
-    )
-
+    resultSetOf(pkDocuments, MongoDatabaseMetaData.PrimaryKeysColumns)
   }
 
-  override def getImportedKeys(catalog: String, schema: String, table: String): ResultSet = {
-    null
-  }
+  override def getImportedKeys(catalog: String, schema: String, table: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.KeysColumns)
 
-  override def getExportedKeys(catalog: String, schema: String, table: String): ResultSet = {
-    null
-  }
+  override def getExportedKeys(catalog: String, schema: String, table: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.KeysColumns)
 
   override def getCrossReference(
     parentCatalog: String,
@@ -562,9 +564,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     foreignCatalog: String,
     foreignSchema: String,
     foreignTable: String
-  ): ResultSet = {
-    null
-  }
+  ): ResultSet = emptyResultSet(MongoDatabaseMetaData.KeysColumns)
 
   override def getTypeInfo: ResultSet = {
     val objectIdValue = "OBJECT_ID"
@@ -624,46 +624,59 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     val schemaMatches    = nameMatcher(schema)
     val tableNameMatches = nameMatcher(table)
     val databaseNames    = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
-    val documents = ArrayBuffer[Document]()
-    databaseNames.map(
-      dbName => {
-        val allCollections = connection.getDatabaseProvider.collectionNames(dbName)
-        allCollections
-          .filter(tableNameMatches)
-          .map(
-            table => {
-              val dao = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
-              readIndexes(dao.indexList())
-                .map(
-                  index => {
-                    val fields = index.fields
-                    fields.zipWithIndex.foreach {
-                      case (field, i) =>
-                        documents += ordered(
-                          ListMap(
-                            "TABLE_CAT"        -> DatabaseNameKey,
-                            "TABLE_SCHEM"      -> dbName,
-                            "TABLE_NAME"       -> table,
-                            "NON_UNIQUE"       -> !index.unique,
-                            "INDEX_QUALIFIER"  -> dbName,
-                            "INDEX_NAME"       -> index.name,
-                            "TYPE"             -> DatabaseMetaData.tableIndexOther.toInt,
-                            "ORDINAL_POSITION" -> (i + 1),
-                            "COLUMN_NAME"      -> field,
-                            "ASC_OR_DESC"      -> "A",
-                            "CARDINALITY"      -> 0L,
-                            "PAGES"            -> 0L,
-                            "FILTER_CONDITION" -> ""
-                          )
-                        )
-                    }
+    val documents = databaseNames.flatMap(
+      dbName =>
+        // views have no indexes (listIndexes fails on them), only collections and time-series collections are read
+        userCollections(dbName, tableNameMatches)
+          .filter(info => IndexedCollectionTypes.contains(collectionType(info)))
+          .map(_.name)
+          .flatMap(
+            collName => {
+              val dao     = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$collName")
+              val indexes = readIndexes(MongoIndex.readIndexDocuments(dao.collection.listIndexes[Document]())).filter { case (index, _) => !unique || index.unique }
+              val rows = indexes.flatMap {
+                case (index, document) =>
+                  val hashed = index.keys.values.exists(_ == "hashed")
+                  // the filter as the server returned it, so its JSON keeps the key order
+                  val filter = document.get("partialFilterExpression").map(indexFilterCondition).orNull
+                  index.fields.zipWithIndex.map {
+                    case (field, i) =>
+                      // per key field: text fields (stored as `_fts`), hashed and geospatial fields have no direction
+                      val ascDesc =
+                        index.keys.get(field) match {
+                          case Some(direction: Number) if direction.doubleValue() > 0 => "A"
+                          case Some(direction: Number) if direction.doubleValue() < 0 => "D"
+                          case _                                                       => null
+                        }
+                      val indexType = if (hashed) DatabaseMetaData.tableIndexHashed.toInt else DatabaseMetaData.tableIndexOther.toInt
+                      ((!index.unique, indexType, index.name, i + 1), ListMap[String, Any](
+                        "TABLE_CAT"        -> DatabaseNameKey,
+                        "TABLE_SCHEM"      -> dbName,
+                        "TABLE_NAME"       -> collName,
+                        "NON_UNIQUE"       -> !index.unique,
+                        "INDEX_QUALIFIER"  -> DatabaseNameKey,
+                        "INDEX_NAME"       -> index.name,
+                        "TYPE"             -> indexType,
+                        "ORDINAL_POSITION" -> (i + 1),
+                        "COLUMN_NAME"      -> field,
+                        "ASC_OR_DESC"      -> ascDesc,
+                        "CARDINALITY"      -> 0L,
+                        "PAGES"            -> 0L,
+                        "FILTER_CONDITION" -> filter
+                      ))
                   }
-                )
+              }
+              // javadoc order: NON_UNIQUE, TYPE, INDEX_NAME, ORDINAL_POSITION
+              rows.sortBy(_._1)(Ordering.Tuple4(Ordering.Boolean, Ordering.Int, Ordering.String, Ordering.Int)).map(row => ordered(row._2))
             }
           )
-      }
     )
-    new MongoDbResultSet(null, documents.toList, 10)
+    resultSetOf(documents, MongoDatabaseMetaData.IndexInfoColumns)
+  }
+
+  private def indexFilterCondition(expression: org.bson.BsonValue): String = expression match {
+    case document: org.bson.BsonDocument => document.toJson
+    case other                           => other.toString
   }
 
   override def supportsResultSetType(`type`: Int): Boolean = {
@@ -692,9 +705,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsBatchUpdates(): Boolean = false
 
-  override def getUDTs(catalog: String, schemaPattern: String, typeNamePattern: String, types: Array[Int]): ResultSet = {
-    new MongoDbResultSet(null, List.empty, 10)
-  }
+  override def getUDTs(catalog: String, schemaPattern: String, typeNamePattern: String, types: Array[Int]): ResultSet = emptyResultSet(MongoDatabaseMetaData.UdtsColumns)
 
   override def getConnection: Connection = connection
 
@@ -706,13 +717,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsGetGeneratedKeys(): Boolean = false
 
-  override def getSuperTypes(catalog: String, schemaPattern: String, typeNamePattern: String): ResultSet = { new MongoDbResultSet(null, List.empty, 10) }
+  override def getSuperTypes(catalog: String, schemaPattern: String, typeNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.SuperTypesColumns)
 
-  override def getSuperTables(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = { new MongoDbResultSet(null, List.empty, 10) }
+  override def getSuperTables(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.SuperTablesColumns)
 
-  override def getAttributes(catalog: String, schemaPattern: String, typeNamePattern: String, attributeNamePattern: String): ResultSet = {
-    new MongoDbResultSet(null, List.empty, 10)
-  }
+  override def getAttributes(catalog: String, schemaPattern: String, typeNamePattern: String, attributeNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.AttributesColumns)
 
   override def supportsResultSetHoldability(holdability: Int): Boolean = false
 
@@ -742,24 +751,20 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
       .map(
         dbName => Document("TABLE_SCHEM" -> dbName, "TABLE_CATALOG" -> DatabaseNameKey)
       )
-    new MongoDbResultSet(null, documents, 10)
+    resultSetOf(documents, List("TABLE_SCHEM", "TABLE_CATALOG"))
   }
 
   override def supportsStoredFunctionsUsingCallSyntax(): Boolean = false
 
   override def autoCommitFailureClosesAllResultSets(): Boolean = false
 
-  override def getClientInfoProperties: ResultSet = { new MongoDbResultSet(null, List.empty, 10) }
+  override def getClientInfoProperties: ResultSet = emptyResultSet(MongoDatabaseMetaData.ClientInfoColumns)
 
-  override def getFunctions(catalog: String, schemaPattern: String, functionNamePattern: String): ResultSet = { new MongoDbResultSet(null, List.empty, 10) }
+  override def getFunctions(catalog: String, schemaPattern: String, functionNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.FunctionsColumns)
 
-  override def getFunctionColumns(catalog: String, schemaPattern: String, functionNamePattern: String, columnNamePattern: String): ResultSet = {
-    new MongoDbResultSet(null, List.empty, 10)
-  }
+  override def getFunctionColumns(catalog: String, schemaPattern: String, functionNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.FunctionColumnsColumns)
 
-  override def getPseudoColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = {
-    new MongoDbResultSet(null, List.empty, 10)
-  }
+  override def getPseudoColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.PseudoColumnsColumns)
 
   override def generatedKeyAlwaysReturned(): Boolean = false
 
@@ -769,6 +774,51 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 }
 
 object MongoDatabaseMetaData {
+
+  // the columns of the result sets in the order of the JDBC javadoc, reported also by result sets without rows
+  private val TablesColumns = List(
+    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "TABLE_TYPE", "REMARKS", "TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "SELF_REFERENCING_COL_NAME", "REF_GENERATION"
+  )
+  private val ColumnsColumns = List(
+    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "TYPE_NAME", "COLUMN_SIZE", "BUFFER_LENGTH", "DECIMAL_DIGITS", "NUM_PREC_RADIX", "NULLABLE", "REMARKS",
+    "COLUMN_DEF", "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SCOPE_CATALOG", "SCOPE_SCHEMA", "SCOPE_TABLE", "SOURCE_DATA_TYPE",
+    "IS_AUTOINCREMENT", "IS_GENERATEDCOLUMN", "SCOPE_CATLOG"
+  )
+  private val PrimaryKeysColumns = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "KEY_SEQ", "PK_NAME")
+  private val IndexInfoColumns = List(
+    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "NON_UNIQUE", "INDEX_QUALIFIER", "INDEX_NAME", "TYPE", "ORDINAL_POSITION", "COLUMN_NAME", "ASC_OR_DESC", "CARDINALITY", "PAGES",
+    "FILTER_CONDITION"
+  )
+  private val ProceduresColumns =
+    List("PROCEDURE_CAT", "PROCEDURE_SCHEM", "PROCEDURE_NAME", "reserved1", "reserved2", "reserved3", "REMARKS", "PROCEDURE_TYPE", "SPECIFIC_NAME")
+  private val ProcedureColumnsColumns = List(
+    "PROCEDURE_CAT", "PROCEDURE_SCHEM", "PROCEDURE_NAME", "COLUMN_NAME", "COLUMN_TYPE", "DATA_TYPE", "TYPE_NAME", "PRECISION", "LENGTH", "SCALE", "RADIX", "NULLABLE", "REMARKS",
+    "COLUMN_DEF", "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SPECIFIC_NAME"
+  )
+  private val UdtsColumns        = List("TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "CLASS_NAME", "DATA_TYPE", "REMARKS", "BASE_TYPE")
+  private val SuperTypesColumns  = List("TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "SUPERTYPE_CAT", "SUPERTYPE_SCHEM", "SUPERTYPE_NAME")
+  private val SuperTablesColumns = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "SUPERTABLE_NAME")
+  private val AttributesColumns = List(
+    "TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "ATTR_NAME", "DATA_TYPE", "ATTR_TYPE_NAME", "ATTR_SIZE", "DECIMAL_DIGITS", "NUM_PREC_RADIX", "NULLABLE", "REMARKS", "ATTR_DEF",
+    "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SCOPE_CATALOG", "SCOPE_SCHEMA", "SCOPE_TABLE", "SOURCE_DATA_TYPE"
+  )
+  private val ColumnPrivilegesColumns = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "GRANTOR", "GRANTEE", "PRIVILEGE", "IS_GRANTABLE")
+  private val TablePrivilegesColumns  = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "GRANTOR", "GRANTEE", "PRIVILEGE", "IS_GRANTABLE")
+  private val BestRowColumns          = List("SCOPE", "COLUMN_NAME", "DATA_TYPE", "TYPE_NAME", "COLUMN_SIZE", "BUFFER_LENGTH", "DECIMAL_DIGITS", "PSEUDO_COLUMN")
+  private val KeysColumns = List(
+    "PKTABLE_CAT", "PKTABLE_SCHEM", "PKTABLE_NAME", "PKCOLUMN_NAME", "FKTABLE_CAT", "FKTABLE_SCHEM", "FKTABLE_NAME", "FKCOLUMN_NAME", "KEY_SEQ", "UPDATE_RULE", "DELETE_RULE",
+    "FK_NAME", "PK_NAME", "DEFERRABILITY"
+  )
+  private val FunctionsColumns = List("FUNCTION_CAT", "FUNCTION_SCHEM", "FUNCTION_NAME", "REMARKS", "FUNCTION_TYPE", "SPECIFIC_NAME")
+  private val FunctionColumnsColumns = List(
+    "FUNCTION_CAT", "FUNCTION_SCHEM", "FUNCTION_NAME", "COLUMN_NAME", "COLUMN_TYPE", "DATA_TYPE", "TYPE_NAME", "PRECISION", "LENGTH", "SCALE", "RADIX", "NULLABLE", "REMARKS",
+    "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SPECIFIC_NAME"
+  )
+  private val PseudoColumnsColumns = List(
+    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "COLUMN_SIZE", "DECIMAL_DIGITS", "NUM_PREC_RADIX", "COLUMN_USAGE", "REMARKS", "CHAR_OCTET_LENGTH",
+    "IS_NULLABLE"
+  )
+  private val ClientInfoColumns = List("NAME", "MAX_LEN", "DEFAULT_VALUE", "DESCRIPTION")
 
   private val CredentialOptions = Set("authmechanismproperties")
 
