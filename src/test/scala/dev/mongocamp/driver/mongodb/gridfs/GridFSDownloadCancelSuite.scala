@@ -8,7 +8,10 @@ import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeoutException
+import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
 import scala.concurrent.duration._
+import scala.concurrent.Future
+import scala.concurrent.ExecutionContext.Implicits.global
 
 class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
 
@@ -56,5 +59,39 @@ class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
     assert(thrown.exists(_.isInstanceOf[InterruptedException]))
     assert(flag)
     assert(observer.done.isCompleted)
+  }
+
+  // observer whose completion arrives after the given delay, the stream records whether it was closed
+  private def delayedObserver(delay: Duration, closed: AtomicBoolean = new AtomicBoolean(false)): GridFSStreamObserver = {
+    val out = new OutputStream {
+      def write(b: Int): Unit = ()
+      override def close(): Unit = closed.set(true)
+    }
+    new GridFSStreamObserver(out) {
+      override val done: Future[Long] = Future { Thread.sleep(delay.toMillis); 42L }
+    }
+  }
+
+  test("default download overload waits without limit") {
+    val observer = delayedObserver(DefaultMaxWaitDuration + 1.second)
+    assertEquals(CancelFilesDAO.streamObserverResult(observer), 42L)
+  }
+
+  test("explicit maxWait still times out and cancels the download") {
+    val closed   = new AtomicBoolean(false)
+    val observer = delayedObserver(5.seconds, closed)
+    intercept[TimeoutException](CancelFilesDAO.streamObserverResult(observer, 200.millis))
+    assert(closed.get())
+    assert(observer.completed.get())
+  }
+
+  test("a failed download still throws") {
+    val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
+    observer.onError(new IllegalStateException("boom"))
+    intercept[IllegalStateException](CancelFilesDAO.streamObserverResult(observer))
+  }
+
+  test("the default wait of the download overloads is unlimited") {
+    assertEquals(Base.DownloadDefaultMaxWait, Duration.Inf)
   }
 }
