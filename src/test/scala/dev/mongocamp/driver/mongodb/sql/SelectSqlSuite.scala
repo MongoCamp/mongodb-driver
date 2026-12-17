@@ -737,6 +737,14 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(values("select distinct p.age from people p group by p.age, p.gender order by age", "age"), ages)
   }
 
+  test("DISTINCT with GROUP BY and an aggregate: groups by every key, then removes duplicate output rows") {
+    val perGroup = values("select age, gender, count(*) as c from people group by age, gender", "age", "c")
+    val expected = perGroup.distinct.sortBy(r => (r.head, r(1)))
+    assert(expected.size < perGroup.size, "fixture needs duplicate (age, count) pairs")
+    assertEquals(values("select distinct age, count(*) as c from people group by age, gender order by age, c", "age", "c"), expected)
+    assertEquals(values("select distinct p.age, count(*) as c from people p group by p.age, p.gender order by p.age, c", "age", "c"), expected)
+  }
+
   test("characterization: DISTINCT with count(*) counts per distinct value") {
     val doc = rows("select distinct favoriteFruit, count(*) from people order by count(*) desc").head
     assertEquals(doc.getInteger("count(*)").toInt, 71)

@@ -72,6 +72,8 @@ class MongoSqlQueryHolder {
   private val MergedRowField = "_mongocamp_row"
   private val GroupKeyPrefix = "_mongocamp_group_"
   private val AggregatePrefix = "_mongocamp_aggregate_"
+  // internal field -> label of the rows of a SELECT (an aggregate label with a dot)
+  private val renamedFields: mutable.ListBuffer[(String, String)] = mutable.ListBuffer.empty
 
   def this(statement: net.sf.jsqlparser.statement.Statement) = {
     this()
@@ -177,7 +179,14 @@ class MongoSqlQueryHolder {
         // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
         val pipeline           = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
         val originalObservable = provider.dao(getCollection).findAggregated(pipeline, allowDiskUsage)
-        originalObservable
+        if (renamedFields.isEmpty) originalObservable
+        else
+          originalObservable.map(
+            document =>
+              renamedFields.foldLeft(document) {
+                case (row, (field, label)) => row.get(field).map(value => (row - field) + (label -> value)).getOrElse(row)
+              }
+          )
 
       case SQLCommandType.Update =>
         val updateSet = setElement.getOrElse(throw new IllegalArgumentException("update set element must be defined"))
@@ -712,9 +721,6 @@ class MongoSqlQueryHolder {
             Map("$" + f.getName.toLowerCase -> argument)
           }
         if (grouped) {
-          if (maybeDistinct.nonEmpty && maybeGroupByElement.nonEmpty && !keyExpressions.forall(k => selectItems.exists(se => groupKeyOf(itemExpression(se)) == groupKeyOf(k)))) {
-            throw new IllegalArgumentException("DISTINCT with GROUP BY needs every GROUP BY column in the select list")
-          }
           val accumulators = ArrayBuffer[(String, Any)]()
           selectItems.foreach {
             se =>
@@ -747,17 +753,25 @@ class MongoSqlQueryHolder {
           val target = aliasTarget(expression)
           if (grouped) groupedField(target).getOrElse(target.toString) else columnPath(target)
         }
-        Option(plainSelect.getOrderByElements).foreach {
-          orderBy =>
-            val keys = orderBy.asScala.toList.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
-            // in ORDER BY order, the first occurrence of a field decides
-            aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
-        }
         Option(plainSelect.getHaving()).foreach {
           having =>
             val filterQuery = mutable.Map[String, Any]()
             parseWhere(having, filterQuery, List.empty, orderPath)
             aggregatePipeline += Map("$match" -> filterQuery)
+        }
+        // DISTINCT with GROUP BY and aggregates: the rows are grouped by every GROUP BY column first, then the rows that are equal
+        // in all selected output fields collapse (without aggregates the selected GROUP BY columns are the keys, see keyExpressions)
+        if (maybeDistinct.nonEmpty && maybeGroupByElement.nonEmpty && selectItems.exists(se => isFunction(itemExpression(se)))) {
+          val fields = selectItems.toList.map(outputPath).distinct
+          aggregatePipeline += Map(
+            "$group" -> (ListMap[String, Any]("_id" -> ListMap.from(fields.map(f => f -> ("$" + f)))) ++ fields.map(f => f -> Map("$first" -> ("$" + f))))
+          )
+        }
+        Option(plainSelect.getOrderByElements).foreach {
+          orderBy =>
+            val keys = orderBy.asScala.toList.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
+            // in ORDER BY order, the first occurrence of a field decides
+            aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
         }
         val seenLabels = mutable.Map[String, String]()
         selectItems.foreach {
@@ -801,7 +815,8 @@ class MongoSqlQueryHolder {
           }
           aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
         }
-        // an aggregate label with a dot (`sum(p.age)`) cannot be written by $addFields / $project: it is set as a flat field at the end
+        // an aggregate label with a dot (`sum(p.age)`) cannot be a field name of $addFields / $project: the row holds it under its
+        // internal field, which run renames to the label
         def flatLabel(se: SelectItem[?]): Boolean = grouped && se.getAlias == null && isFunction(itemExpression(se)) && labelOfItem(se).contains(".")
         val flatLabels = selectItems.toList.filter(flatLabel)
         if (selectItems.nonEmpty && !hasAllColumns) {
@@ -839,19 +854,8 @@ class MongoSqlQueryHolder {
             )
           )
         }
-        flatLabels.foreach {
-          se =>
-            val field = outputPath(se)
-            aggregatePipeline += Map(
-              "$replaceWith" -> Map(
-                "$setField" -> Map(
-                  "field" -> Map("$literal" -> labelOfItem(se)),
-                  "input" -> Map("$unsetField" -> Map("field" -> field, "input" -> "$$ROOT")),
-                  "value" -> ("$" + field)
-                )
-              )
-            )
-        }
+        // renamed to the label in Scala after the rows arrive (every server version), see run
+        renamedFields ++= flatLabels.map(se => outputPath(se) -> labelOfItem(se))
         if (usesMergedRow) {
           aggregatePipeline.insert(
             rowStageIndex,
