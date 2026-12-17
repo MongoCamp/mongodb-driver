@@ -275,16 +275,31 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       case a: Array[Byte] =>
         parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
       case a: Iterable[Any] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(a).asInstanceOf[Iterable[Any]])))
       case c: java.util.Collection[_] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(c.asScala.toList.asInstanceOf[Iterable[Any]])))
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(c).asInstanceOf[Iterable[Any]])))
+      case m: java.util.Map[_, _] =>
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(m).asInstanceOf[Iterable[Any]])))
       case a: Array[_] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a.toList.asInstanceOf[Iterable[Any]])))
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(toScalaValue(a).asInstanceOf[Iterable[Any]])))
       case n @ (_: Number | _: Boolean) =>
         parameters.put(parameterIndex, n.toString)
       case other =>
         parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
     }
+  }
+
+  /** Converts nested Java collections, maps and arrays (also primitive arrays) at any depth into the equivalent Scala values, so they render like Scala Seq and Map. */
+  private def toScalaValue(x: Any): Any = x match {
+    case null                       => null
+    case c: java.util.Collection[_] => c.asScala.toList.map(toScalaValue)
+    case m: java.util.Map[_, _] =>
+      m.asScala.toList.map(e => (String.valueOf(e._1), toScalaValue(e._2))).toMap
+    case a: Array[_]  => a.toList.map(toScalaValue)
+    case m: Map[_, _] => m.toList.map(e => (e._1, toScalaValue(e._2))).toMap
+    case s: Set[_]    => s.toList.map(toScalaValue).toSet
+    case i: Iterable[_] => i.toList.map(toScalaValue)
+    case other        => other
   }
 
   /** Renders a value as JSON text. An escaped double quote (`\"`) would end a double-quoted identifier in SQL, so such values are rejected. */
