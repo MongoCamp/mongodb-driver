@@ -65,6 +65,7 @@ class MongoSqlQueryHolder {
   private var callFunction: Option[String]                   = None
   private var keepOneDocument: Boolean                       = false
   private val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
+  private var selectsAllColumns: Boolean                      = false
 
   def this(statement: net.sf.jsqlparser.statement.Statement) = {
     this()
@@ -255,9 +256,10 @@ class MongoSqlQueryHolder {
 
   def getKeysFromSelect: List[String] = keysFromSelect.toList
 
-  // a qualified or nested suffix match (e.g. `x._id`) is intentionally treated as the field itself
+  // a qualified or nested suffix match (e.g. `x._id`) is intentionally treated as the field itself;
+  // `*` selects every field. An aliased expression (`_id AS docId`) is returned under its alias, so the source field is not kept.
   def selectsField(name: String): Boolean =
-    keysFromSelect.exists(
+    selectsAllColumns || keysFromSelect.exists(
       key => key.equalsIgnoreCase(name) || key.substring(key.lastIndexOf('.') + 1).equalsIgnoreCase(name)
     )
 
@@ -417,6 +419,9 @@ class MongoSqlQueryHolder {
                 val keyFromSelect  = Option(se.getAlias).map(_.getName).getOrElse(expressionName)
                 if (keyFromSelect != "*") {
                   keysFromSelect += keyFromSelect
+                }
+                if (expressionName == "*" || expressionName.endsWith(".*")) {
+                  selectsAllColumns = true
                 }
             }
           }
