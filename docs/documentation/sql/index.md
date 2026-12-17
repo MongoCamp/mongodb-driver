@@ -31,8 +31,8 @@ Other statement types throw a `SqlCommandNotSupportedException`.
 * `IN` / `NOT IN`
 * `BETWEEN` / `NOT BETWEEN`
 * `IS NULL` / `IS NOT NULL`
-* `JOIN` (converted to a `$lookup`)
-* `GROUP BY` and `HAVING`
+* `JOIN` (converted to a `$lookup`), tables with or without alias, also the comma join with the condition in `WHERE`
+* `GROUP BY` (qualified keys like `p.age` are fine) and `HAVING`
 * `ORDER BY`
 * `LIMIT` and `OFFSET`
 * `DISTINCT`
