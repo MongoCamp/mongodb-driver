@@ -150,6 +150,26 @@ class RelationCacheSuite extends munit.FunSuite {
     finally other.closeClient()
   }
 
+  test("a deserialized provider gets a new relation id that cannot collide with a local provider") {
+    val original = DatabaseProvider(MongoConfig("relation_id_serialization"))
+    val bytes    = new java.io.ByteArrayOutputStream()
+    val out      = new java.io.ObjectOutputStream(bytes)
+    out.writeObject(original)
+    out.close()
+    val copy = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray)).readObject().asInstanceOf[DatabaseProvider]
+    val local = DatabaseProvider(MongoConfig("relation_id_serialization_local"))
+    try {
+      assertNotEquals(copy.relationId, original.relationId)
+      assertNotEquals(copy.relationId, local.relationId)
+      // not a per-JVM counter: a random UUID
+      assert(scala.util.Try(java.util.UUID.fromString(copy.relationId.toString)).isSuccess, copy.relationId.toString)
+    }
+    finally {
+      original.closeClient()
+      local.closeClient()
+    }
+  }
+
   test("two daos with different element types on one collection do not share cache entries") {
     val asDocument = OneToOneRelationship(PersonDocumentDAO, "id", useCache = true)
     val asPerson   = OneToOneRelationship(PersonDAO, "id", useCache = true)
