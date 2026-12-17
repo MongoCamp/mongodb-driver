@@ -78,9 +78,12 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
   private def isStarMarker(key: String): Boolean = key == "*" || key.endsWith(".*")
 
   // the columns in select order: aliases and columns by label, `*` and `t.*` expand to the remaining fields of the rows
+  // the field names in document order (`Document.keys` is a Set, which loses the order for more than four fields)
+  private def documentKeys: Vector[String] = document.iterator.map(_._1).toVector
+
   private lazy val columns: Vector[String] = {
     if (keySet.isEmpty) {
-      document.keys.toVector
+      documentKeys
     }
     else {
       val cleaned = keySet.map(
@@ -96,7 +99,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
         }
       )
       val explicit = cleaned.filterNot(isStarMarker).toSet
-      val expanded = document.keys.filterNot(explicit.contains).toVector
+      val expanded = documentKeys.filterNot(explicit.contains)
       cleaned.flatMap(
         key => if (isStarMarker(key)) expanded else Vector(key)
       ).distinct.toVector
