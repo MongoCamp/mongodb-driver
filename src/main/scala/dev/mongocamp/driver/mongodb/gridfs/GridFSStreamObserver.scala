@@ -30,7 +30,7 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
 
   override def onSubscribe(s: Subscription): Unit = {
     subscription.set(s)
-    if (terminated) s.unsubscribe() else s.request(Long.MaxValue)
+    if (terminated) unsubscribeGuarded(s) else s.request(Long.MaxValue)
   }
 
   /**
@@ -44,11 +44,12 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
 
   // terminates and, only for the winning call, cancels the subscription; an unsubscribe failure never escapes (as for closeStream)
   private def terminateAndUnsubscribe(e: Throwable, writerDone: Boolean): Unit =
-    if (terminate(e, writerDone)) {
-      try Option(subscription.get()).foreach(_.unsubscribe())
-      catch {
-        case t: Throwable => logger.debug(t.getMessage, t)
-      }
+    if (terminate(e, writerDone)) Option(subscription.get()).foreach(unsubscribeGuarded)
+
+  private def unsubscribeGuarded(s: Subscription): Unit =
+    try s.unsubscribe()
+    catch {
+      case t: Throwable => logger.debug(t.getMessage, t)
     }
 
   // terminates the observer with a failure; the stream is closed here when no write is running, otherwise by the running write when it ends

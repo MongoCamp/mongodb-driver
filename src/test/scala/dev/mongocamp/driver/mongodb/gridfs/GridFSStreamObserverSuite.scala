@@ -82,6 +82,18 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     assertEquals(intercept[java.io.IOException](Await.result(observer.done, 1.second)).getMessage, "disk full")
   }
 
+  test("a download cancelled before the subscription arrives does not throw when the unsubscribe fails") {
+    val subscription = new org.mongodb.scala.Subscription {
+      override def request(n: Long): Unit  = ()
+      override def unsubscribe(): Unit     = throw new IllegalStateException("unsubscribe failed")
+      override def isUnsubscribed: Boolean = false
+    }
+    val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
+    observer.cancel()
+    observer.onSubscribe(subscription)
+    intercept[CancellationException](Await.result(observer.done, 1.second))
+  }
+
   test("cancel does not throw when the unsubscribe fails") {
     val subscription = new org.mongodb.scala.Subscription {
       override def request(n: Long): Unit  = ()
