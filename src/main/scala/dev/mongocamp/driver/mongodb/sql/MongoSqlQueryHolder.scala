@@ -74,6 +74,8 @@ class MongoSqlQueryHolder {
   private val MergedRowField = "_mongocamp_row"
   private val GroupKeyPrefix = "_mongocamp_group_"
   private val AggregatePrefix = "_mongocamp_aggregate_"
+  // the functions that are $group accumulators; every other function is rejected after grouping
+  private val AggregateFunctionNames = Set("count", "sum", "avg", "min", "max", "first", "last", "push", "addtoset", "stddevpop", "stddevsamp")
   // internal field -> label of the rows of a SELECT (an aggregate label with a dot)
   private val renamedFields: mutable.ListBuffer[(String, String)] = mutable.ListBuffer.empty
   // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
@@ -659,7 +661,8 @@ class MongoSqlQueryHolder {
         def isFunction(expression: Expression): Boolean = expression.isInstanceOf[net.sf.jsqlparser.expression.Function]
         // GROUP BY, DISTINCT (grouped by the selected columns) and aggregate functions without GROUP BY group the rows
         val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument || plainSelect.getHaving != null
-        groupsByColumns = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty
+        // no fallback row for an empty result: a HAVING can filter out the single group of an aggregate query
+        groupsByColumns = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || plainSelect.getHaving != null
         if (grouped && hasAllColumns) {
           selectItems.find(se => !isStar(se) && !se.getExpression.isInstanceOf[Column]).foreach {
             se => throw new IllegalArgumentException(s"expression '${se.getExpression}' next to * is not supported, select columns or aliased columns only")
@@ -749,6 +752,10 @@ class MongoSqlQueryHolder {
               Option(plainSelect.getOrderByElements).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))).collect {
               case f: net.sf.jsqlparser.expression.Function => f
             }.distinctBy(_.toString.toLowerCase)
+        // only aggregate functions can be evaluated after grouping, other functions (lower(name), ...) are rejected
+        aggregates.find(f => !AggregateFunctionNames.contains(f.getName.toLowerCase)).foreach {
+          f => throw new IllegalArgumentException(s"function '$f' is not an aggregate function and is not supported with GROUP BY, DISTINCT, HAVING or aggregate functions")
+        }
         val aggregateFields: Map[String, String] = aggregates.zipWithIndex.map {
           case (f, i) => f.toString.toLowerCase -> (if (f.toString.contains(".")) s"$AggregatePrefix$i" else f.toString)
         }.toMap

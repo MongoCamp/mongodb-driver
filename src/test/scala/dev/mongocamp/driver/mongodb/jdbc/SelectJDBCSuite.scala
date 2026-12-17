@@ -645,6 +645,18 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(longRows("select age, count(*) as cnt from people group by age having cnt > 10 order by age", "age", "cnt"), grouped.filter(_(1) > 10))
   }
 
+  test("HAVING without GROUP BY returns no row when it filters the group, non-aggregate functions are rejected") {
+    val noRow = connection.createStatement().executeQuery("select count(*) as cnt from people having count(*) > 1000000")
+    assert(!noRow.next())
+    val row = connection.createStatement().executeQuery("select count(*) as cnt from people having count(*) > 1")
+    assert(row.next())
+    assertEquals(row.getLong("cnt"), 200L)
+    val error = intercept[Exception] {
+      connection.createStatement().executeQuery("select name, count(*) as cnt from people group by name order by lower(name)")
+    }
+    assert(error.getMessage.contains("not an aggregate function"), error.getMessage)
+  }
+
   test("comma joins, count by function name, max/min and plain columns next to aggregates") {
     withR4Orders {
       withR5Items {
