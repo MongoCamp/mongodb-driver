@@ -1,6 +1,10 @@
 package dev.mongocamp.driver.mongodb.server
 
 import better.files.File
+import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.database.MongoConfig
+import org.mongodb.scala.Document
 
 class LocalServerSuite extends munit.FunSuite {
 
@@ -44,6 +48,25 @@ class LocalServerSuite extends munit.FunSuite {
     }
     try assertDatabaseFileExists(path)
     finally dir.delete(true)
+  }
+
+  // characterization
+  test("a temporary H2 backend starts and serves despite the empty pre-created file, and is cleaned up on shutdown") {
+    val port   = freePort
+    val server = LocalServer(ServerConfig(port = port, backend = ServerBackend.H2, h2BackendConfig = Some(H2BackendConfig(inMemory = false))))
+    val path   = server.h2FilePath
+    val client = DatabaseProvider(MongoConfig("local_server_suite", port = port))
+    try {
+      val collection = client.dao("temp_h2_check")
+      collection.insertOne(Document("key" -> "value")).result()
+      assertEquals(collection.count().result(), 1L)
+      assertEquals(collection.find().resultList().head.toBsonDocument.getString("key").getValue, "value")
+    }
+    finally {
+      client.closeClient()
+      server.shutdown()
+    }
+    assertNoH2Files(path)
   }
 
 }
