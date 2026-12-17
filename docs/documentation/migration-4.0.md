@@ -165,6 +165,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 * `getURL` returns the connection URL (scheme, hosts, database and options) without user name, password and credential bearing options (`authMechanismProperties` and options containing `password`, `secret` or `token`). 3.3.7 returned a rebuilt `mongodb://host:port/db`. It does no network or DNS lookup; for `mongodb+srv` only the options written in the URL are shown. Read credentials from your own configuration.
 * **Breaking:** `getDatabaseMajorVersion` and `getDatabaseMinorVersion` return the version of the MongoDB server (from `buildInfo`, for example 8 and 2), consistent with `getDatabaseProductVersion`. 3.3.7 returned the version of this library; use `getDriverMajorVersion` and `getDriverMinorVersion` for it.
 * `getColumns` returns the standard columns `IS_GENERATEDCOLUMN` and `SCOPE_CATALOG` (misspelled `SCOPE_CATLOG` is kept as an alias).
+* The result sets of `getColumns`, `getPrimaryKeys`, `getTypeInfo` and `getIndexInfo` list their columns in the order of the JDBC specification (the legacy `SCOPE_CATLOG` of `getColumns` comes last). 3.3.7 built the rows from Scala maps, so the column order was the hash order and `getColumnLabel(i)` / `getObject(i)` returned other columns than the JDBC javadoc names. Code that reads by label is not affected, code that reads by index must be adjusted.
 
 ## Dependency changes
 

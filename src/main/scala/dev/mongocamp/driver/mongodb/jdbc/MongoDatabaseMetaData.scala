@@ -5,11 +5,11 @@ import com.mongodb.spi.dns.DnsClient
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.database.MongoIndex
+import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
 import dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
 import dev.mongocamp.driver.mongodb.BuildInfo
-import dev.mongocamp.driver.mongodb.Converter
 import dev.mongocamp.driver.mongodb.GenericObservable
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -24,6 +24,7 @@ import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.bson.BsonNull
 import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.documentToUntypedDocument
+import scala.collection.immutable.ListMap
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
 import scala.util.Try
@@ -32,6 +33,13 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   private lazy val semVer          = new Semver(BuildInfo.version)
   private lazy val jdbcSemVer      = new Semver("4.2.0")
   private lazy val DatabaseNameKey = "mongodb"
+
+  // the columns of the metadata result sets are in the order of the JDBC specification, a plain Map would list them in hash order
+  private def ordered(entries: ListMap[String, Any]): Document = {
+    val bson = new org.bson.BsonDocument()
+    entries.foreach { case (key, value) => bson.put(key, BsonConverter.toBson(value)) }
+    Document(bson)
+  }
 
   private[jdbc] def readIndexes(read: => List[MongoIndex]): List[MongoIndex] =
     try read
@@ -445,8 +453,8 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                   case _ =>
                     Types.VARCHAR
                 }
-                documents += Converter.toDocument(
-                  Map(
+                documents += ordered(
+                  ListMap(
                     "TABLE_CAT"         -> DatabaseNameKey,
                     "TABLE_SCHEM"       -> dbName,
                     "TABLE_NAME"        -> table,
@@ -466,13 +474,13 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     "ORDINAL_POSITION"  -> i,
                     "IS_NULLABLE"       -> "YES",
                     "SCOPE_CATALOG"      -> null,
-                    // misspelled key of earlier versions, not a JDBC name, kept so that readers of the old label keep working
-                    "SCOPE_CATLOG"       -> null,
                     "SCOPE_SCHEMA"       -> null,
                     "SCOPE_TABLE"        -> null,
                     "SOURCE_DATA_TYPE"   -> null,
                     "IS_AUTOINCREMENT"   -> "NO",
-                    "IS_GENERATEDCOLUMN" -> "NO"
+                    "IS_GENERATEDCOLUMN" -> "NO",
+                    // misspelled key of earlier versions, not a JDBC name, kept (after the JDBC columns) so that readers of the old label keep working
+                    "SCOPE_CATLOG"       -> null
                   )
                 )
                 i = i + 1
@@ -517,7 +525,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                 val uniqueIndices = readIndexes(dao.indexList()).filter(_.unique)
                 uniqueIndices.map(
                   i =>
-                    Map(
+                    ListMap[String, Any](
                       "TABLE_CAT"   -> DatabaseNameKey,
                       "TABLE_SCHEM" -> dbName,
                       "TABLE_NAME"  -> collName,
@@ -532,7 +540,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(
       null,
       pkDocuments.map(
-        i => Converter.toDocument(i)
+        i => ordered(i)
       ),
       10
     )
@@ -562,7 +570,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     val objectIdValue = "OBJECT_ID"
     val documentValue = "DOCUMENT"
     val types = List(
-      Map(
+      ListMap[String, Any](
         "TYPE_NAME"          -> objectIdValue,
         "DATA_TYPE"          -> Types.VARCHAR,
         "PRECISION"          -> "800",
@@ -582,7 +590,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
         "SQL_DATETIME_SUB"   -> null,
         "NUM_PREC_RADIX"     -> 10
       ),
-      Map(
+      ListMap[String, Any](
         "TYPE_NAME"          -> documentValue,
         "DATA_TYPE"          -> Types.CLOB,
         "PRECISION"          -> "16777216",
@@ -606,7 +614,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(
       null,
       types.map(
-        i => Converter.toDocument(i)
+        i => ordered(i)
       ),
       10
     )
@@ -631,8 +639,8 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     val fields = index.fields
                     fields.zipWithIndex.foreach {
                       case (field, i) =>
-                        documents += Converter.toDocument(
-                          Map(
+                        documents += ordered(
+                          ListMap(
                             "TABLE_CAT"        -> DatabaseNameKey,
                             "TABLE_SCHEM"      -> dbName,
                             "TABLE_NAME"       -> table,
