@@ -58,18 +58,43 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   private var currentRow: Document = _
   private var index: Int           = 0
 
-  private lazy val metaData = new MongoDbResultSetMetaData(collectionDao, data, keySet)
+  // a selected nested path (`SELECT address.city`) is stored nested in the document but labelled with the path: make it readable by its label
+  private lazy val rows: List[Document] = {
+    val nestedLabels = keySet.filter(
+      label => label.contains(".") && !label.endsWith(".*") && !label.startsWith("(")
+    )
+    if (data == null || nestedLabels.isEmpty) data
+    else {
+      data.map(
+        row =>
+          nestedLabels.foldLeft(row)(
+            (current, label) =>
+              if (current.contains(label)) current
+              else {
+                val value = label
+                  .split('.')
+                  .foldLeft(Option(current.toBsonDocument): Option[org.mongodb.scala.bson.BsonValue])(
+                    (node, key) => node.filter(_.isDocument).flatMap(n => Option(n.asDocument().get(key)))
+                  )
+                value.map(v => current + (label -> v)).getOrElse(current)
+              }
+          )
+      )
+    }
+  }
+
+  private lazy val metaData = new MongoDbResultSetMetaData(collectionDao, rows, keySet)
 
   def getDocument: Document = currentRow
 
   override def next(): Boolean = {
     checkClosed()
-    if (data == null || data.isEmpty) {
+    if (rows == null || rows.isEmpty) {
       false
     }
     else {
-      if (index == 0 || (currentRow != null && index < data.size)) {
-        currentRow = data(index)
+      if (index == 0 || (currentRow != null && index < rows.size)) {
+        currentRow = rows(index)
         index += 1
         true
       }
@@ -293,7 +318,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getMetaData: ResultSetMetaData = {
     checkClosed()
-    new MongoDbResultSetMetaData(collectionDao, data, keySet)
+    new MongoDbResultSetMetaData(collectionDao, rows, keySet)
   }
 
   override def getObject(columnIndex: Int): AnyRef = {

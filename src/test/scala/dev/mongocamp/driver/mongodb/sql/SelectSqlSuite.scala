@@ -404,4 +404,86 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(MongoSqlQueryHolder("select *, name from people").getSelectColumns, List("*", "name"))
   }
 
+
+  // --- fix round 1 ---
+
+  test("two columns with the same label after stripping the qualifier are ambiguous") {
+    withOrders {
+      val e = intercept[IllegalArgumentException](
+        MongoSqlQueryHolder("select p.name, o.name from people p join t11_orders o on p.id = o.pid")
+      )
+      assert(e.getMessage.contains("ambiguous column 'name', use an alias"), e.getMessage)
+    }
+  }
+
+  test("an alias resolves the ambiguity") {
+    withOrders {
+      val doc = rows("select p.id, o.total as name from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(doc.getInteger("name").toInt, 10)
+    }
+  }
+
+  test("the same column twice is not ambiguous") {
+    assertEquals(rows("select p.name, p.name from people p where p.id = 1").head.getString("name"), "Bowen Leon")
+  }
+
+  test("an alias before * is overwritten by the field of * (later item wins)") {
+    val doc = rows("select name as age, * from people where id = 1").head
+    assertEquals(doc.getInteger("age").toInt, 25)
+    assertEquals(doc.getString("name"), "Bowen Leon")
+  }
+
+  test("an alias after * overwrites the field of * (later item wins)") {
+    val doc = rows("select *, name as age from people where id = 1").head
+    assertEquals(doc.getString("age"), "Bowen Leon")
+  }
+
+  test("select * of a joined table expands every table in FROM order, the later table wins and no alias documents remain") {
+    withOrders {
+      val doc = rows("select * from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(doc.keys.toList.sorted, (personFields ++ List("note", "oid", "pid", "total")).distinct.sorted)
+      assertEquals(doc("_id"), rows("select o.* from people p join t11_orders o on p.id = o.pid where p.id = 1").head("_id"))
+      assertEquals(doc.getString("name"), "Bowen Leon")
+    }
+  }
+
+  test("select * of a self join has no nested alias documents") {
+    val doc = rows("select * from people p1 join people p2 on p1.id = p2.id where p1.id = 1").head
+    assertEquals(doc.keys.toList.sorted, personFields.sorted)
+  }
+
+  test("characterization: select * of a plain table returns the fields only") {
+    assertEquals(rows("select * from people where id = 1").head.keys.toList.sorted, personFields.sorted)
+    assertEquals(rows("select * from people p where p.id = 1").head.keys.toList.sorted, personFields.sorted)
+  }
+
+  test("a column qualified with the unaliased table name is read from the plain field") {
+    val doc = rows("select people.name from people where id = 1").head
+    assertEquals(doc.getString("name"), "Bowen Leon")
+    val aliased = rows("select people.name as n from people where id = 1").head
+    assertEquals(aliased.getString("n"), "Bowen Leon")
+  }
+
+  test("p.*, o.* merges fields of the same name, the later table wins") {
+    withOrders {
+      val doc = rows("select p.*, o.* from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(doc("_id"), rows("select o.* from people p join t11_orders o on p.id = o.pid where p.id = 1").head("_id"))
+      assertEquals(doc.getInteger("total").toInt, 10)
+      assertEquals(doc.getString("name"), "Bowen Leon")
+    }
+  }
+
+  test("an expression next to t.* is rejected") {
+    List("select p.*, 1 as one from people p", "select p.*, age + 1 as next from people p", "select *, upper(name) as u from people").foreach {
+      sql =>
+        val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("next to *"), e.getMessage)
+    }
+  }
+
+  test("an unknown qualifier of t.* is rejected") {
+    val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select x.* from people p"))
+    assert(e.getMessage.contains("unknown table or alias x"), e.getMessage)
+  }
+
 }
