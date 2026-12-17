@@ -696,9 +696,35 @@ object MongoDatabaseMetaData {
     CredentialOptions.contains(key) || key.contains("password") || key.contains("secret") || key.contains("token")
   }
 
+  /**
+    * Removes the user info of a connection URL. The user info ends at the last `@` before the first `?` or `#`, so an `@` in the query stays. A password may contain `/`
+    * or `@` unescaped: text before that `@` counts as user info if it has no `/`, or if a `:` precedes its first `/` (`user:pa/ss`), so an `@` in the path stays.
+    */
+  private def withoutUserInfoPart(url: String): String = {
+    val schemeEnd = url.indexOf("://")
+    if (schemeEnd < 0 || !url.startsWith("mongodb")) {
+      url
+    }
+    else {
+      val authorityStart = schemeEnd + 3
+      val queryStart     = url.indexWhere(c => c == '?' || c == '#', authorityStart)
+      val head           = if (queryStart < 0) url.length else queryStart
+      val at             = url.lastIndexOf('@', head - 1)
+      if (at < authorityStart) {
+        url
+      }
+      else {
+        val userInfo   = url.substring(authorityStart, at)
+        val slash      = userInfo.indexOf('/')
+        val isUserInfo = slash < 0 || (userInfo.indexOf(':') >= 0 && userInfo.indexOf(':') < slash)
+        if (isUserInfo) url.substring(0, authorityStart) + url.substring(at + 1) else url
+      }
+    }
+  }
+
   /** Removes user name and password and every credential bearing option (`authMechanismProperties`, `*password*`, ...) from a connection URL. */
   private[jdbc] def withoutCredentials(url: String): String = {
-    val withoutUserInfo = "^(mongodb(?:\\+srv)?://)[^/@]*@".r.replaceFirstIn(url, "$1")
+    val withoutUserInfo = withoutUserInfoPart(url)
     val queryStart      = withoutUserInfo.indexOf('?')
     if (queryStart < 0) {
       withoutUserInfo
