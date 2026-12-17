@@ -42,7 +42,14 @@ class JdbcPropertiesSuite extends BasePersonSuite {
     finally {
       connection.close()
     }
-    assertEquals(MongoDatabaseMetaData.withoutCredentials("mongodb+srv://u:p@h/db?authMechanismProperties=A:b"), "mongodb+srv://h/db")
+    val srvUrl = MongoDatabaseMetaData.withoutCredentials("mongodb+srv://u:p@h/db?authMechanismProperties=A:b")
+    assertEquals(srvUrl, "mongodb+srv://h/db")
+    // the returned single-label SRV url is stable and parses again, without a DNS lookup
+    assertEquals(MongoDatabaseMetaData.withoutCredentials(srvUrl), srvUrl)
+    val noDns: com.mongodb.spi.dns.DnsClient = (_, _) => java.util.Collections.emptyList[String]()
+    val reparsed = new com.mongodb.ConnectionString(srvUrl, noDns)
+    assertEquals(reparsed.getDatabase, "db")
+    assert(reparsed.isSrvProtocol)
   }
 
   test("getURL falls back to the scheme for an unparsable SRV url") {
