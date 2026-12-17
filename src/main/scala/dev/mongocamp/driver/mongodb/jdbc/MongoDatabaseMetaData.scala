@@ -113,7 +113,13 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     }
   }
 
-  override def getDatabaseProductVersion: String = sqlErrors(serverBuildInfo.getString("version"))
+  override def getDatabaseProductVersion: String =
+    sqlErrors(
+      serverBuildInfo
+        .get("version")
+        .map(_.asString().getValue)
+        .getOrElse(throw new SQLException("buildInfo has no version"))
+    )
 
   private def serverVersionPart(index: Int): Int =
     sqlErrors(
