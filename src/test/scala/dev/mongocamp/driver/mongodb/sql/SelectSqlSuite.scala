@@ -486,4 +486,69 @@ class SelectSqlSuite extends BasePersonSuite {
     assert(e.getMessage.contains("unknown table or alias x"), e.getMessage)
   }
 
+
+  // --- fix round 2: unaliased tables in joins, qualified GROUP BY keys ---
+
+  private val orderFields = List("_id", "note", "oid", "pid", "total")
+
+  test("join with unaliased tables resolves the qualifiers of ON and WHERE") {
+    withOrders {
+      val result = rows("select * from people join t11_orders on people.id = t11_orders.pid where people.id = 1")
+      assertEquals(result.size, 1)
+      assertEquals(result.head.keys.toList.sorted, (personFields ++ orderFields).distinct.sorted)
+      assertEquals(result.head.getInteger("total").toInt, 10)
+      assertEquals(result.head.getString("name"), "Bowen Leon")
+    }
+  }
+
+  test("people.* and t11_orders.* of a join with unaliased tables") {
+    withOrders {
+      val sql = "from people join t11_orders on people.id = t11_orders.pid where people.id = 1"
+      assertEquals(rows(s"select people.* $sql").head.keys.toList.sorted, personFields.sorted)
+      assertEquals(rows(s"select t11_orders.* $sql").head.keys.toList.sorted, orderFields.sorted)
+      val doc = rows(s"select people.name, t11_orders.total $sql").head
+      assertEquals(doc.getString("name"), "Bowen Leon")
+      assertEquals(doc.getInteger("total").toInt, 10)
+    }
+  }
+
+  test("join without ON expression and unaliased tables") {
+    withOrders {
+      val doc = rows("select people.name, t11_orders.total from people, t11_orders where people.id = t11_orders.pid and people.id = 1").head
+      assertEquals(doc.getString("name"), "Bowen Leon")
+      assertEquals(doc.getInteger("total").toInt, 10)
+    }
+  }
+
+  test("join with an unaliased base table and an aliased joined table and the other way round") {
+    withOrders {
+      val a = rows("select people.name, o.total from people join t11_orders o on people.id = o.pid where people.id = 1").head
+      assertEquals(a.getInteger("total").toInt, 10)
+      val b = rows("select p.name, t11_orders.total from people p join t11_orders on p.id = t11_orders.pid where p.id = 1").head
+      assertEquals(b.getInteger("total").toInt, 10)
+      assertEquals(rows("select * from people p join t11_orders on p.id = t11_orders.pid where p.id = 1").head.keys.toList.sorted, (personFields ++ orderFields).distinct.sorted)
+    }
+  }
+
+  test("GROUP BY a qualified key") {
+    List(
+      "select p.age, count(*) as cnt from people p group by p.age",
+      "select people.age, count(*) as cnt from people group by people.age",
+      "select p.age, count(*) as cnt from people p group by p.age order by p.age"
+    ).foreach {
+      sql =>
+        val result = rows(sql)
+        assertEquals(result.size, 21, sql)
+        assertEquals(result.map(_.keys.toList.filterNot(_ == "_id").sorted).distinct, List(List("age", "cnt")), sql)
+        assertEquals(result.map(_.getInteger("cnt").toInt).sum, 200, sql)
+    }
+    assertEquals(MongoSqlQueryHolder("select p.age, count(*) from people p group by p.age").getSelectColumns, List("age", "count(*)"))
+  }
+
+  test("GROUP BY a qualified key with an alias") {
+    val result = rows("select p.age as a, count(*) as cnt from people p group by p.age")
+    assertEquals(result.size, 21)
+    assertEquals(result.map(_.keys.toList.filterNot(_ == "_id").sorted).distinct, List(List("a", "cnt")))
+  }
+
 }

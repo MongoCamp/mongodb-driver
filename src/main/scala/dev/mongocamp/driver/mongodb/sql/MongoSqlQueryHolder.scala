@@ -466,6 +466,13 @@ class MongoSqlQueryHolder {
             aliasName
           }
         )
+        // an unaliased base table of a join is addressed by its table name like an alias
+        if (alias.isEmpty && Option(plainSelect.getJoins).exists(!_.isEmpty)) {
+          val tableAlias = sqlTable.getName.trim
+          alias = Some(tableAlias)
+          aliasList += tableAlias
+          aggregatePipeline += Map("$project" -> Map("_id" -> 0, tableAlias -> "$$ROOT"))
+        }
         var matchedJoinStatement: List[Expression] = List.empty
         val joinNames                              = ArrayBuffer[String]()
         Option(plainSelect.getJoins)
@@ -519,11 +526,8 @@ class MongoSqlQueryHolder {
                   )
                   .filter(
                     stmt => {
-                      val tableName = Option(plainSelect.getFromItem.getAlias)
-                        .map(_.getName)
-                        .getOrElse(join.getFromItem.toString.replace(plainSelect.getFromItem.getAlias.toString, ""))
-                      val joinTableName =
-                        Option(join.getFromItem.getAlias).map(_.getName).getOrElse(join.getFromItem.toString.replace(join.getFromItem.getAlias.toString, ""))
+                      val tableName     = alias.getOrElse(sqlTable.getName.trim)
+                      val joinTableName = lookupMap("as").toString
                       val leftMatch = stmt.getLeftExpression
                         .asInstanceOf[Column]
                         .getTable
@@ -566,6 +570,9 @@ class MongoSqlQueryHolder {
                 )
               }
 
+              if (!aliasList.contains(lookupMap("as").toString)) {
+                aliasList += lookupMap("as").toString
+              }
               aggregatePipeline += Map("$lookup" -> lookupMap)
               aggregatePipeline += Map("$unwind" -> Map("path" -> s"$$${lookupMap("as")}", "preserveNullAndEmptyArrays" -> false))
             }
@@ -577,13 +584,33 @@ class MongoSqlQueryHolder {
             aggregatePipeline += Map("$match" -> filterQuery)
         }
         val maybeGroupByElement = Option(plainSelect.getGroupBy)
+        def isAllColumns(item: Any): Boolean = item.toString.equalsIgnoreCase("*") || item.toString.endsWith(".*")
+        val hasAllColumns = selectItems.exists(
+          i => isAllColumns(i)
+        )
+        val baseTableName = sqlTable.getName.trim
+        val qualifiers    = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
+        val stripQualifier = maybeDistinct.isEmpty && (maybeGroupByElement.nonEmpty || !keepOneDocument)
+        def isStar(se: SelectItem[_]): Boolean = isAllColumns(se)
+        // the path of a column in the document: a column of the base collection without alias is not nested under its table name
+        def sourcePathOf(expression: Expression): String =
+          if (stripQualifier && alias.isEmpty && expression.isInstanceOf[Column]) selectLabel(expression.toString, List(baseTableName)) else expression.toString
+        def sourcePath(se: SelectItem[_]): String = sourcePathOf(se.getExpression.asInstanceOf[Expression])
+        def labelOf(expression: Expression): String =
+          if (stripQualifier && expression.isInstanceOf[Column]) selectLabel(expression.toString, qualifiers) else expression.toString
+        val groupByStrings = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.map(_.toString).toList).getOrElse(List.empty)
+        // after $group a column of the group key is found under its plain name
+        def outputPath(se: SelectItem[_]): String =
+          if (se.getExpression.isInstanceOf[Column] && groupByStrings.contains(se.getExpression.toString)) labelOf(se.getExpression.asInstanceOf[Expression]) else sourcePath(se)
         maybeGroupByElement.foreach(
           gbEl => {
-            val groupBy = gbEl.getGroupByExpressionList.getExpressions.asScala.map(_.toString).toList
-            val groupId = mutable.Map[String, Any]()
-            val group   = mutable.Map[String, Any]()
-            groupBy.foreach(
-              g => groupId += g -> ("$" + g)
+            val groupByExpressions = gbEl.getGroupByExpressionList.getExpressions.asScala.toList
+            val groupBy            = groupByExpressions.map(_.toString)
+            val groupId            = mutable.Map[String, Any]()
+            val group              = mutable.Map[String, Any]()
+            // the key of a qualified column is its plain name, the path is read from the (nested) document
+            groupByExpressions.foreach(
+              g => groupId += labelOf(g) -> ("$" + sourcePathOf(g))
             )
             selectItems.foreach {
               case e: SelectItem[Expression] =>
@@ -608,10 +635,10 @@ class MongoSqlQueryHolder {
                   }
                 }
             }
-            val groupMap = Map("_id" -> groupId) ++ group.toMap ++ groupId.keys
-              .map(
-                s => s -> Map("$first" -> ("$" + s))
-              )
+            val groupMap = Map("_id" -> groupId) ++ group.toMap ++ groupId
+              .map {
+                case (label, path) => label -> Map("$first" -> path)
+              }
               .toMap
             aggregatePipeline += Map("$group" -> groupMap)
           }
@@ -661,19 +688,6 @@ class MongoSqlQueryHolder {
             parseWhere(having, filterQuery, matchedJoinStatement)
             aggregatePipeline += Map("$match" -> filterQuery)
         }
-        def isAllColumns(item: Any): Boolean = item.toString.equalsIgnoreCase("*") || item.toString.endsWith(".*")
-        val hasAllColumns = selectItems.exists(
-          i => isAllColumns(i)
-        )
-        val baseTableName = sqlTable.getName.trim
-        val qualifiers    = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
-        val stripQualifier = maybeGroupByElement.isEmpty && maybeDistinct.isEmpty && !keepOneDocument
-        def isStar(se: SelectItem[_]): Boolean = isAllColumns(se)
-        // the path of a column in the document: a column of the base collection without alias is not nested under its table name
-        def sourcePath(se: SelectItem[_]): String = {
-          val expression = se.getExpression.toString
-          if (stripQualifier && alias.isEmpty && se.getExpression.isInstanceOf[Column]) selectLabel(expression, List(baseTableName)) else expression
-        }
         val seenLabels = mutable.Map[String, String]()
         selectItems.foreach {
           case se: SelectItem[_] =>
@@ -703,13 +717,7 @@ class MongoSqlQueryHolder {
           joined match {
             case Some(name) => "$" + name
             case None =>
-              if (qualifier.equalsIgnoreCase(baseTableName) && alias.isEmpty) {
-                if (joinNames.isEmpty) "$$ROOT"
-                else Map("$arrayToObject" -> Map("$filter" -> Map(
-                  "input" -> Map("$objectToArray" -> "$$ROOT"),
-                  "cond"  -> Map("$not" -> Map("$in" -> List("$$this.k", joinNames.toList)))
-                )))
-              }
+              if (qualifier.equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
               else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
           }
         }
@@ -748,7 +756,7 @@ class MongoSqlQueryHolder {
           val fields: Map[String, Any] = addFields
             .map(_.asInstanceOf[SelectItem[Expression]])
             .map(
-              e => e.getAlias.getName -> ("$" + sourcePath(e))
+              e => e.getAlias.getName -> ("$" + outputPath(e))
             )
             .toMap
 
@@ -764,7 +772,7 @@ class MongoSqlQueryHolder {
                 case e: SelectItem[Expression] =>
                   e.getAlias match {
                     case null =>
-                      var expressionName = sourcePath(e)
+                      var expressionName = outputPath(e)
                       var removedPrefix  = false
                       if (expressionName.startsWith("(")) {
                         expressionName = expressionName.substring(1)
