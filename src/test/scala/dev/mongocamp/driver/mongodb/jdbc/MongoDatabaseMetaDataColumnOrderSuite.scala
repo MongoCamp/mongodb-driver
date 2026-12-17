@@ -53,4 +53,34 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
       )
     )
   }
+
+  test("getTypeInfo PRECISION is an integer") {
+    val resultSet = connection.getMetaData.getTypeInfo
+    assertEquals(resultSet.getMetaData.getColumnType(3), java.sql.Types.INTEGER)
+    var rows = 0
+    while (resultSet.next()) {
+      rows += 1
+      assert(resultSet.getObject("PRECISION").isInstanceOf[java.lang.Integer], resultSet.getObject("PRECISION").getClass.getName)
+    }
+    assert(rows > 0)
+  }
+
+  test("getColumns numbers ORDINAL_POSITION from 1 per table") {
+    val resultSet = connection.getMetaData.getColumns(null, schema, "people", "")
+    val positions = scala.collection.mutable.ListBuffer[Int]()
+    while (resultSet.next()) positions += resultSet.getInt("ORDINAL_POSITION")
+    assert(positions.nonEmpty)
+    assertEquals(positions.toList, (1 to positions.size).toList)
+  }
+
+  test("getIndexInfo numbers ORDINAL_POSITION from 1 per index") {
+    val resultSet = connection.getMetaData.getIndexInfo(null, schema, "people", false, false)
+    val byIndex   = scala.collection.mutable.LinkedHashMap[String, List[Int]]()
+    while (resultSet.next()) {
+      val name = resultSet.getString("INDEX_NAME")
+      byIndex.update(name, byIndex.getOrElse(name, Nil) :+ resultSet.getInt("ORDINAL_POSITION"))
+    }
+    assert(byIndex.nonEmpty)
+    byIndex.foreach { case (name, positions) => assertEquals(positions, (1 to positions.size).toList, name) }
+  }
 }
