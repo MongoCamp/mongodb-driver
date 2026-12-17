@@ -530,7 +530,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                       "TABLE_SCHEM" -> dbName,
                       "TABLE_NAME"  -> collName,
                       "COLUMN_NAME" -> i.fields.head,
-                      "KEY_SEQ"     -> 0,
+                      "KEY_SEQ"     -> 1,
                       "PK_NAME"     -> i.name
                     )
                 )
@@ -644,15 +644,15 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                             "TABLE_CAT"        -> DatabaseNameKey,
                             "TABLE_SCHEM"      -> dbName,
                             "TABLE_NAME"       -> table,
-                            "NON_UNIQUE"       -> (if (!index.unique) "YES" else "NO"),
+                            "NON_UNIQUE"       -> !index.unique,
                             "INDEX_QUALIFIER"  -> dbName,
                             "INDEX_NAME"       -> index.name,
-                            "TYPE"             -> 0,
+                            "TYPE"             -> DatabaseMetaData.tableIndexOther.toInt,
                             "ORDINAL_POSITION" -> (i + 1),
                             "COLUMN_NAME"      -> field,
                             "ASC_OR_DESC"      -> "A",
-                            "CARDINALITY"      -> "0",
-                            "PAGES"            -> "0",
+                            "CARDINALITY"      -> 0L,
+                            "PAGES"            -> 0L,
                             "FILTER_CONDITION" -> ""
                           )
                         )
