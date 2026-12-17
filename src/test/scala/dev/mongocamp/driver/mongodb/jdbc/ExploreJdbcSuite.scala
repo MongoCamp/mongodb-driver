@@ -750,6 +750,27 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assert(connection.asInstanceOf[MongoJdbcConnection].serverBuildInfo.get eq cached.get)
   }
 
+  test("the version getters wrap an unreadable buildInfo in a SQLException") {
+    import org.mongodb.scala.Document
+    def failing(info: Document)(read: DatabaseMetaData => Any): Unit = {
+      val own = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new java.util.Properties()).asInstanceOf[MongoJdbcConnection]
+      try {
+        own.serverBuildInfo = Some(info)
+        intercept[java.sql.SQLException](read(own.getMetaData))
+      }
+      finally {
+        own.close()
+      }
+    }
+    failing(Document("version" -> "x"))(_.getDatabaseMajorVersion)
+    failing(Document("version" -> "x"))(_.getDatabaseMinorVersion)
+    failing(Document("versionArray" -> List("a")))(_.getDatabaseMajorVersion)
+    failing(Document("versionArray" -> List("a")))(_.getDatabaseMinorVersion)
+    failing(Document("versionArray" -> List(8)))(_.getDatabaseMinorVersion)
+    failing(Document("versionArray" -> List(8)))(_.getDatabaseProductVersion)
+    failing(Document("versionArray" -> List(8, 2)))(_.getDatabaseProductVersion)
+  }
+
   test("getDatabaseProductVersion is the buildInfo version and agrees with major and minor version") {
     val version = serverBuildInfo("version").asString().getValue
     val meta    = connection.getMetaData
