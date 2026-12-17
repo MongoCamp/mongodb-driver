@@ -500,4 +500,73 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     }
   }
 
+
+  // --- fix round 3 ---
+
+  private def firstRow(sql: String): (ResultSet, List[String]) = {
+    val rs = connection.createStatement().executeQuery(sql)
+    assert(rs.next(), sql)
+    val labels = assertConsistent(rs)
+    assertRowAgrees(rs, labels)
+    (rs, labels)
+  }
+
+  test("unqualified columns read their value with an aliased FROM clause, also next to *") {
+    val (rs1, l1) = firstRow("select *, name as n from people p where p.id = 1")
+    assertEquals(l1.size, personFieldCount + 1)
+    assertEquals(rs1.getString("n"), "Bowen Leon")
+    assertEquals(rs1.getString(l1.indexOf("n") + 1), "Bowen Leon")
+    val (rs2, _) = firstRow("select name as nm, * from people p where p.id = 1")
+    assertEquals(rs2.getString("nm"), "Bowen Leon")
+    val (rs3, _) = firstRow("select name from people p where p.id = 1")
+    assertEquals(rs3.getString(1), "Bowen Leon")
+    assertEquals(rs3.getString("name"), "Bowen Leon")
+    val (rs4, _) = firstRow("select name as n, age from people p where p.id = 1")
+    assertEquals(rs4.getString("n"), "Bowen Leon")
+    assertEquals(rs4.getInt("age"), 25)
+  }
+
+  test("unqualified columns read their value with a join") {
+    withOrders {
+      val (rs1, _) = firstRow("select *, total as t from people join t11_orders on people.id = t11_orders.pid where people.id = 1")
+      assertEquals(rs1.getInt("t"), 10)
+      val (rs2, l2) = firstRow("select name, total from people p join t11_orders o on p.id = o.pid where p.id = 1")
+      assertEquals(l2, List("name", "total"))
+      assertEquals(rs2.getString("name"), "Bowen Leon")
+      assertEquals(rs2.getInt("total"), 10)
+    }
+  }
+
+  test("p.name and name are one column holding the value") {
+    val (rs, labels) = firstRow("select p.name, name from people p where p.id = 1")
+    assertEquals(labels, List("name"))
+    assertEquals(rs.getString(1), "Bowen Leon")
+  }
+
+  test("select p.name, p.name yields one column") {
+    val (rs, labels) = firstRow("select p.name, p.name from people p where p.id = 1")
+    assertEquals(labels, List("name"))
+    assertEquals(rs.getString(1), "Bowen Leon")
+  }
+
+  test("the table name is rejected as qualifier once the table has an alias") {
+    intercept[java.sql.SQLException](connection.createStatement().executeQuery("select people.name from people p"))
+  }
+
+  test("the resolved value of a nested path label is neither in getDocument nor written by updateRow") {
+    val dao = TestDatabase.provider.dao("t11_nested2")
+    dao.drop().result()
+    dao.insertOne(Document("n" -> 1, "address" -> Document("city" -> "Wien"))).result()
+    try {
+      val rs = connection.createStatement().executeQuery("select _id, address.city from t11_nested2")
+      assert(rs.next())
+      assertEquals(rs.getString("address.city"), "Wien")
+      assert(!rs.asInstanceOf[dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet].getDocument.contains("address.city"))
+      rs.updateRow()
+      val stored = dao.find().resultList().head
+      assert(!stored.contains("address.city"), stored.toString)
+    }
+    finally dao.drop().result()
+  }
+
 }
