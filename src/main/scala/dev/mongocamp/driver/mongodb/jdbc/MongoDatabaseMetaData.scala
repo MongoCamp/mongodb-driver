@@ -9,6 +9,8 @@ import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
 import dev.mongocamp.driver.mongodb.BuildInfo
 import dev.mongocamp.driver.mongodb.Converter
 import dev.mongocamp.driver.mongodb.GenericObservable
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSet
@@ -699,6 +701,21 @@ object MongoDatabaseMetaData {
     CredentialOptions.contains(key) || key.contains("password") || key.contains("secret") || key.contains("token")
   }
 
+  /** A unix domain socket host (`/tmp/mongodb-27017.sock`) is written percent encoded in a connection string. */
+  private def encodeHost(host: String): String = {
+    if (host.contains("/")) URLEncoder.encode(host, StandardCharsets.UTF_8) else host
+  }
+
+  /** Percent encodes the characters that would end or change the database part of a connection string. */
+  private def encodePathPart(part: String): String = {
+    val out = new StringBuilder
+    part.foreach {
+      case c @ ('/' | '?' | '#' | '%') => out.append("%%%02X".format(c.toInt))
+      case c                           => out.append(c)
+    }
+    out.toString()
+  }
+
   /**
     * Rebuilds the connection URL from the parsed [[com.mongodb.ConnectionString]] (scheme, hosts, database) and the query options without credential bearing options
     * (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. If the URL cannot be parsed only the scheme is returned.
@@ -708,13 +725,15 @@ object MongoDatabaseMetaData {
     Try(new ConnectionString(url)).toOption match {
       case None => scheme
       case Some(parsed) =>
-        val database = Option(parsed.getDatabase).map(
-          db => "/" + db + Option(parsed.getCollection).map("." + _).getOrElse("")
-        ).getOrElse("")
+        val database = Option(parsed.getDatabase)
+          .map(
+            db => "/" + encodePathPart(db) + Option(parsed.getCollection).map("." + encodePathPart(_)).getOrElse("")
+          )
+          .getOrElse("")
         val queryStart = url.indexOf('?')
         val options    = if (queryStart < 0) Array.empty[String] else url.substring(queryStart + 1).split("[&;]").filter(_.nonEmpty).filterNot(isCredentialOption)
         val query      = if (options.isEmpty) "" else options.mkString("?", "&", "")
-        (if (parsed.isSrvProtocol) "mongodb+srv://" else "mongodb://") + parsed.getHosts.asScala.mkString(",") + database + query
+        (if (parsed.isSrvProtocol) "mongodb+srv://" else "mongodb://") + parsed.getHosts.asScala.map(encodeHost).mkString(",") + database + query
     }
   }
 }
