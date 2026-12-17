@@ -37,6 +37,7 @@ Other statement types throw a `SqlCommandNotSupportedException`.
 * `LIMIT` and `OFFSET`
 * `DISTINCT`
 * aggregate functions like `count(*)` and `sum(...)`
+* `*`, `table.*` and aliases in one select list (later item wins, `*` expands every table of the FROM clause, see [JDBC driver](jdbc-driver.md#column-lists-table-and-aliases))
 
 ## String literals and LIKE
 

@@ -357,4 +357,102 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertRowAgrees(rs, labels)
   }
 
+
+  // --- fix round 1 ---
+
+  test("two columns with the same label are ambiguous") {
+    withOrders {
+      val e = intercept[java.sql.SQLException](
+        connection.createStatement().executeQuery("select p.name, o.name from people p join t11_orders o on p.id = o.pid")
+      )
+      assert(e.getMessage.contains("ambiguous column 'name', use an alias"), e.getMessage)
+    }
+  }
+
+  test("an alias before * is overwritten by the field of * and sits at the position of the alias") {
+    val rs = connection.createStatement().executeQuery("select name as age, * from people where id = 1")
+    assert(rs.next())
+    val labels = assertConsistent(rs)
+    assertEquals(labels.size, personFieldCount)
+    assertEquals(labels.head, "age")
+    assertEquals(rs.getInt("age"), 25)
+    assertRowAgrees(rs, labels)
+  }
+
+  test("a colliding alias after p.* sits at the position of the alias") {
+    val rs = connection.createStatement().executeQuery("select p.*, p.age as name from people p where p.id = 1")
+    assert(rs.next())
+    val labels = assertConsistent(rs)
+    assertEquals(labels.last, "name")
+    assertEquals(labels.size, personFieldCount)
+  }
+
+  test("select * of a joined table has one column per field and no alias documents") {
+    withOrders {
+      val rs = connection.createStatement().executeQuery("select * from people p join t11_orders o on p.id = o.pid where p.id = 1")
+      assert(rs.next())
+      val labels = assertConsistent(rs)
+      assertEquals(labels.size, personFieldCount + 4)
+      assert(!labels.contains("p") && !labels.contains("o"), labels.toString)
+      assertRowAgrees(rs, labels)
+      assertEquals(rs.getInt("total"), 10)
+    }
+  }
+
+  test("select * of a self join has no alias documents as columns") {
+    val rs = connection.createStatement().executeQuery("select * from people p1 join people p2 on p1.id = p2.id where p1.id = 1")
+    assert(rs.next())
+    val labels = assertConsistent(rs)
+    assertEquals(labels.size, personFieldCount)
+    assertRowAgrees(rs, labels)
+  }
+
+  test("a column qualified with the unaliased table name has the plain label and value") {
+    val rs = connection.createStatement().executeQuery("select people.name from people where id = 1")
+    assert(rs.next())
+    assertEquals(assertConsistent(rs), List("name"))
+    assertEquals(rs.getString("name"), "Bowen Leon")
+    assertEquals(rs.getString(1), "Bowen Leon")
+  }
+
+  test("an expression next to t.* and an unknown qualifier are SQLExceptions") {
+    intercept[java.sql.SQLException](connection.createStatement().executeQuery("select p.*, 1 as one from people p"))
+    val e = intercept[java.sql.SQLException](connection.createStatement().executeQuery("select x.* from people p"))
+    assert(e.getMessage.contains("unknown table or alias x"), e.getMessage)
+  }
+
+  test("select address.city is labelled with the path and its value is read") {
+    val dao = TestDatabase.provider.dao("t11_nested")
+    dao.drop().result()
+    dao.insertOne(Document("n" -> 1, "address" -> Document("city" -> "Wien"))).result()
+    try {
+      val rs = connection.createStatement().executeQuery("select address.city from t11_nested")
+      assert(rs.next())
+      assertEquals(assertConsistent(rs), List("address.city"))
+      assertEquals(rs.getString("address.city"), "Wien")
+      assertEquals(rs.getString(1), "Wien")
+      assert(!rs.wasNull())
+    }
+    finally dao.drop().result()
+  }
+
+  test("GROUP BY, DISTINCT and count(*): labels match the output and the column count") {
+    List(
+      "select age, count(*) as cnt from people group by age",
+      "select age, count(*) from people group by age",
+      "select distinct age from people",
+      "select count(*) from people",
+      "select count(*) as c from people"
+    ).foreach {
+      sql =>
+        val rs = connection.createStatement().executeQuery(sql)
+        assert(rs.next(), sql)
+        val labels = assertConsistent(rs)
+        labels.foreach(
+          label => assert(rs.getObject(label) != null, s"$sql: $label")
+        )
+        assertRowAgrees(rs, labels)
+    }
+  }
+
 }
