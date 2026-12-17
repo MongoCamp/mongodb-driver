@@ -3,6 +3,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
+import dev.mongocamp.driver.mongodb.test.TestServer
 import dev.mongocamp.driver.mongodb.BuildInfo
 import java.sql.Connection
 import java.sql.DatabaseMetaData
@@ -76,7 +77,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("getURL should return connection string") {
-    assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000")
+    assertEquals(connection.getMetaData.getURL, TestServer.jdbcUrl.stripPrefix("jdbc:"))
   }
 
   test("getUserName should return user name") {
@@ -745,6 +746,22 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     val meta    = connection.getMetaData
     assertEquals(meta.getDatabaseProductVersion, version)
     assert(version.startsWith(s"${meta.getDatabaseMajorVersion}.${meta.getDatabaseMinorVersion}."), version)
+  }
+
+  // independent of the server: the version under test is passed in by MONGODB_VERSION (CI matrix)
+  test("the server version getters match MONGODB_VERSION when it is set") {
+    TestServer.expectedVersion match {
+      case None => // MONGODB_VERSION not set, the buildInfo tests above apply
+      case Some((major, minor, patch)) =>
+        val meta = connection.getMetaData
+        assertEquals(meta.getDatabaseMajorVersion, major)
+        assertEquals(meta.getDatabaseMinorVersion, minor)
+        val expectedPrefix = (List(major, minor) ++ patch).mkString(".")
+        assert(
+          meta.getDatabaseProductVersion == expectedPrefix || meta.getDatabaseProductVersion.startsWith(expectedPrefix + "."),
+          s"${meta.getDatabaseProductVersion} does not match MONGODB_VERSION $expectedPrefix"
+        )
+    }
   }
 
   test("getJDBCMajorVersion should return the JDBC major version") {
