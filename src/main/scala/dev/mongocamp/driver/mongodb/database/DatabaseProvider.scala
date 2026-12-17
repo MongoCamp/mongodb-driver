@@ -23,6 +23,9 @@ import scala.concurrent.Promise
 class DatabaseProvider(val config: MongoConfig) extends Serializable {
   @transient private lazy val providerLogger = Logger(classOf[DatabaseProvider])
 
+  // unique per provider instance, used in relation cache keys
+  private[mongodb] val relationId: Long = DatabaseProvider.nextRelationId()
+
   private val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
   private val cachedMongoDAOMap = new TrieMap[String, MongoDAO[Document]]()
   @volatile private var cachedClient: Option[MongoClient] = None
@@ -296,6 +299,9 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 }
 
 object DatabaseProvider {
+  private val relationIdCounter = new java.util.concurrent.atomic.AtomicLong(0)
+
+  private def nextRelationId(): Long = relationIdCounter.incrementAndGet()
   val ObjectIdKey         = "_id"
   val CollectionSeparator = ":"
 
