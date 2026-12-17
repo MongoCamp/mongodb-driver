@@ -108,18 +108,21 @@ case class MongoSyncOperation(
             .map(
               doc =>
                 doc.get(idColumnName) match {
-                  case Some(value) => value
-                  case None        => throw new IllegalArgumentException(s"document has no value in id column '$idColumnName'")
+                  case Some(value) if !value.isNull => value
+                  case _                            => throw new IllegalArgumentException(s"document has no value in id column '$idColumnName'")
                 }
             )
             .toSet
           batchListener(idSet.size)
           val filtered: Seq[Document] = left.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait)
+          // the _id of an existing counterpart is immutable: with a custom id column it is dropped when replacing, new documents keep theirs
+          val existingIds: Set[BsonValue] =
+            if (DatabaseProvider.ObjectIdKey == idColumnName) Set.empty
+            else right.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait).flatMap(_.get(idColumnName)).toSet
           val requests: List[WriteModel[Document]] = filtered
             .map(
               doc => {
-                // the _id of an existing counterpart is immutable: with a custom id column it stays untouched
-                val replacement = if (DatabaseProvider.ObjectIdKey == idColumnName) doc else doc - DatabaseProvider.ObjectIdKey
+                val replacement = if (existingIds.contains(doc(idColumnName))) doc - DatabaseProvider.ObjectIdKey else doc
                 ReplaceOneModel(equal(idColumnName, doc(idColumnName)), replacement, ReplaceOptions().upsert(true)): WriteModel[Document]
               }
             )

@@ -89,7 +89,8 @@ class SyncSuite extends FunSuite {
       val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.SourceToTarget, idColumnName = "customId")
       TestSync.mongoSyncer.source.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("c1"), "v1"), customIdDoc(BsonString("c2"), "v2"))).result()
       // counterpart with the same id column value but another _id
-      TestSync.mongoSyncer.target.collection(CustomIdCollection).insertOne(customIdDoc(BsonString("c1"), "old")).result()
+      val existing = customIdDoc(BsonString("c1"), "old")
+      TestSync.mongoSyncer.target.collection(CustomIdCollection).insertOne(existing).result()
       val first = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
       assertEquals(first.exception, None)
       assert(first.acknowleged)
@@ -97,6 +98,10 @@ class SyncSuite extends FunSuite {
       def targetValue(id: String) = TestSync.mongoSyncer.target.dao(CustomIdCollection).find(equal("customId", id)).resultList().head.getString("value")
       assertEquals(targetValue("c1"), "v1")
       assertEquals(targetValue("c2"), "v2")
+      def mongoId(db: dev.mongocamp.driver.mongodb.database.DatabaseProvider, id: String) =
+        db.dao(CustomIdCollection).find(equal("customId", id)).resultList().head.getObjectId("_id")
+      assertEquals(mongoId(TestSync.mongoSyncer.target, "c1"), existing.getObjectId("_id"), "an existing counterpart keeps its _id")
+      assertEquals(mongoId(TestSync.mongoSyncer.target, "c2"), mongoId(TestSync.mongoSyncer.source, "c2"), "a new target document keeps the source _id")
       TestSync.mongoSyncer.source.collection(CustomIdCollection).updateOne(equal("customId", "c1"), set("value", "changed")).result()
       val second = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
       assertEquals(second.exception, None)
@@ -119,6 +124,51 @@ class SyncSuite extends FunSuite {
       assertEquals(TestSync.targetCount(CustomIdCollection), 2L)
       assertEquals(TestSync.mongoSyncer.target.dao(CustomIdCollection).find(equal("customId", 7)).resultList().head.getString("value"), "b")
       assertEquals(operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head.synced, 0)
+    }
+    finally TestSync.resetCollection(CustomIdCollection)
+  }
+
+  test("id column with Long and UUID values syncs without exception") {
+    TestSync.resetCollection(CustomIdCollection)
+    try {
+      val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.SourceToTarget, idColumnName = "customId")
+      val uuid      = java.util.UUID.randomUUID()
+      TestSync.mongoSyncer.source
+        .collection(CustomIdCollection)
+        .insertMany(Seq(customIdDoc(org.mongodb.scala.bson.BsonInt64(5000000000L), "l"), customIdDoc(new org.bson.BsonBinary(uuid), "u")))
+        .result()
+      val result = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
+      assertEquals(result.exception, None)
+      assertEquals(result.synced, 2)
+      assertEquals(TestSync.targetCount(CustomIdCollection), 2L)
+      assertEquals(operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head.synced, 0)
+    }
+    finally TestSync.resetCollection(CustomIdCollection)
+  }
+
+  test("a null or missing id column value fails the sync with an exception") {
+    TestSync.resetCollection(CustomIdCollection)
+    try {
+      val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.SourceToTarget, idColumnName = "customId")
+      TestSync.mongoSyncer.source.collection(CustomIdCollection).insertOne(customIdDoc(org.mongodb.scala.bson.BsonNull(), "n")).result()
+      val result = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
+      assert(result.exception.isDefined)
+      assertEquals(TestSync.targetCount(CustomIdCollection), 0L)
+    }
+    finally TestSync.resetCollection(CustomIdCollection)
+  }
+
+  test("two way sync with a custom idColumnName transfers new documents both ways") {
+    TestSync.resetCollection(CustomIdCollection)
+    try {
+      val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.TwoWay, idColumnName = "customId")
+      TestSync.mongoSyncer.source.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("a"), "1"), customIdDoc(BsonString("shared"), "s"))).result()
+      TestSync.mongoSyncer.target.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("b"), "2"), customIdDoc(BsonString("shared"), "s"))).result()
+      val results = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target)
+      assert(results.forall(_.exception.isEmpty), results.toString)
+      assertEquals(TestSync.sourceCount(CustomIdCollection), 3L)
+      assertEquals(TestSync.targetCount(CustomIdCollection), 3L)
+      assert(operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).forall(_.synced == 0))
     }
     finally TestSync.resetCollection(CustomIdCollection)
   }
