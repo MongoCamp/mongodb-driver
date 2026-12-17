@@ -6,6 +6,7 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparato
 import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
+import dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
 import dev.mongocamp.driver.mongodb.BuildInfo
 import dev.mongocamp.driver.mongodb.Converter
 import dev.mongocamp.driver.mongodb.GenericObservable
@@ -17,6 +18,7 @@ import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.RowIdLifetime
 import java.sql.Types
+import java.util.regex.Pattern
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.bson.BsonNull
 import org.mongodb.scala.bson.BsonString
@@ -44,6 +46,30 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     catch {
       case e: SQLException => throw e
       case e: Exception    => throw new SQLException(e.getMessage, e)
+    }
+  }
+
+  /**
+    * Matcher for a JDBC search pattern: `%` is any sequence, `_` any single character, the escape character (see `getSearchStringEscape`) makes them literal and
+    * everything else, including regex metacharacters, is literal. `null` and the empty string match everything; the whole name must match.
+    */
+  private def patternMatcher(pattern: String): String => Boolean = {
+    if (pattern == null || pattern.isEmpty) {
+      _ => true
+    }
+    else {
+      val regex = Pattern.compile(MongoSqlQueryHolder.likeToRegex(pattern, Some(getSearchStringEscape.charAt(0))), Pattern.DOTALL)
+      name => regex.matcher(name).matches()
+    }
+  }
+
+  /** Matcher for an exact name (not a pattern): `null` and the empty string match everything. */
+  private def nameMatcher(name: String): String => Boolean = {
+    if (name == null || name.isEmpty) {
+      _ => true
+    }
+    else {
+      _ == name
     }
   }
 
@@ -306,18 +332,18 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   }
 
   override def getTables(catalog: String, schemaPattern: String, tableNamePattern: String, types: Array[String]): ResultSet = sqlErrors {
-    val internalSchemaPattern    = Option(schemaPattern).getOrElse("(.*?)")
-    val internalTableNamePattern = Option(tableNamePattern).getOrElse("(.*?)")
+    val schemaMatches    = patternMatcher(schemaPattern)
+    val tableNameMatches = patternMatcher(tableNamePattern)
     val documents: List[Document] = connection.getDatabaseProvider.databaseNames
       .filter(
-        s => internalSchemaPattern.r.findFirstMatchIn(s).nonEmpty
+        schemaMatches
       )
       .flatMap(
         dbName => {
           val collDocuments: List[Document] = connection.getDatabaseProvider
             .collectionNames(dbName)
             .filter(
-              s => internalTableNamePattern.r.findFirstMatchIn(s).nonEmpty
+              tableNameMatches
             )
             .map(
               collName => {
@@ -341,7 +367,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(null, documents, 10)
   }
 
-  override def getSchemas: ResultSet = getSchemas("", "(.*?)")
+  override def getSchemas: ResultSet = getSchemas("", null)
 
   override def getCatalogs: ResultSet = {
     val documents = List(Document("TABLE_CAT" -> DatabaseNameKey))
@@ -354,12 +380,10 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   }
 
   override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = sqlErrors {
-    val schemaRegex     = schemaPattern.replace("%", "(.*?)").r
-    val tableNameRegex  = tableNamePattern.replace("%", "(.*?)").r
-    val columnNameRegex = columnNamePattern.replace("%", "(.*?)").r
-    val databaseNames = connection.getDatabaseProvider.databaseNames.filter(
-      s => schemaRegex.findFirstMatchIn(s).nonEmpty
-    )
+    val schemaMatches     = patternMatcher(schemaPattern)
+    val tableNameMatches  = patternMatcher(tableNamePattern)
+    val columnNameMatches = patternMatcher(columnNamePattern)
+    val databaseNames     = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
     val documents      = ArrayBuffer[Document]()
     val schemaExplorer = new SchemaExplorer()
     var i              = 0
@@ -367,14 +391,14 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
       dbName => {
         val allCollections = connection.getDatabaseProvider.collectionNames(dbName)
         val filtered = allCollections.filter(
-          tbl => tableNameRegex.findFirstMatchIn(tbl).nonEmpty
+          tableNameMatches
         )
         filtered.map(
           table => {
             val dao            = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
             val schemaAnalysis = schemaExplorer.analyzeSchema(dao)
             val relevantColumns = schemaAnalysis.fields.filter(
-              field => columnNameRegex.findFirstMatchIn(field.name).nonEmpty
+              field => columnNameMatches(field.name)
             )
             relevantColumns.foreach(
               schemaAnalysis => {
@@ -460,12 +484,33 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   }
 
   override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = sqlErrors {
-    val dao           = connection.getDatabaseProvider.dao(s"$schema$CollectionSeparator$table")
-    val uniqueIndices = readIndexes(dao.indexList()).filter(_.unique)
-    val pkDocuments = uniqueIndices.map(
-      i =>
-        Map("TABLE_CAT" -> DatabaseNameKey, "TABLE_SCHEM" -> schema, "TABLE_NAME" -> table, "COLUMN_NAME" -> i.fields.head, "KEY_SEQ" -> 0, "PK_NAME" -> i.name)
-    )
+    val schemaMatches    = nameMatcher(schema)
+    val tableNameMatches = nameMatcher(table)
+    val pkDocuments = connection.getDatabaseProvider.databaseNames
+      .filter(schemaMatches)
+      .flatMap(
+        dbName =>
+          connection.getDatabaseProvider
+            .collectionNames(dbName)
+            .filter(tableNameMatches)
+            .flatMap(
+              collName => {
+                val dao           = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$collName")
+                val uniqueIndices = readIndexes(dao.indexList()).filter(_.unique)
+                uniqueIndices.map(
+                  i =>
+                    Map(
+                      "TABLE_CAT"   -> DatabaseNameKey,
+                      "TABLE_SCHEM" -> dbName,
+                      "TABLE_NAME"  -> collName,
+                      "COLUMN_NAME" -> i.fields.head,
+                      "KEY_SEQ"     -> 0,
+                      "PK_NAME"     -> i.name
+                    )
+                )
+              }
+            )
+      )
     new MongoDbResultSet(
       null,
       pkDocuments.map(
@@ -550,19 +595,15 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   }
 
   override def getIndexInfo(catalog: String, schema: String, table: String, unique: Boolean, approximate: Boolean): ResultSet = sqlErrors {
-    val schemaRegex    = schema.r
-    val tableNameRegex = table.r
-    val databaseNames = connection.getDatabaseProvider.databaseNames.filter(
-      s => schemaRegex.findFirstMatchIn(s).nonEmpty
-    )
+    val schemaMatches    = nameMatcher(schema)
+    val tableNameMatches = nameMatcher(table)
+    val databaseNames    = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
     val documents = ArrayBuffer[Document]()
     databaseNames.map(
       dbName => {
         val allCollections = connection.getDatabaseProvider.collectionNames(dbName)
         allCollections
-          .filter(
-            tbl => tableNameRegex.findFirstMatchIn(tbl).nonEmpty
-          )
+          .filter(tableNameMatches)
           .map(
             table => {
               val dao = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
@@ -669,9 +710,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getSchemas(catalog: String, schemaPattern: String): ResultSet = sqlErrors {
     val documents = connection.getDatabaseProvider.databaseNames
-      .filter(
-        s => schemaPattern.r.findFirstMatchIn(s).nonEmpty
-      )
+      .filter(patternMatcher(schemaPattern))
       .map(
         dbName => Document("TABLE_SCHEM" -> dbName, "TABLE_CATALOG" -> DatabaseNameKey)
       )
