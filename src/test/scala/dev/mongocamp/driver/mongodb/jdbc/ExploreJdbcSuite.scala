@@ -766,6 +766,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     failing(Document("version" -> "x"))(_.getDatabaseMinorVersion)
     failing(Document("versionArray" -> List("a")))(_.getDatabaseMajorVersion)
     failing(Document("versionArray" -> List("a")))(_.getDatabaseMinorVersion)
+    failing(Document("version" -> 8))(_.getDatabaseProductVersion)
     failing(Document("versionArray" -> List(8)))(_.getDatabaseMinorVersion)
     failing(Document("versionArray" -> List(8)))(_.getDatabaseProductVersion)
     failing(Document("versionArray" -> List(8, 2)))(_.getDatabaseProductVersion)
