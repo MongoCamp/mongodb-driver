@@ -922,4 +922,46 @@ class SelectSqlSuite extends BasePersonSuite {
     }
   }
 
+
+  private def pipelineOf(sql: String): List[org.mongodb.scala.Document] = MongoSqlQueryHolder(sql).getAggregatePipeline
+
+  test("the pipeline has a $facet only for HAVING without GROUP BY") {
+    def hasFacet(sql: String): Boolean = pipelineOf(sql).exists(_.keys.exists(_ == "$facet"))
+    assert(hasFacet("select count(*) as cnt from people having count(*) > 1"))
+    assert(!hasFacet("select count(*) as cnt from people"))
+    assert(!hasFacet("select age, count(*) as cnt from people group by age having count(*) > 1"))
+    assert(!hasFacet("select distinct age from people"))
+  }
+
+  test("a plain column that is no group key is rejected in ORDER BY and HAVING of a grouped query") {
+    List(
+      "select age, count(*) as cnt from people group by age order by name",
+      "select age, count(*) as cnt from people group by age having name = 'x'"
+    ).foreach {
+      sql => intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+    }
+  }
+
+  test("the whole ORDER BY of an aggregate query without GROUP BY and DISTINCT is ignored") {
+    List(
+      "select count(*) as cnt from people order by id, cnt",
+      "select count(*) as cnt from people order by 1",
+      "select count(*) as cnt from people order by age + 1",
+      "select count(*) as cnt from people order by lower(name)"
+    ).foreach {
+      sql =>
+        assertEquals(rows(sql).size, 1, sql)
+        assert(!pipelineOf(sql).exists(_.keys.exists(_ == "$sort")), sql)
+    }
+  }
+
+  test("HAVING with ORDER BY on an aggregate query without GROUP BY runs") {
+    assertEquals(rows("select count(*) as c from people having count(*) > 0 order by id").size, 1)
+  }
+
+  test("a plain column that is no group key is rejected in HAVING of an aggregate query without GROUP BY") {
+    List("select count(*) from people having name = 'x'", "select distinct age from people having name = 'x'").foreach {
+      sql => intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+    }
+  }
 }
