@@ -745,6 +745,23 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(values("select distinct p.age, count(*) as c from people p group by p.age, p.gender order by p.age, c", "age", "c"), expected)
   }
 
+  test("ORDER BY with DISTINCT needs a selected column") {
+    List(
+      "select distinct age, count(*) as c from people group by age, gender order by gender",
+      "select distinct age from people group by age, gender order by gender",
+      "select distinct age from people order by name",
+      "select distinct p.age from people p order by p.name"
+    ).foreach {
+      sql =>
+        val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("ORDER BY with DISTINCT needs a selected column"), s"$sql: ${e.getMessage}")
+    }
+    // selected columns, aliases and aggregates are fine
+    val perGroup = values("select age, gender, count(*) as c from people group by age, gender", "age", "c").distinct
+    assertEquals(values("select distinct age, count(*) as c from people group by age, gender order by c desc, age", "age", "c"), perGroup.sortBy(r => (-r(1), r.head)))
+    assertEquals(values("select distinct p.age as a from people p order by a desc", "a"), values("select age from people group by age order by age desc", "age"))
+  }
+
   test("characterization: DISTINCT with count(*) counts per distinct value") {
     val doc = rows("select distinct favoriteFruit, count(*) from people order by count(*) desc").head
     assertEquals(doc.getInteger("count(*)").toInt, 71)
