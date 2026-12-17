@@ -16,6 +16,7 @@ class JdbcBackslashParameterSuite extends BaseJdbcSuite {
   override def beforeAll(): Unit = {
     super.beforeAll()
     connection.createStatement().executeUpdate(s"delete from $collection where name is not null")
+    values.foreach(insert)
   }
 
   private def insert(v: String): Unit = {
@@ -31,10 +32,6 @@ class JdbcBackslashParameterSuite extends BaseJdbcSuite {
     var n  = 0
     while (rs.next()) n += 1
     n
-  }
-
-  test("characterization: insert values containing backslashes through setString") {
-    values.foreach(insert)
   }
 
   values.foreach {
