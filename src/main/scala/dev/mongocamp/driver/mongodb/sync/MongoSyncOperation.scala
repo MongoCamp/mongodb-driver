@@ -63,7 +63,10 @@ case class MongoSyncOperation(
       // NaN and Infinity have no BigDecimal, they are compared as they are; a Decimal128 negative zero equals zero in MongoDB (a Double -0.0 is already converted to 0)
       scala.util.Try(value.asNumber().decimal128Value().bigDecimalValue()).toOption match {
         case Some(decimal) => if (decimal.stripTrailingZeros().scale() <= 0) BigInt(decimal.toBigInteger) else decimal.stripTrailingZeros()
-        case None          => if (value.asNumber().doubleValue() == 0.0) BigInt(0) else value
+        case None =>
+          val d = value.asNumber().doubleValue()
+          // Double and Decimal128 NaN / Infinity are equal in MongoDB, so they get one key (as text, a boxed NaN is not equal to itself)
+          if (d == 0.0) BigInt(0) else if (d.isNaN || d.isInfinite) d.toString else value
       }
     }
     else value
