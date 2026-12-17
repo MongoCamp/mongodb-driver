@@ -28,7 +28,7 @@ In some cases you need the information about the function calls in the query, fo
 
 ### run
 
-The signature is `run(provider: DatabaseProvider, allowDiskUsage: Boolean = true): Observable[Document]`. `allowDiskUsage` is passed on to aggregation pipelines.
+The signature is `run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document]`. `allowDiskUsage` is passed on to aggregation pipelines, `maxRows` greater than 0 limits the rows of a `SELECT`. The overload `run(provider, allowDiskUsage, maxRows, maxTime: Duration)` gives every server operation of the statement the operation timeout `maxTime`: the driver sends it as `maxTimeMS` and the server stops the operation when it is exceeded (`com.mongodb.MongoOperationTimeoutException`). `Duration.Inf` or zero means no limit.
 
 ### getCollection
 
