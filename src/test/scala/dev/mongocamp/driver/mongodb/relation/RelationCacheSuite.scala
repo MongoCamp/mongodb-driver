@@ -15,7 +15,11 @@ import scala.concurrent.duration._
 
 class RelationCacheSuite extends munit.FunSuite {
 
+  private val defaultRelationCaching = RelationCache.relationCaching
+
   override def beforeEach(context: BeforeEach): Unit = RelationCache.relationCaching = new BoundedTtlRelationCache
+
+  override def afterAll(): Unit = RelationCache.relationCaching = defaultRelationCaching
 
   private val sameThread: java.util.concurrent.Executor = new java.util.concurrent.Executor {
     override def execute(command: Runnable): Unit = command.run()
@@ -81,7 +85,7 @@ class RelationCacheSuite extends munit.FunSuite {
     assertEquals(a.id, b.id)
     assertEquals(
       a.id,
-      "OneToOne:%s:%s:%s:%s:%s".format(System.identityHashCode(PersonDAO.relationProvider), PersonDAO.databaseName, PersonDAO.name, PersonDAO.elementClassName, "k")
+      "OneToOne:%s:%s:%s:%s:%s".format(PersonDAO.relationProvider.relationId, PersonDAO.databaseName, PersonDAO.name, PersonDAO.elementClassName, "k")
     )
     assertNotEquals(a.id, OneToOneRelationship(PersonDAO, "other").id)
   }
@@ -109,7 +113,7 @@ class RelationCacheSuite extends munit.FunSuite {
   }
 
   test("default relation cache is bounded") {
-    assert(RelationCache.relationCaching.isInstanceOf[BoundedTtlRelationCache])
+    assert(defaultRelationCaching.isInstanceOf[BoundedTtlRelationCache])
   }
 
   test("relations on equal database and collection names of two providers do not share cache entries") {
@@ -135,6 +139,17 @@ class RelationCacheSuite extends munit.FunSuite {
     }
   }
 
+  test("every provider gets its own relation id that is part of the relation key") {
+    val other = DatabaseProvider(MongoConfig("relation_id_test"))
+    try {
+      assertNotEquals(other.relationId, PersonDAO.relationProvider.relationId)
+      val otherDao = new MongoDAO[Document](other, "people") {}
+      assert(OneToOneRelationship(otherDao, "id").id.contains(":" + other.relationId + ":"))
+      assertNotEquals(OneToOneRelationship(otherDao, "id").id, OneToOneRelationship(PersonDocumentDAO, "id").id)
+    }
+    finally other.closeClient()
+  }
+
   test("two daos with different element types on one collection do not share cache entries") {
     val asDocument = OneToOneRelationship(PersonDocumentDAO, "id", useCache = true)
     val asPerson   = OneToOneRelationship(PersonDAO, "id", useCache = true)
@@ -147,14 +162,26 @@ class RelationCacheSuite extends munit.FunSuite {
   }
 
   // characterization
-  test("same provider and dao still hit the cache") {
-    val relation = OneToOneRelationship(PersonDAO, "id", useCache = true)
-    val key      = "%s_%s".format(relation.id, 3L)
-    RelationCache.relationCaching.removeCachedValue(key)
-    relation.relatedRecord(3L)
-    assert(RelationCache.relationCaching.hasCachedValue(key))
-    val again = OneToOneRelationship(PersonDAO, "id", useCache = true)
-    assertEquals(again.id, relation.id)
+  test("same provider and dao are served from the cache") {
+    val server = LocalServer(ServerConfig(port = freePort))
+    val other  = DatabaseProvider(MongoConfig("relation_cache_hit", port = server.serverConfig.port))
+    try {
+      val dao = new MongoDAO[Document](other, "people") {}
+      dao.insertOne(Document("id" -> 1L, "name" -> "cached")).result()
+      val one  = OneToOneRelationship(dao, "id", useCache = true)
+      val many = OneToManyRelationship(dao, "id", useCache = true)
+      assertEquals(one.relatedRecord(1L).size, 1)
+      assertEquals(many.relatedRecords(1L).size, 1)
+      dao.deleteMany(Document("id" -> 1L)).result()
+      assertEquals(dao.find("id", 1L).resultList().size, 0)
+      assertEquals(OneToOneRelationship(dao, "id", useCache = true).relatedRecord(1L).size, 1)
+      assertEquals(OneToManyRelationship(dao, "id", useCache = true).relatedRecords(1L).size, 1)
+      assertEquals(OneToOneRelationship(dao, "id").relatedRecord(1L), None)
+    }
+    finally {
+      other.closeClient()
+      server.shutdown()
+    }
   }
 
   private def freePort: Int = {
