@@ -60,6 +60,40 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     assertEquals(unsubscribes.get(), 1)
   }
 
+  test("an unsubscribe failure never escapes onNext or cancel and the stream is closed before done fails") {
+    val closes          = new AtomicInteger(0)
+    val closedWhenFails = new AtomicBoolean(false)
+    val out = new OutputStream {
+      override def write(b: Int): Unit = throw new java.io.IOException("disk full")
+      override def close(): Unit       = closes.incrementAndGet()
+    }
+    val subscription = new org.mongodb.scala.Subscription {
+      override def request(n: Long): Unit  = ()
+      override def unsubscribe(): Unit     = throw new IllegalStateException("unsubscribe failed")
+      override def isUnsubscribed: Boolean = false
+    }
+    val observer = GridFSStreamObserver(out)
+    observer.done.failed.foreach(_ => closedWhenFails.set(closes.get() == 1))(scala.concurrent.ExecutionContext.parasitic)
+    observer.onSubscribe(subscription)
+    observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
+    observer.cancel()
+    assert(closedWhenFails.get(), "done failed before the stream was closed")
+    assertEquals(closes.get(), 1)
+    assertEquals(intercept[java.io.IOException](Await.result(observer.done, 1.second)).getMessage, "disk full")
+  }
+
+  test("cancel does not throw when the unsubscribe fails") {
+    val subscription = new org.mongodb.scala.Subscription {
+      override def request(n: Long): Unit  = ()
+      override def unsubscribe(): Unit     = throw new IllegalStateException("unsubscribe failed")
+      override def isUnsubscribed: Boolean = false
+    }
+    val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
+    observer.onSubscribe(subscription)
+    observer.cancel()
+    intercept[CancellationException](Await.result(observer.done, 1.second))
+  }
+
   test("cancel during a write neither blocks nor closes the stream while the write runs, and closes it once") {
     val out      = new BlockingOutputStream
     val observer = GridFSStreamObserver(out)
