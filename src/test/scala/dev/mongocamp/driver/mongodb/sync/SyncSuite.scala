@@ -146,6 +146,23 @@ class SyncSuite extends FunSuite {
     finally TestSync.resetCollection(CustomIdCollection)
   }
 
+  test("custom id column matches counterparts when the number type differs (Int32 vs Int64)") {
+    TestSync.resetCollection(CustomIdCollection)
+    try {
+      val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.SourceToTarget, idColumnName = "customId")
+      TestSync.mongoSyncer.source.collection(CustomIdCollection).insertOne(customIdDoc(BsonInt32(7), "new")).result()
+      val existing = customIdDoc(org.mongodb.scala.bson.BsonInt64(7L), "old")
+      TestSync.mongoSyncer.target.collection(CustomIdCollection).insertOne(existing).result()
+      val result = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
+      assertEquals(result.exception, None)
+      assertEquals(TestSync.targetCount(CustomIdCollection), 1L)
+      val doc = TestSync.mongoSyncer.target.dao(CustomIdCollection).find().resultList().head
+      assertEquals(doc.getString("value"), "new")
+      assertEquals(doc.getObjectId("_id"), existing.getObjectId("_id"))
+    }
+    finally TestSync.resetCollection(CustomIdCollection)
+  }
+
   test("a null or missing id column value fails the sync with an exception") {
     TestSync.resetCollection(CustomIdCollection)
     try {
