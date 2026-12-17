@@ -57,6 +57,17 @@ case class MongoSyncOperation(
 
   private[sync] def maxWaitDuration: Duration = Duration(MongoSyncOperation.MaxWait, SECONDS)
 
+  // MongoDB matches numbers by value across Int32, Int64, Double and Decimal128, so ids are compared the same way
+  private def idKey(value: BsonValue): Any =
+    if (value.isNumber) {
+      // NaN, Infinity and negative zero have no BigDecimal, they are compared as they are
+      scala.util.Try(value.asNumber().decimal128Value().bigDecimalValue()).toOption match {
+        case Some(decimal) => if (decimal.stripTrailingZeros().scale() <= 0) BigInt(decimal.toBigInteger) else decimal.stripTrailingZeros()
+        case None          => value
+      }
+    }
+    else value
+
   // with a custom id column the documents are matched by that column, so the counterpart's own _id must not make equal documents differ
   private def comparable(documents: Seq[Document]): Seq[Document] =
     if (DatabaseProvider.ObjectIdKey == idColumnName) documents else documents.map(_ - DatabaseProvider.ObjectIdKey)
@@ -116,13 +127,13 @@ case class MongoSyncOperation(
           batchListener(idSet.size)
           val filtered: Seq[Document] = left.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait)
           // the _id of an existing counterpart is immutable: with a custom id column it is dropped when replacing, new documents keep theirs
-          val existingIds: Set[BsonValue] =
+          val existingIds: Set[Any] =
             if (DatabaseProvider.ObjectIdKey == idColumnName) Set.empty
-            else right.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait).flatMap(_.get(idColumnName)).toSet
+            else right.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait).flatMap(_.get(idColumnName)).map(idKey).toSet
           val requests: List[WriteModel[Document]] = filtered
             .map(
               doc => {
-                val replacement = if (existingIds.contains(doc(idColumnName))) doc - DatabaseProvider.ObjectIdKey else doc
+                val replacement = if (existingIds.contains(idKey(doc(idColumnName)))) doc - DatabaseProvider.ObjectIdKey else doc
                 ReplaceOneModel(equal(idColumnName, doc(idColumnName)), replacement, ReplaceOptions().upsert(true)): WriteModel[Document]
               }
             )
