@@ -319,4 +319,89 @@ class SelectSqlSuite extends BasePersonSuite {
     intercept[Exception](names("select name from people where registered = TIMESTAMP 'no date'"))
   }
 
+
+  // --- table.* / aliases next to * (Task 11) ---
+
+  private val personFields = List(
+    "_id", "id", "guid", "isActive", "balance", "picture", "age", "name", "gender", "email", "phone", "address", "about", "registered", "tags", "friends",
+    "greeting", "favoriteFruit"
+  )
+
+  private def withOrders[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao("t11_orders")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("oid" -> 77, "pid" -> 1, "total" -> 10, "note" -> "first")).result()
+    try body
+    finally dao.drop().result()
+  }
+
+  private def rows(sql: String) = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList()
+
+  test("p.* in a join returns only the fields of p") {
+    withOrders {
+      val doc = rows("select p.* from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(doc.keys.toList.sorted, personFields.sorted)
+      assertEquals(doc.getString("name"), "Bowen Leon")
+    }
+  }
+
+  test("o.* in a join returns only the fields of the joined collection") {
+    withOrders {
+      val doc = rows("select o.* from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(doc.keys.toList.sorted, List("_id", "note", "oid", "pid", "total"))
+      assertEquals(doc.getInteger("total").toInt, 10)
+    }
+  }
+
+  test("p.* next to a column of the joined collection") {
+    withOrders {
+      val doc = rows("select p.*, o.total from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(doc.keys.toList.sorted, (personFields :+ "total").sorted)
+      assertEquals(doc.getInteger("total").toInt, 10)
+    }
+  }
+
+  test("p.* next to an alias of a joined column applies the alias") {
+    withOrders {
+      val doc = rows("select p.*, o.total as amount from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(doc.keys.toList.sorted, (personFields :+ "amount").sorted)
+      assertEquals(doc.getInteger("amount").toInt, 10)
+    }
+  }
+
+  test("p.* next to an alias of its own column applies the alias") {
+    val doc = rows("select p.*, p.name as n from people p where p.id = 1").head
+    assertEquals(doc.getString("n"), "Bowen Leon")
+    assertEquals(doc.keys.toList.sorted, (personFields :+ "n").sorted)
+  }
+
+  test("* next to an alias applies the alias") {
+    val doc = rows("select *, name as n from people where id = 1").head
+    assertEquals(doc.getString("n"), "Bowen Leon")
+    assertEquals(doc.getString("name"), "Bowen Leon")
+    assertEquals(doc.keys.toList.sorted, (personFields :+ "n").sorted)
+  }
+
+  test("an alias that collides with an expanded field replaces its value (later item wins)") {
+    val doc = rows("select p.*, p.age as name from people p where p.id = 1").head
+    assertEquals(doc.getInteger("name").toInt, 25)
+    assertEquals(doc.keys.toList.count(_ == "name"), 1)
+  }
+
+  test("characterization: p.* of a single aliased table keeps _id and the fields") {
+    val doc = rows("select p.* from people p where p.id = 1").head
+    assert(doc.contains("_id"))
+    assertEquals(doc.getString("name"), "Bowen Leon")
+  }
+
+  test("characterization: a qualified column is returned under its plain name") {
+    val doc = rows("select p.name from people p where p.id = 1").head
+    assertEquals(doc.getString("name"), "Bowen Leon")
+  }
+
+  test("getSelectColumns lists labels and star markers in select order") {
+    assertEquals(MongoSqlQueryHolder("select p.*, p.name as n, p.age from people p").getSelectColumns, List("p.*", "n", "age"))
+    assertEquals(MongoSqlQueryHolder("select *, name from people").getSelectColumns, List("*", "name"))
+  }
+
 }
