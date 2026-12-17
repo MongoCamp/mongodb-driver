@@ -72,7 +72,9 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     setSql(sql)
   }
 
+  // 10 seconds client wait without a server limit, as in 3.3.7; an explicit setQueryTimeout also limits the server
   private var _queryTimeout: Int        = 10
+  private var _queryTimeoutSet: Boolean = false
   private var _sql: String              = null
   private var _lastResultSet: ResultSet = null
   private var _lastUpdateCount: Int     = -1
@@ -129,6 +131,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       }
       val resultSet = new MongoDbResultSet(collectionName.orNull, response.toList, getQueryTimeout, queryHolder.getSelectColumns)
       resultSet.connectionClosed = () => connection.isClosed
+      resultSet.serverTimeout = _queryTimeoutSet
       _lastResultSet = resultSet
       resultSet
     }
@@ -139,11 +142,16 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     }
   }
 
-  // the query timeout in seconds is the server operation timeout (maxTimeMS); 0 is no limit
-  private def serverTimeout: Duration = if (_queryTimeout > 0) Duration(_queryTimeout.toLong, TimeUnit.SECONDS) else Duration.Inf
+  // an explicit query timeout in seconds is the server operation timeout (maxTimeMS); 0 or no setQueryTimeout call is no server limit
+  private def serverTimeout: Duration =
+    if (_queryTimeoutSet && _queryTimeout > 0) Duration(_queryTimeout.toLong, TimeUnit.SECONDS) else Duration.Inf
 
-  // the client waits a little longer than the server limit, so the server's timeout error is the one reported
-  private def clientWait: Duration = if (_queryTimeout > 0) Duration(_queryTimeout.toLong + 5, TimeUnit.SECONDS) else Duration.Inf
+  // with a server limit the client waits a little longer, so the server's timeout error is the one reported; without
+  // setQueryTimeout the client waits the default 10 seconds (as in 3.3.7), 0 waits without limit
+  private def clientWait: Duration =
+    if (_queryTimeout <= 0) Duration.Inf
+    else if (_queryTimeoutSet) Duration(_queryTimeout.toLong + 5, TimeUnit.SECONDS)
+    else Duration(_queryTimeout.toLong, TimeUnit.SECONDS)
 
   def setSql(sql: String): Unit = {
     _sql = sql
@@ -564,6 +572,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       throw new SQLException("query timeout must not be negative")
     }
     _queryTimeout = seconds
+    _queryTimeoutSet = true
   }
 
   override def cancel(): Unit = {
