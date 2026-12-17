@@ -555,8 +555,13 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   test("getTables should return ResultSet with tables") {
     val resultSet = connection.getMetaData.getTables("", "", "", Array("TABLE"))
     assert(resultSet.isInstanceOf[MongoDbResultSet])
-    assertEquals(resultSet.next(), true)
-    assertEquals(resultSet.getString("TABLE_NAME"), "system.version")
+    var rows = 0
+    while (resultSet.next()) {
+      rows += 1
+      // system.* namespaces (for example admin's system.version) are not listed
+      assert(!resultSet.getString("TABLE_NAME").startsWith("system."), resultSet.getString("TABLE_NAME"))
+    }
+    assert(rows > 0)
   }
 
   test("getSchemas should return ResultSet with schemas") {
@@ -577,7 +582,10 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     val resultSet = connection.getMetaData.getTableTypes
     assert(resultSet.isInstanceOf[MongoDbResultSet])
     assertEquals(resultSet.next(), true)
-    assertEquals(resultSet.getString("TABLE_TYPE"), "COLLECTION")
+    assertEquals(resultSet.getString("TABLE_TYPE"), "TABLE")
+    assertEquals(resultSet.next(), true)
+    assertEquals(resultSet.getString("TABLE_TYPE"), "VIEW")
+    assertEquals(resultSet.next(), false)
   }
 
   test("getColumns should return ResultSet with columns") {
@@ -586,20 +594,28 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(resultSet.next(), false)
   }
 
-  test("getColumnPrivileges should return null") {
-    assertEquals(connection.getMetaData.getColumnPrivileges("", "", "", ""), null)
+  test("getColumnPrivileges should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getColumnPrivileges("", "", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getTablePrivileges should return null") {
-    assertEquals(connection.getMetaData.getTablePrivileges("", "", ""), null)
+  test("getTablePrivileges should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getTablePrivileges("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getBestRowIdentifier should return null") {
-    assertEquals(connection.getMetaData.getBestRowIdentifier("", "", "", 0, false), null)
+  test("getBestRowIdentifier should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getBestRowIdentifier("", "", "", 0, false)
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getVersionColumns should return null") {
-    assertEquals(connection.getMetaData.getVersionColumns("", "", ""), null)
+  test("getVersionColumns should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getVersionColumns("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
   test("getPrimaryKeys should return ResultSet with primary keys") {
@@ -608,16 +624,22 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     // Add more assertions based on the expected content of the ResultSet
   }
 
-  test("getImportedKeys should return null") {
-    assertEquals(connection.getMetaData.getImportedKeys("", "", ""), null)
+  test("getImportedKeys should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getImportedKeys("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getExportedKeys should return null") {
-    assertEquals(connection.getMetaData.getExportedKeys("", "", ""), null)
+  test("getExportedKeys should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getExportedKeys("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getCrossReference should return null") {
-    assertEquals(connection.getMetaData.getCrossReference("", "", "", "", "", ""), null)
+  test("getCrossReference should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getCrossReference("", "", "", "", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
   test("getTypeInfo should return ResultSet with type info") {
