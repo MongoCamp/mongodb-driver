@@ -681,6 +681,22 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assert(doc.contains("sum(p.age)"), doc.toString)
   }
 
+  test("DISTINCT with GROUP BY and an aggregate over an unselected key") {
+    val perGroup = longRows("select age, gender, count(*) as c from people group by age, gender", "age", "c")
+    assertEquals(
+      longRows("select distinct age, count(*) as c from people group by age, gender order by age, c", "age", "c"),
+      perGroup.distinct.sortBy(r => (r.head, r(1)))
+    )
+  }
+
+  test("an aggregate label with a dot is a flat key of getDocument") {
+    val rs = connection.createStatement().executeQuery("select p.age, sum(p.age), count(*) as c from people p group by p.age order by p.age")
+    assert(rs.next())
+    val doc = rs.asInstanceOf[dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet].getDocument
+    assertEquals(doc.keys.toList.filterNot(_ == "_id").sorted, List("age", "c", "sum(p.age)"))
+    assertEquals(rs.getLong("sum(p.age)"), rs.getLong("age") * rs.getLong("c"))
+  }
+
   test("updateRow before next is a SQLException when a nested path is selected") {
     val rs = connection.createStatement().executeQuery("select _id, address.city from people")
     intercept[java.sql.SQLException](rs.updateRow())
