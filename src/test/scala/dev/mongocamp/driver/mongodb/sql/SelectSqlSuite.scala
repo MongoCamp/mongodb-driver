@@ -844,6 +844,78 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(num(doc, "sum(p.age)"), num(doc, "age") * values("select age, count(*) as c from people group by age order by age", "c").head.head)
   }
 
+  // --- final-review fix wave: DISTINCT inside aggregates, aggregates only in HAVING / ORDER BY, case, count(column) ---
+
+  private val r6Items = "t11r6_items"
+
+  // account: a, a, b, a, null, missing; discount 5, 7, 1, 5, 5, 7; grp 1, 1, 2, 2, 2, 2
+  private def withR6Items[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao(r6Items)
+    dao.drop().result()
+    List[(Option[Option[String]], Int, Int)](
+      (Some(Some("a")), 5, 1),
+      (Some(Some("a")), 7, 1),
+      (Some(Some("b")), 1, 2),
+      (Some(Some("a")), 5, 2),
+      (Some(None), 5, 2),
+      (None, 7, 2)
+    ).foreach {
+      case (account, discount, grp) =>
+        val base = org.mongodb.scala.bson.collection.immutable.Document("discount" -> discount, "grp" -> grp)
+        val doc = account match {
+          case Some(Some(a)) => base + ("account" -> a)
+          case Some(None)    => base + ("account" -> org.mongodb.scala.bson.BsonNull())
+          case None          => base
+        }
+        dao.insertOne(doc).result()
+    }
+    try body
+    finally dao.drop().result()
+  }
+
+  test("DISTINCT inside count, sum and avg uses the distinct non-NULL values") {
+    withR6Items {
+      val doc = rows(
+        s"select count(distinct account) as ca, count(account) as cn, count(*) as c, count(1) as c1, sum(distinct discount) as sd, sum(discount) as s, min(distinct discount) as mn, max(distinct discount) as mx, avg(distinct discount) as ad from $r6Items"
+      ).head
+      assertEquals(List("ca", "cn", "c", "c1", "sd", "s", "mn", "mx").map(num(doc, _)), List(2L, 4L, 6L, 6L, 13L, 30L, 1L, 7L))
+      assertEqualsDouble(doc("ad").asNumber().doubleValue(), 13.0 / 3, 0.0001)
+    }
+  }
+
+  test("DISTINCT inside aggregates with GROUP BY, an alias, HAVING and ORDER BY") {
+    withR6Items {
+      assertEquals(
+        values(s"select i.grp, count(distinct i.account) as ca, sum(distinct i.discount) as sd, count(i.account) as cn from $r6Items i group by i.grp order by count(distinct i.account) desc", "grp", "ca", "sd", "cn"),
+        List(List(2L, 2L, 13L, 2L), List(1L, 1L, 12L, 2L))
+      )
+      assertEquals(values(s"select grp from $r6Items group by grp having count(distinct account) > 1", "grp"), List(List(2L)))
+    }
+    withR4Orders {
+      assertEquals(num(rows(s"select count(distinct p.id) as c $r4Join").head, "c"), 3L)
+    }
+  }
+
+  test("an aggregate only in HAVING or ORDER BY is computed") {
+    val perAge = values("select age, count(*) as c from people group by age order by age", "age", "c")
+    assertEquals(values("select age from people group by age having count(*) > 10 order by age", "age"), perAge.filter(_(1) > 10).map(_.take(1)))
+    assertEquals(values("select age from people group by age order by count(*) desc, age", "age"), perAge.sortBy(r => (-r(1), r.head)).map(_.take(1)))
+  }
+
+  test("aggregates in ORDER BY and HAVING are matched case-insensitively") {
+    val perAge = values("select age, count(*) as c, sum(age) as s from people group by age order by age", "age", "c", "s")
+    assertEquals(values("select age, sum(age) from people group by age order by SUM(age) desc", "age"), perAge.sortBy(r => -r(2)).map(_.take(1)))
+    assertEquals(values("select age, count(*) from people group by age having COUNT(*) > 10 order by age", "age"), perAge.filter(_(1) > 10).map(_.take(1)))
+  }
+
+  test("an aggregate argument that is not a column is rejected") {
+    List("select sum(age * 2) from people", "select age, avg(age + 1) from people group by age", "select sum(1) from people").foreach {
+      sql =>
+        val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("needs a column as argument"), s"$sql: ${e.getMessage}")
+    }
+  }
+
   test("characterization: ON with reversed operands and nested paths keep working") {
     withR4Orders {
       assertEquals(values(s"select o.oid from people p join $r4Orders o on o.pid = p.id order by o.oid", "oid"), List(1L, 2L, 3L, 4L).map(List(_)))

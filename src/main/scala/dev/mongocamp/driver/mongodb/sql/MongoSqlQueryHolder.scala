@@ -74,6 +74,9 @@ class MongoSqlQueryHolder {
   private val AggregatePrefix = "_mongocamp_aggregate_"
   // internal field -> label of the rows of a SELECT (an aggregate label with a dot)
   private val renamedFields: mutable.ListBuffer[(String, String)] = mutable.ListBuffer.empty
+  // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
+  private var groupsByColumns: Boolean                            = false
+  private val countLabels: mutable.ListBuffer[String]             = mutable.ListBuffer.empty
 
   def this(statement: net.sf.jsqlparser.statement.Statement) = {
     this()
@@ -295,6 +298,12 @@ class MongoSqlQueryHolder {
     )
 
   def hasFunctionCallInSelect: Boolean = keepOneDocument
+
+  /** GROUP BY or DISTINCT: an empty input gives no row. */
+  private[mongodb] def hasGroupingColumns: Boolean = groupsByColumns
+
+  /** The labels of the count(...) columns, which are 0 for an empty input without GROUP BY. */
+  private[mongodb] def getCountColumns: List[String] = countLabels.toList
 
   private def getUpdateOrDeleteFilter: Bson = {
     updateOrDeleteFilter.getOrElse(Map.empty).toMap
@@ -637,7 +646,8 @@ class MongoSqlQueryHolder {
         def itemExpression(se: SelectItem[?]): Expression = unwrap(se.getExpression.asInstanceOf[Expression])
         def isFunction(expression: Expression): Boolean = expression.isInstanceOf[net.sf.jsqlparser.expression.Function]
         // GROUP BY, DISTINCT (grouped by the selected columns) and aggregate functions without GROUP BY group the rows
-        val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument
+        val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument || plainSelect.getHaving != null
+        groupsByColumns = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty
         if (grouped && hasAllColumns) {
           selectItems.find(se => !isStar(se) && !se.getExpression.isInstanceOf[Column]).foreach {
             se => throw new IllegalArgumentException(s"expression '${se.getExpression}' next to * is not supported, select columns or aliased columns only")
@@ -697,49 +707,6 @@ class MongoSqlQueryHolder {
               groupKeys.find(_._2 == path).map(_._1)
             case _ => None
           }
-        // the field of an aggregate after $group: its text, or a generated name when the text contains a dot (not allowed in a field name)
-        val aggregateFields: Map[String, String] = selectItems.toList.zipWithIndex.collect {
-          case (se, i) if grouped && isFunction(itemExpression(se)) && itemExpression(se).toString.contains(".") =>
-            itemExpression(se).toString -> s"$AggregatePrefix$i"
-        }.toMap
-        def aggregateField(expressionName: String): String = aggregateFields.getOrElse(expressionName, expressionName)
-        // the field of a group key or an aggregate after $group
-        def groupedField(expression: Expression): Option[String] =
-          groupKeyOf(expression).orElse(if (isFunction(expression)) Some(aggregateField(expression.toString)) else None)
-        def outputPath(se: SelectItem[?]): String =
-          if (grouped) groupedField(itemExpression(se)).getOrElse(columnPath(itemExpression(se))) else columnPath(itemExpression(se))
-        // an aggregate function: count is a count of rows, every other function is the accumulator of the same name
-        def accumulator(f: net.sf.jsqlparser.expression.Function): Map[String, Any] =
-          if (f.getName.equalsIgnoreCase("count")) {
-            Map("$sum" -> 1)
-          }
-          else {
-            val argument = Option(f.getParameters).filter(_.size == 1).map(_.get(0)) match {
-              case Some(c: Column) => "$" + columnPath(c)
-              case _               => "$" + f.toString.split('(').map(_.trim.replace(")", "")).last
-            }
-            Map("$" + f.getName.toLowerCase -> argument)
-          }
-        if (grouped) {
-          val accumulators = ArrayBuffer[(String, Any)]()
-          selectItems.foreach {
-            se =>
-              itemExpression(se) match {
-                case c: Column =>
-                  if (groupKeyOf(c).isEmpty) {
-                    throw new IllegalArgumentException(s"column '$c' must be in GROUP BY or inside an aggregate function")
-                  }
-                case f: net.sf.jsqlparser.expression.Function =>
-                  accumulators += aggregateField(f.toString) -> accumulator(f)
-                case other =>
-                  throw new IllegalArgumentException(s"expression '$other' is not supported with GROUP BY, DISTINCT or aggregate functions")
-              }
-          }
-          val groupId  = ListMap.from(groupKeys.map { case (field, path) => field -> ("$" + path) })
-          val firsts   = groupKeys.map { case (field, path) => field -> Map("$first" -> ("$" + path)) }
-          val groupMap = ListMap[String, Any]("_id" -> groupId) ++ accumulators ++ firsts
-          aggregatePipeline += Map("$group" -> groupMap)
-        }
         // ORDER BY and HAVING: a select alias names its item (the output column wins over a source column of the same name)
         val selectAliases: Map[String, Expression] =
           selectItems.toList.flatMap(se => Option(se.getAlias).map(a => a.getName.toLowerCase -> itemExpression(se))).toMap
@@ -748,6 +715,90 @@ class MongoSqlQueryHolder {
             case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(c.toString.toLowerCase, c)
             case other                                  => other
           }
+        // the aggregate functions of a HAVING condition
+        def functionsIn(expression: Expression): List[net.sf.jsqlparser.expression.Function] =
+          aliasTarget(expression) match {
+            case f: net.sf.jsqlparser.expression.Function                    => List(f)
+            case b: net.sf.jsqlparser.expression.BinaryExpression           => functionsIn(b.getLeftExpression) ++ functionsIn(b.getRightExpression)
+            case n: NotExpression                                           => functionsIn(n.getExpression)
+            case b: Between                                                 => functionsIn(b.getLeftExpression)
+            case i: InExpression                                            => functionsIn(i.getLeftExpression)
+            case i: IsNullExpression                                        => functionsIn(i.getLeftExpression)
+            case p: ParenthesedExpressionList[?]                            => p.asScala.toList.flatMap(e => functionsIn(e))
+            case _                                                          => List.empty
+          }
+        // every aggregate of the query (select list, HAVING, ORDER BY), matched case-insensitively by its text; its field after $group
+        // is its text, or a generated name when the text contains a dot (not allowed in a field name)
+        val aggregates: List[net.sf.jsqlparser.expression.Function] =
+          if (!grouped) List.empty
+          else
+            (selectItems.toList.map(itemExpression) ++
+              Option(plainSelect.getHaving).toList.flatMap(functionsIn) ++
+              Option(plainSelect.getOrderByElements).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))).collect {
+              case f: net.sf.jsqlparser.expression.Function => f
+            }.distinctBy(_.toString.toLowerCase)
+        val aggregateFields: Map[String, String] = aggregates.zipWithIndex.map {
+          case (f, i) => f.toString.toLowerCase -> (if (f.toString.contains(".")) s"$AggregatePrefix$i" else f.toString)
+        }.toMap
+        def aggregateField(expressionName: String): String = aggregateFields.getOrElse(expressionName.toLowerCase, expressionName)
+        // the field of a group key or an aggregate after $group
+        def groupedField(expression: Expression): Option[String] =
+          groupKeyOf(expression).orElse(if (isFunction(expression)) Some(aggregateField(expression.toString)) else None)
+        def outputPath(se: SelectItem[?]): String =
+          if (grouped) groupedField(itemExpression(se)).getOrElse(columnPath(itemExpression(se))) else columnPath(itemExpression(se))
+        // an aggregate function as $group accumulator, plus the value computed from the collected set for DISTINCT (SQL: NULL is no value):
+        // count(*) / count(1) count rows, count(x) the rows where x is not NULL, sum/avg/min/max/... are the accumulator of the same name
+        def accumulator(f: net.sf.jsqlparser.expression.Function, field: String): (Any, Option[Any]) = {
+          val name = f.getName.toLowerCase
+          val arguments: List[Expression] = Option(f.getParameters).map(_.asScala.toList.map(e => unwrap(e))).getOrElse(List.empty)
+          arguments match {
+            case Nil if name == "count" && !f.isDistinct                                                            => (Map("$sum" -> 1), None)
+            case List(a) if name == "count" && !f.isDistinct && (a.toString == "*" || a.isInstanceOf[net.sf.jsqlparser.expression.LongValue]) =>
+              (Map("$sum" -> 1), None)
+            case List(c: Column) =>
+              val path = "$" + columnPath(c)
+              if (f.isDistinct && name != "min" && name != "max") {
+                val values = Map("$filter" -> Map("input" -> ("$" + field), "cond" -> Map("$ne" -> List("$$this", null))))
+                val value = name match {
+                  case "count"         => Map("$size" -> values)
+                  case "sum" | "avg"   => Map("$" + name -> values)
+                  case _               => throw new IllegalArgumentException(s"DISTINCT is not supported in the aggregate function '$f'")
+                }
+                (Map("$addToSet" -> path), Some(value))
+              }
+              else if (name == "count") {
+                (Map("$sum" -> Map("$cond" -> List(Map("$eq" -> List(Map("$ifNull" -> List(path, null)), null)), 0, 1))), None)
+              }
+              else {
+                (Map("$" + name -> path), None)
+              }
+            case _ => throw new IllegalArgumentException(s"aggregate function '$f' needs a column as argument")
+          }
+        }
+        if (grouped) {
+          selectItems.foreach {
+            se =>
+              itemExpression(se) match {
+                case c: Column =>
+                  if (groupKeyOf(c).isEmpty) {
+                    throw new IllegalArgumentException(s"column '$c' must be in GROUP BY or inside an aggregate function")
+                  }
+                case _: net.sf.jsqlparser.expression.Function =>
+                case other =>
+                  throw new IllegalArgumentException(s"expression '$other' is not supported with GROUP BY, DISTINCT or aggregate functions")
+              }
+          }
+          val computed     = aggregates.map(f => aggregateField(f.toString) -> accumulator(f, aggregateField(f.toString)))
+          val accumulators = computed.map { case (field, (acc, _)) => field -> acc }
+          val groupId      = ListMap.from(groupKeys.map { case (field, path) => field -> ("$" + path) })
+          val firsts       = groupKeys.map { case (field, path) => field -> Map("$first" -> ("$" + path)) }
+          val groupMap     = ListMap[String, Any]("_id" -> groupId) ++ accumulators ++ firsts
+          aggregatePipeline += Map("$group" -> groupMap)
+          val distinctValues = computed.collect { case (field, (_, Some(value))) => field -> value }
+          if (distinctValues.nonEmpty) {
+            aggregatePipeline += Map("$addFields" -> ListMap.from(distinctValues))
+          }
+        }
         // before $group the resolved path, after $group the field of the group key or aggregate
         def orderPath(expression: Expression): String = {
           val target = aliasTarget(expression)
@@ -805,6 +856,10 @@ class MongoSqlQueryHolder {
                 _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
               }
               seenLabels += label.toLowerCase -> source
+              itemExpression(se) match {
+                case f: net.sf.jsqlparser.expression.Function if f.getName.equalsIgnoreCase("count") => countLabels += label
+                case _                                                                          =>
+              }
               selectColumns += label
             }
         }
