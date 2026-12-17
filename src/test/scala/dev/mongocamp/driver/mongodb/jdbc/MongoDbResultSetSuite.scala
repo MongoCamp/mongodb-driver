@@ -110,6 +110,19 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       }
   }
 
+  test("getBlob, getURL and typed getObject return null for a missing value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getBlob("date"), null)
+    assertEquals(resultSet.getURL("date"), null)
+    assertEquals(resultSet.getObject("date", classOf[java.util.Date]), null)
+    assertEquals(resultSet.getBlob(4), null)
+    assertEquals(resultSet.getURL(4), null)
+    assertEquals(resultSet.getObject(4, classOf[java.util.Date]), null)
+    assert(resultSet.wasNull())
+  }
+
   test("getBoolean() should return the correct value") {
     val resultSet = initializeResultSet()
     resultSet.next()
