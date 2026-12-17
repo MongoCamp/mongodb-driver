@@ -54,6 +54,16 @@ class SqlStringLiteralSuite extends BasePersonSuite {
     }
   }
 
+  test("characterization: consecutive % in LIKE collapse to one, '%%' equals '%'") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%%b"), MongoSqlQueryHolder.likeToRegex("a%b"))
+    assertEquals(MongoSqlQueryHolder.likeToRegex("%%"), MongoSqlQueryHolder.likeToRegex("%"))
+    assertEquals(MongoSqlQueryHolder.likeToRegex("%%%a%%%%b%%"), MongoSqlQueryHolder.likeToRegex("%a%b%"))
+    withCollection("literal-like-multi-percent", Document("t" -> "ab"), Document("t" -> "axxb"), Document("t" -> "ba"), Document("t" -> "")) {
+      assertEquals(texts("select t from `literal-like-multi-percent` where t like 'a%%b'"), Set("ab", "axxb"))
+      assertEquals(texts("select t from `literal-like-multi-percent` where t like '%%'"), Set("ab", "axxb", "ba", ""))
+    }
+  }
+
   test("characterization: LIKE 'a_c' matches exactly one character") {
     withCollection("literal-like-underscore", Document("t" -> "abc"), Document("t" -> "ac"), Document("t" -> "abbc")) {
       assertEquals(texts("select t from `literal-like-underscore` where t like 'a_c'"), Set("abc"))

@@ -58,12 +58,12 @@ case class MongoSyncOperation(
   private[sync] def maxWaitDuration: Duration = Duration(MongoSyncOperation.MaxWait, SECONDS)
 
   // MongoDB matches numbers by value across Int32, Int64, Double and Decimal128, so ids are compared the same way
-  private def idKey(value: BsonValue): Any =
+  private[sync] def idKey(value: BsonValue): Any =
     if (value.isNumber) {
-      // NaN, Infinity and negative zero have no BigDecimal, they are compared as they are
+      // NaN and Infinity have no BigDecimal, they are compared as they are; a Decimal128 negative zero equals zero in MongoDB (a Double -0.0 is already converted to 0)
       scala.util.Try(value.asNumber().decimal128Value().bigDecimalValue()).toOption match {
         case Some(decimal) => if (decimal.stripTrailingZeros().scale() <= 0) BigInt(decimal.toBigInteger) else decimal.stripTrailingZeros()
-        case None          => value
+        case None          => if (value.asNumber().doubleValue() == 0.0) BigInt(0) else value
       }
     }
     else value
