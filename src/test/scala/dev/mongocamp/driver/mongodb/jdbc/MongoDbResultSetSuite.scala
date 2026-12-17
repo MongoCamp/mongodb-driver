@@ -576,4 +576,187 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assert(resultSet.isClosed)
   }
 
+  private def positions(resultSet: ResultSet): List[Any] =
+    List(resultSet.isBeforeFirst, resultSet.isFirst, resultSet.isLast, resultSet.isAfterLast, resultSet.getRow)
+
+  private def rowsOf(count: Int): MongoDbResultSet =
+    new MongoDbResultSet(null, (1 to count).map(i => Document("id" -> i)).toList, 0)
+
+  test("characterization: positions for 0 rows") {
+    val rs = rowsOf(0)
+    assertEquals(positions(rs), List(true, false, true, true, 0))
+    assert(!rs.next())
+    assertEquals(positions(rs), List(true, false, true, true, 0))
+  }
+
+  test("characterization: positions for 1 row") {
+    val rs = rowsOf(1)
+    assertEquals(positions(rs), List(true, false, false, false, 0))
+    assert(rs.next())
+    assertEquals(positions(rs), List(false, true, true, true, 1))
+    assert(!rs.next())
+    assertEquals(positions(rs), List(false, true, true, true, 0))
+  }
+
+  test("characterization: positions for 2 rows") {
+    val rs = rowsOf(2)
+    assertEquals(positions(rs), List(true, false, false, false, 0))
+    assert(rs.next())
+    assertEquals(positions(rs), List(false, true, false, false, 1))
+    assert(rs.next())
+    assertEquals(positions(rs), List(false, false, true, true, 2))
+    assert(!rs.next())
+    assertEquals(positions(rs), List(false, false, true, true, 0))
+  }
+
+  test("characterization: metadata of heterogeneous rows is the union of keys, the first present value decides the type") {
+    val data = List(Document("a" -> 1), Document("b" -> "x", "a" -> "late"), Document("c" -> true, "b" -> 2))
+    val md   = new MongoDbResultSet(null, data, 0).getMetaData
+    assertEquals(md.getColumnCount, 3)
+    assertEquals((1 to 3).map(md.getColumnLabel).toList, List("a", "b", "c"))
+    assertEquals((1 to 3).map(md.getColumnType).toList, List(Types.INTEGER, Types.VARCHAR, Types.BOOLEAN))
+  }
+
+  private def nestedResultSet(): MongoDbResultSet = {
+    val data = List(Document("id" -> 1, "address" -> Document("city" -> "Berlin", "zip" -> 12345)))
+    new MongoDbResultSet(null, data, 0, List("id", "address.city", "address.zip"))
+  }
+
+  test("characterization: nested path labels are readable by label and not part of the written row") {
+    val rs = nestedResultSet()
+    assert(rs.next())
+    assertEquals(rs.getString("address.city"), "Berlin")
+    assertEquals(rs.getInt("address.zip"), 12345)
+    assert(!rs.getDocument.contains("address.city"))
+    assert(!rs.getDocument.contains("address.zip"))
+  }
+
+  test("characterization: getColumnType and getColumnClassName of a nested path label come from the resolved value") {
+    val md = nestedResultSet().getMetaData
+    assertEquals(md.getColumnLabel(2), "address.city")
+    assertEquals(md.getColumnType(2), Types.VARCHAR)
+    assertEquals(md.getColumnClassName(2), classOf[java.lang.String].getName)
+    assertEquals(md.getColumnType(3), Types.INTEGER)
+    assertEquals(md.getColumnClassName(3), classOf[java.lang.Integer].getName)
+  }
+
+  test("next() and getInt over 200000 in-memory rows read through an index free source") {
+    val rs  = rowsOf(200000)
+    var sum = 0L
+    while (rs.next()) sum += rs.getInt("id")
+    assertEquals(sum, 200000L * 200001L / 2)
+  }
+
+  test("getMetaData returns the same instance on every call") {
+    val rs = initializeResultSet()
+    assert(rs.getMetaData eq rs.getMetaData)
+  }
+
+  test("nested path labels copy each row once, not once per label") {
+    val data = (1 to 1000).map(i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> 2, "z" -> 3))).toList
+    val rs   = new MongoDbResultSet(null, data, 0, List("a.x", "a.y", "a.z"))
+    while (rs.next()) {
+      assertEquals(rs.getInt("a.z"), 3)
+    }
+    assertEquals(rs.nestedRowCopies, 1000)
+  }
+
+  test("updateObject on the last row does not throw") {
+    val rs = initializeResultSet()
+    assert(rs.next())
+    assert(rs.next())
+    rs.updateObject("name", "x")
+    assertEquals(rs.getString("name"), "x")
+  }
+
+  test("fetched counts the rows loaded by the source, not the rows read") {
+    val rs = rowsOf(3)
+    assertEquals(rs.fetched, 3)
+    rs.next()
+    assertEquals(rs.fetched, 3)
+  }
+
+  test("the metadata takes a nested label from the first row in order, also if a later row holds it as a literal dotted key") {
+    val data = List(Document("a" -> Document("x" -> "first")), Document("a.x" -> 5))
+    val md   = new MongoDbResultSet(null, data, 0, List("a.x")).getMetaData
+    assertEquals(md.getColumnType(1), Types.VARCHAR)
+    val reverse = List(Document("a.x" -> 5), Document("a" -> Document("x" -> "later")))
+    assertEquals(new MongoDbResultSet(null, reverse, 0, List("a.x")).getMetaData.getColumnType(1), Types.INTEGER)
+  }
+
+  test("the metadata resolves a nested label from the first row that has it") {
+    val data = List(Document("id" -> 1), Document("id" -> 2, "a" -> Document("x" -> "late")), Document("id" -> 3, "a" -> Document("x" -> 5)))
+    val md   = new MongoDbResultSet(null, data, 0, List("id", "a.x")).getMetaData
+    assertEquals(md.getColumnType(2), Types.VARCHAR)
+  }
+
+  private def countingSource(onClose: () => Unit): resultSet.RowSource = new resultSet.RowSource {
+    override def hasNext: Boolean                 = false
+    override def next(): Document                 = throw new NoSuchElementException
+    override def close(): Unit                    = onClose()
+    override def fetched: Int                     = 0
+    override def metadataRows: Iterable[Document] = Vector(Document("a" -> 1))
+  }
+
+  test("close() closes the row source once, also when called twice") {
+    var closed = 0
+    val rs     = new MongoDbResultSet(null, countingSource(() => closed += 1), 0, List.empty)
+    rs.close()
+    rs.close()
+    assertEquals(closed, 1)
+    assert(rs.isClosed)
+  }
+
+  test("close() closes the result set although the source throws") {
+    var closed = 0
+    val rs = new MongoDbResultSet(null, countingSource(() => { closed += 1; throw new IllegalStateException("source") }), 0, List.empty)
+    intercept[IllegalStateException](rs.close())
+    assert(rs.isClosed)
+    rs.close()
+    assertEquals(closed, 1)
+  }
+
+  test("close() called concurrently closes the row source once") {
+    val closed = new java.util.concurrent.atomic.AtomicInteger(0)
+    val rs     = new MongoDbResultSet(null, countingSource(() => { Thread.sleep(20); closed.incrementAndGet() }), 0, List.empty)
+    val pool   = java.util.concurrent.Executors.newFixedThreadPool(8)
+    try {
+      val tasks = (1 to 8).map(_ => pool.submit(new Runnable { override def run(): Unit = rs.close() }))
+      tasks.foreach(_.get())
+    }
+    finally pool.shutdown()
+    assertEquals(closed.get(), 1)
+  }
+
+  test("SELECT * and t.* list the columns and the values in document order (more than four fields)") {
+    val statement = connection.createStatement()
+    try {
+      statement.executeUpdate("drop table orderColumnsTest")
+      statement.executeUpdate("insert into orderColumnsTest (f1, f2, f3, f4, f5, f6, f7) values (1, 2, 3, 4, 5, 6, 7)")
+      statement.executeUpdate("insert into orderColumnsTest (f1, f2, f3, f4, f5, f6, f7, late) values (1, 2, 3, 4, 5, 6, 7, 8)")
+      List("select * from orderColumnsTest", "select t.* from orderColumnsTest t").foreach(
+        sql => {
+          val rs = statement.executeQuery(sql).asInstanceOf[MongoDbResultSet]
+          try {
+            assert(rs.next(), sql)
+            val md       = rs.getMetaData
+            val inOrder  = rs.getDocument.iterator.map(_._1).toList
+            // the metadata is the union of all rows, also after partial iteration
+            assertEquals((1 to md.getColumnCount).map(md.getColumnLabel).toList, inOrder :+ "late", sql)
+            inOrder.zipWithIndex.foreach {
+              case (label, position) =>
+                assertEquals(rs.getObject(position + 1), rs.getObject(label), s"$sql $label")
+            }
+            assertEquals(rs.getInt(inOrder.indexOf("f7") + 1), 7)
+          }
+          finally rs.close()
+        }
+      )
+    }
+    finally {
+      statement.executeUpdate("drop table orderColumnsTest")
+      statement.close()
+    }
+  }
+
 }

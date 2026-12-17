@@ -45,9 +45,12 @@ import org.mongodb.scala.documentToUntypedDocument
 import scala.concurrent.duration.Duration
 import scala.util.Try
 
-class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String] = List.empty)
+class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source: RowSource, queryTimeOut: Int, keySet: List[String])
     extends ResultSet
     with MongoJdbcCloseable {
+  def this(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String] = List.empty) =
+    this(collectionDao, new ListRowSource(if (data == null) Vector.empty[Document] else data.toVector), queryTimeOut, keySet)
+
   /** Set by the statement that created the result set: a result set of a closed connection is closed as well. */
   @volatile private[jdbc] var connectionClosed: () => Boolean = () => false
 
@@ -64,33 +67,38 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   private var rawRow: Document     = null
   private var index: Int           = 0
 
+  private[jdbc] def fetched: Int = source.fetched
+
+  private[jdbc] var nestedRowCopies: Int = 0
+
   // a selected nested path (`SELECT address.city`) is stored nested in the document but labelled with the path: make it readable by its label
   private lazy val nestedLabels: List[String] = keySet.filter(
     label => label.contains(".") && !label.endsWith(".*") && !label.startsWith("(")
   )
 
-  private lazy val rows: List[Document] = {
-    if (data == null || nestedLabels.isEmpty) data
+  // the paths are split once, not per row
+  private lazy val nestedPaths: Array[(String, Array[String])] = nestedLabels.map(label => (label, label.split('.'))).toArray
+
+  // the row with the values of the nested path labels, one shallow copy per row (the raw row itself if there is nothing to add)
+  private def resolveNested(row: Document): (Document, Boolean) = {
+    if (nestedPaths.isEmpty) (row, false)
     else {
-      data.map(
-        row =>
-          nestedLabels.foldLeft(row)(
-            (current, label) =>
-              if (current.contains(label)) current
-              else {
-                val value = label
-                  .split('.')
-                  .foldLeft(Option(current.toBsonDocument): Option[org.mongodb.scala.bson.BsonValue])(
-                    (node, key) => node.filter(_.isDocument).flatMap(n => Option(n.asDocument().get(key)))
-                  )
-                value.map(v => current + (label -> v)).getOrElse(current)
-              }
-          )
-      )
+      val additions = nestedPaths.flatMap {
+        case (label, path) => if (row.contains(label)) None else NestedPath.resolve(row, path).map(v => label -> v)
+      }
+      if (additions.isEmpty) (row, false) else (NestedPath.copyWith(row, additions.toSeq), true)
     }
   }
 
-  private lazy val metaData = new MongoDbResultSetMetaData(collectionDao, rows, keySet)
+  // test seam: called with the rows handed to the metadata (must be the rows of the source itself, not copies); keeps nothing
+  private[jdbc] var onMetadataRows: Iterable[Document] => Unit = _ => ()
+
+  // the metadata reads the raw rows, nested path labels are resolved by it without copying the rows
+  private lazy val metaData = {
+    val rows = source.metadataRows
+    onMetadataRows(rows)
+    new MongoDbResultSetMetaData(collectionDao, rows, keySet, nestedPaths)
+  }
 
   /** The row as selected (without the values resolved for the labels of nested paths). */
   def getDocument: Document = rawRow
@@ -103,23 +111,31 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     nestedLabels.filterNot(rawRow.contains).foldLeft(currentRow)((row, label) => row - label)
   }
 
+  private val sourceClosed = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  // the source is closed once (also for concurrent or repeated calls), the result set is closed even if the source throws
+  override def close(): Unit = {
+    try {
+      if (sourceClosed.compareAndSet(false, true)) source.close()
+    }
+    finally super.close()
+  }
+
   override def next(): Boolean = {
     checkClosed()
-    if (rows == null || rows.isEmpty) {
-      false
+    if (source.hasNext) {
+      val raw             = source.next()
+      val (resolved, did) = resolveNested(raw)
+      if (did) nestedRowCopies += 1
+      currentRow = resolved
+      rawRow = raw
+      index += 1
+      true
     }
     else {
-      if (index == 0 || (currentRow != null && index < rows.size)) {
-        currentRow = rows(index)
-        rawRow = data(index)
-        index += 1
-        true
-      }
-      else {
-        currentRow = null
-        rawRow = null
-        false
-      }
+      currentRow = null
+      rawRow = null
+      false
     }
   }
 
@@ -335,7 +351,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getMetaData: ResultSetMetaData = {
     checkClosed()
-    new MongoDbResultSetMetaData(collectionDao, rows, keySet)
+    metaData
   }
 
   override def getObject(columnIndex: Int): AnyRef = {
@@ -392,7 +408,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def isAfterLast: Boolean = {
     checkClosed()
-    index >= data.size
+    !source.hasNext
   }
 
   override def isFirst: Boolean = {
@@ -402,7 +418,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def isLast: Boolean = {
     checkClosed()
-    index == data.size
+    !source.hasNext
   }
 
   override def beforeFirst(): Unit = {
@@ -619,9 +635,9 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def updateObject(columnLabel: String, x: Any): Unit = {
     checkClosed()
-    currentRow = currentRow.updated(columnLabel, BsonConverter.toBson(x))
-    rawRow = rawRow.updated(columnLabel, BsonConverter.toBson(x))
-    data.updated(index, currentRow)
+    val value = BsonConverter.toBson(x)
+    currentRow = currentRow.updated(columnLabel, value)
+    rawRow = rawRow.updated(columnLabel, value)
   }
 
   // set by the statement when setQueryTimeout was called: then the query timeout (seconds, 0 is no limit) is also the server operation timeout
