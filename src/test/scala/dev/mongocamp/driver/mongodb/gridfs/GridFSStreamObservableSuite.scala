@@ -50,6 +50,42 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     }
   }
 
+  // characterization
+  test("isPublishing is true while subscribed and false after completion") {
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8)
+    val observer   = new CollectingObserver
+    assert(!observable.isPublishing.get())
+    observable.subscribe(observer)
+    assert(observable.isPublishing.get())
+    observer.subscription.request(10)
+    assert(observer.completed)
+    assert(!observable.isPublishing.get())
+  }
+
+  // characterization
+  test("isPublishing is false after cancel") {
+    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    assert(observable.isPublishing.get())
+    observer.subscription.unsubscribe()
+    assert(!observable.isPublishing.get())
+  }
+
+  // characterization
+  test("isPublishing is false after a failure") {
+    val failing = new InputStream {
+      override def read(): Int = throw new java.io.IOException("boom")
+    }
+    val observable = GridFSStreamObservable(() => failing, 8)
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    assert(observable.isPublishing.get())
+    observer.subscription.request(1)
+    assert(observer.error.isDefined)
+    assert(!observable.isPublishing.get())
+  }
+
   test("stream is not opened before subscribe") {
     var opened = false
     val open: () => InputStream = () => {

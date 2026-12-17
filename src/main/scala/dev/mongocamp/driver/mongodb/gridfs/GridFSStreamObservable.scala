@@ -16,7 +16,7 @@ import scala.util.control.NonFatal
 case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
   require(bufferSize > 0, "bufferSize must be positive, was " + bufferSize)
 
-  /** true while at least one subscription of this observable is active (subscribed and not yet completed, failed or cancelled) */
+  /** true while at least one subscription of this observable is active (subscribed and not yet completed, failed or cancelled). It is false again after completion, so do not use it as a completed flag. */
   val isPublishing = new AtomicBoolean(false)
   private val activeSubscriptions = new AtomicInteger(0)
 
