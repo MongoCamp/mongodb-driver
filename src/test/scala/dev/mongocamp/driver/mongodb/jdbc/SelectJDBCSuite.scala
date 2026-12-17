@@ -553,6 +553,63 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     intercept[java.sql.SQLException](connection.createStatement().executeQuery("select people.name from people p"))
   }
 
+  // --- fix round 4: one column resolver for every clause ---
+
+  private val r4Orders = "t11r4_jorders"
+  private val r4Join   = s"from people p join $r4Orders o on p.id = o.pid"
+
+  private def withR4Orders[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao(r4Orders)
+    dao.drop().result()
+    List((1, 1, 10, 5), (2, 1, 20, 5), (3, 2, 30, 6), (4, 3, 40, 6)).foreach {
+      case (oid, pid, total, age) => dao.insertOne(Document("oid" -> oid, "pid" -> pid, "total" -> total, "age" -> age)).result()
+    }
+    try body
+    finally dao.drop().result()
+  }
+
+  // all rows as longs by label; checks the metadata invariant on every row
+  private def longRows(sql: String, labels: String*): List[List[Long]] = {
+    val rs     = connection.createStatement().executeQuery(sql)
+    val result = ArrayBuffer[List[Long]]()
+    while (rs.next()) {
+      val all = assertConsistent(rs)
+      assertRowAgrees(rs, all)
+      assertEquals(labels.toList.filterNot(all.contains), List.empty, s"$sql: $all")
+      result += labels.toList.map(rs.getLong)
+    }
+    result.toList
+  }
+
+  test("unqualified WHERE, ORDER BY, GROUP BY, HAVING and aggregates on an aliased table") {
+    assertEquals(longRows("select id from people p where age > 30 order by id", "id"), longRows("select id from people where age > 30 order by id", "id"))
+    val grouped = longRows("select age, count(*) as cnt, sum(age) as s from people group by age order by age", "age", "cnt", "s")
+    assertEquals(grouped.size, 21)
+    assertEquals(longRows("select age, count(*) as cnt, sum(age) as s from people p group by age order by age", "age", "cnt", "s"), grouped)
+    assertEquals(longRows("select p.age, count(*) as cnt, sum(p.age) as s from people p group by p.age order by p.age desc", "age", "cnt", "s"), grouped.reverse)
+    assertEquals(longRows("select p.age, sum(p.age) from people p group by p.age order by p.age", "age", "sum(p.age)"), grouped.map(r => List(r.head, r(2))))
+    assertEquals(
+      longRows("select p.age, count(*) as cnt from people p group by p.age having p.age > 30 order by p.age", "age", "cnt"),
+      grouped.filter(_.head > 30).map(_.take(2))
+    )
+  }
+
+  test("a join: unqualified columns, aggregates and GROUP BY keys with the same plain name") {
+    withR4Orders {
+      assertEquals(longRows(s"select o.oid $r4Join where total > 15 order by total desc", "oid"), List(List(4L), List(3L), List(2L)))
+      assertEquals(
+        longRows(s"select pid, count(*) as cnt, sum(total) as s $r4Join group by pid order by pid", "pid", "cnt", "s"),
+        List(List(1L, 2L, 30L), List(2L, 1L, 30L), List(3L, 1L, 40L))
+      )
+      assertEquals(
+        longRows(s"select p.age as pa, o.age as oa, count(*) as cnt $r4Join group by p.age, o.age order by p.age", "pa", "oa", "cnt"),
+        List(List(24L, 6L, 1L), List(25L, 5L, 2L), List(40L, 6L, 1L))
+      )
+      intercept[java.sql.SQLException](connection.createStatement().executeQuery(s"select p.age, o.age, count(*) $r4Join group by p.age, o.age"))
+      intercept[java.sql.SQLException](connection.createStatement().executeQuery(s"select o.oid from people p join $r4Orders o on p.id = o.pid where $r4Orders.total > 1"))
+    }
+  }
+
   test("the resolved value of a nested path label is neither in getDocument nor written by updateRow") {
     val dao = TestDatabase.provider.dao("t11_nested2")
     dao.drop().result()
