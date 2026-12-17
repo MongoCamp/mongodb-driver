@@ -1,11 +1,14 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
+import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.BuildInfo
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSet
 import java.sql.Types
+import scala.jdk.CollectionConverters._
 
 class ExploreJdbcSuite extends BaseJdbcSuite {
 
@@ -727,12 +730,21 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.getResultSetHoldability, ResultSet.HOLD_CURSORS_OVER_COMMIT)
   }
 
-  test("getDatabaseMajorVersion should return the major version") {
-    assertEquals(connection.getMetaData.getDatabaseMajorVersion, 4) // Replace with the actual major version
+  // the MongoDB server version as reported by buildInfo (not the library version)
+  private def serverBuildInfo: org.mongodb.scala.Document =
+    TestDatabase.provider.runCommand(org.mongodb.scala.Document("buildInfo" -> 1)).result()
+
+  test("getDatabaseMajorVersion and getDatabaseMinorVersion return the server version from buildInfo") {
+    val versionArray = serverBuildInfo("versionArray").asArray().getValues.asScala.map(_.asNumber().intValue()).toList
+    assertEquals(connection.getMetaData.getDatabaseMajorVersion, versionArray.head)
+    assertEquals(connection.getMetaData.getDatabaseMinorVersion, versionArray(1))
   }
 
-  test("getDatabaseMinorVersion should return the minor version") {
-    assertEquals(connection.getMetaData.getDatabaseMinorVersion, 0) // Replace with the actual minor version
+  test("getDatabaseProductVersion is the buildInfo version and agrees with major and minor version") {
+    val version = serverBuildInfo("version").asString().getValue
+    val meta    = connection.getMetaData
+    assertEquals(meta.getDatabaseProductVersion, version)
+    assert(version.startsWith(s"${meta.getDatabaseMajorVersion}.${meta.getDatabaseMinorVersion}."), version)
   }
 
   test("getJDBCMajorVersion should return the JDBC major version") {
