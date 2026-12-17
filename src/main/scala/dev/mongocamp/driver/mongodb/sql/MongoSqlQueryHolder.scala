@@ -48,6 +48,7 @@ import org.mongodb.scala.model.Sorts.ascending
 import org.mongodb.scala.Document
 import org.mongodb.scala.Observable
 import org.mongodb.scala.SingleObservable
+import scala.collection.immutable.ListMap
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
@@ -337,7 +338,7 @@ class MongoSqlQueryHolder {
     statementToIgnore: List[Expression],
     path: Expression => String = _.toString
   ): Unit = {
-    if (statementToIgnore.isEmpty || statementToIgnore.filter(_ != ex).nonEmpty) {
+    if (!statementToIgnore.exists(_ eq ex)) {
       ex match {
         case e: EqualsTo =>
           queryMap.put(path(e.getLeftExpression), Map("$eq" -> convertValue(e.getRightExpression)))
@@ -484,7 +485,7 @@ class MongoSqlQueryHolder {
           aliasList += tableAlias
           aggregatePipeline += Map("$project" -> Map("_id" -> 0, tableAlias -> "$$ROOT"))
         }
-        var matchedJoinStatement: List[Expression] = List.empty
+        val matchedJoinStatements                  = ArrayBuffer[Expression]()
         val joinNames                              = ArrayBuffer[String]()
         val baseTableName                          = sqlTable.getName.trim
         // table names that have an alias are no qualifiers any more
@@ -568,54 +569,32 @@ class MongoSqlQueryHolder {
                 )
               }
               else {
-                val joinStatemt = findEqualStatements(plainSelect.getWhere)
-                  .filter(
-                    stmt => stmt.getLeftExpression.isInstanceOf[Column] && stmt.getRightExpression.isInstanceOf[Column]
-                  )
-                  .filter(
-                    stmt => {
-                      val tableName     = alias.getOrElse(sqlTable.getName.trim)
-                      val joinTableName = lookupMap("as").toString
-                      val leftMatch = stmt.getLeftExpression
-                        .asInstanceOf[Column]
-                        .getTable
-                        .getName
-                        .equalsIgnoreCase(joinTableName) || stmt.getRightExpression.asInstanceOf[Column].getTable.getName.equalsIgnoreCase(tableName)
-                      val rightMatch = stmt.getLeftExpression
-                        .asInstanceOf[Column]
-                        .getTable
-                        .getName
-                        .equalsIgnoreCase(tableName) || stmt.getRightExpression.asInstanceOf[Column].getTable.getName.equalsIgnoreCase(joinTableName)
-                      leftMatch || rightMatch
+                // comma join: every `a.x = b.y` of the WHERE clause (AND only) that compares a column of the joined table with a qualified
+                // column of an earlier table is a condition of this lookup, in either order; it is not part of the $match
+                def qualifiedBy(c: Column, table: String): Boolean = {
+                  val text = c.toString
+                  text.length > table.length + 1 && text.regionMatches(true, 0, table + ".", 0, table.length + 1)
+                }
+                val conditions = findEqualStatements(plainSelect.getWhere).toList.flatMap {
+                  stmt =>
+                    (stmt.getLeftExpression, stmt.getRightExpression) match {
+                      case (l: Column, r: Column) =>
+                        def earlier(c: Column) = earlierTables.exists(qualifiedBy(c, _))
+                        if (qualifiedBy(l, joinName) && earlier(r)) Some((stmt, r, l))
+                        else if (qualifiedBy(r, joinName) && earlier(l)) Some((stmt, l, r))
+                        else None
+                      case _ => None
                     }
-                  )
-                val letFields   = mutable.Map[String, Any]()
-                val matchFields = ArrayBuffer[List[String]]()
-                var i           = 0
-                joinStatemt.foreach(
-                  stmt => {
-                    val variableName = s"localVariable$i"
-                    letFields += variableName -> ("$" + stmt.getLeftExpression.toString.replace(joinCollectionPrefix, ""))
-                    matchFields += List(variableName, stmt.getRightExpression.toString.replace(joinCollectionPrefix, ""))
-                    matchedJoinStatement = List(stmt)
-                    i += 1
-                  }
-                )
-                lookupMap += "let" -> letFields
-                lookupMap += "pipeline" -> List(
-                  Map(
-                    "$match" -> Map(
-                      "$expr" ->
-                        Map(
-                          "$and" -> matchFields
-                            .map(
-                              f => Map("$eq" -> List(("$$" + f.head), ("$" + f.last)))
-                            )
-                            .toList
-                        )
-                    )
-                  )
-                )
+                }
+                matchedJoinStatements ++= conditions.map(_._1)
+                lookupMap += "let" -> conditions.zipWithIndex.map {
+                  case ((_, local, _), i) => s"localVariable$i" -> ("$" + resolveColumn(local.toString, earlierTables)._1)
+                }.toMap
+                val matches = conditions.zipWithIndex.map {
+                  case ((_, _, foreign), i) => Map("$eq" -> List("$$localVariable" + i, "$" + foreign.toString.substring(joinCollectionPrefix.length)))
+                }
+                // without a condition the comma join is a cross join
+                lookupMap += "pipeline" -> (if (matches.isEmpty) List.empty else List(Map("$match" -> Map("$expr" -> Map("$and" -> matches)))))
               }
 
               if (!aliasList.contains(lookupMap("as").toString)) {
@@ -630,7 +609,7 @@ class MongoSqlQueryHolder {
         Option(plainSelect.getWhere).foreach {
           where =>
             val filterQuery = mutable.Map[String, Any]()
-            parseWhere(where, filterQuery, matchedJoinStatement, columnPath)
+            parseWhere(where, filterQuery, matchedJoinStatements.toList, columnPath)
             aggregatePipeline += Map("$match" -> filterQuery)
         }
         val maybeGroupByElement = Option(plainSelect.getGroupBy)
@@ -638,16 +617,27 @@ class MongoSqlQueryHolder {
         val hasAllColumns = selectItems.exists(
           i => isAllColumns(i)
         )
-        val qualifiers     = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
-        val stripQualifier = maybeDistinct.isEmpty && (maybeGroupByElement.nonEmpty || !keepOneDocument)
+        val qualifiers = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
         def isStar(se: SelectItem[?]): Boolean = isAllColumns(se)
-        // the document path of a selected column (see resolveColumn)
-        def sourcePathOf(expression: Expression): String =
-          if (stripQualifier) columnPath(expression) else expression.toString
-        def sourcePath(se: SelectItem[?]): String = sourcePathOf(se.getExpression.asInstanceOf[Expression])
+        // `distinct(name)` selects the column name
+        def unwrap(expression: Expression): Expression =
+          expression match {
+            case p: ParenthesedExpressionList[?] if p.size == 1 => unwrap(p.get(0))
+            case other                                          => other
+          }
+        def itemExpression(se: SelectItem[?]): Expression = unwrap(se.getExpression.asInstanceOf[Expression])
+        def isFunction(expression: Expression): Boolean = expression.isInstanceOf[net.sf.jsqlparser.expression.Function]
+        // GROUP BY, DISTINCT (grouped by the selected columns) and aggregate functions without GROUP BY group the rows
+        val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument
+        if (grouped && hasAllColumns) {
+          selectItems.find(se => !isStar(se) && !se.getExpression.isInstanceOf[Column]).foreach {
+            se => throw new IllegalArgumentException(s"expression '${se.getExpression}' next to * is not supported, select columns or aliased columns only")
+          }
+          throw new IllegalArgumentException("* cannot be combined with GROUP BY, DISTINCT or aggregate functions")
+        }
         def labelOf(expression: Expression): String =
-          if (stripQualifier && expression.isInstanceOf[Column]) selectLabel(expression.toString, qualifiers) else expression.toString
-        def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(_.getName).getOrElse(labelOf(se.getExpression.asInstanceOf[Expression]))
+          if (expression.isInstanceOf[Column]) selectLabel(expression.toString, qualifiers) else expression.toString
+        def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(_.getName).getOrElse(labelOf(itemExpression(se)))
         // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
         def expandTable(qualifier: String): Any = {
           val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(qualifier))
@@ -660,21 +650,35 @@ class MongoSqlQueryHolder {
         }
         // with an alias or a join a column that names no table is read from its resolved path and copied to its label
         def rowResolved(expression: Expression): Boolean =
-          alias.nonEmpty && stripQualifier && maybeGroupByElement.isEmpty && (expression match {
+          alias.nonEmpty && !grouped && (expression match {
             case c: Column => !resolveColumn(c.toString, alias.toList ++ joinNames)._2
             case _         => false
           })
-        // group key field after $group -> resolved path before $group; a key keeps its plain name unless that name
-        // is used by another key or contains a dot, then it gets a generated field name
-        val groupKeys: List[(String, String)] = maybeGroupByElement.toList.flatMap {
-          gbEl =>
-            val expressions = gbEl.getGroupByExpressionList.getExpressions.asScala.toList
-            val labels      = expressions.map(labelOf)
-            expressions.zip(labels).zipWithIndex.map {
-              case ((g, label), i) =>
-                val unique = !label.contains('.') && labels.count(_.equalsIgnoreCase(label)) == 1
-                (if (unique) label else s"$GroupKeyPrefix$i") -> columnPath(g)
+        // the keys: the GROUP BY columns, with DISTINCT the selected columns (DISTINCT with GROUP BY and without aggregates:
+        // the selected GROUP BY columns, so an unselected GROUP BY column does not split the rows)
+        val selectedColumns = selectItems.toList.map(itemExpression).filterNot(isFunction).distinctBy(columnPath)
+        val keyExpressions: List[Expression] = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrap(e))) match {
+          case Some(groupBy) if maybeDistinct.nonEmpty && !selectItems.exists(se => isFunction(itemExpression(se))) =>
+            selectedColumns.foreach {
+              c =>
+                if (!groupBy.exists(g => columnPath(g) == columnPath(c))) {
+                  throw new IllegalArgumentException(s"column '$c' must be in GROUP BY or inside an aggregate function")
+                }
             }
+            selectedColumns
+          case Some(groupBy)                     => groupBy
+          case None if maybeDistinct.nonEmpty    => selectedColumns
+          case None                              => List.empty
+        }
+        // group key field after $group -> resolved path before $group; a key keeps its plain name unless that name
+        // is used by another key, contains a dot or is `_id`, then it gets a generated field name
+        val groupKeys: List[(String, String)] = {
+          val labels = keyExpressions.map(labelOf)
+          keyExpressions.zip(labels).zipWithIndex.map {
+            case ((g, label), i) =>
+              val plain = label != "_id" && !label.contains('.') && labels.count(_.equalsIgnoreCase(label)) == 1
+              (if (plain) label else s"$GroupKeyPrefix$i") -> columnPath(g)
+          }
         }
         // the field of a group key after $group: a column is matched by its resolved path
         def groupKeyOf(expression: Expression): Option[String] =
@@ -685,105 +689,74 @@ class MongoSqlQueryHolder {
             case _ => None
           }
         // the field of an aggregate after $group: its text, or a generated name when the text contains a dot (not allowed in a field name)
-        val aggregateFields: Map[String, String] = selectItems.zipWithIndex.collect {
-          case (se: SelectItem[?], i)
-              if (maybeGroupByElement.nonEmpty || keepOneDocument) && !isStar(se) && !se.getExpression.isInstanceOf[Column] && se.getExpression.toString.contains(".") =>
-            se.getExpression.toString -> s"$AggregatePrefix$i"
+        val aggregateFields: Map[String, String] = selectItems.toList.zipWithIndex.collect {
+          case (se, i) if grouped && isFunction(itemExpression(se)) && itemExpression(se).toString.contains(".") =>
+            itemExpression(se).toString -> s"$AggregatePrefix$i"
         }.toMap
         def aggregateField(expressionName: String): String = aggregateFields.getOrElse(expressionName, expressionName)
         // the field of a group key or an aggregate after $group
-        def groupedField(expression: Expression): Option[String] = groupKeyOf(expression).orElse(aggregateFields.get(expression.toString))
-        def outputPath(se: SelectItem[?]): String = groupedField(se.getExpression.asInstanceOf[Expression]).getOrElse(sourcePath(se))
-        // the argument of an aggregate function: a column is resolved like in every other clause
-        def aggregateArgument(expression: Expression, fallback: String): String =
-          expression match {
-            case f: net.sf.jsqlparser.expression.Function if f.getParameters != null && f.getParameters.size == 1 =>
-              f.getParameters.get(0) match {
-                case c: Column => "$" + columnPath(c)
-                case _         => fallback
-              }
-            case _ => fallback
+        def groupedField(expression: Expression): Option[String] =
+          groupKeyOf(expression).orElse(if (isFunction(expression)) Some(aggregateField(expression.toString)) else None)
+        def outputPath(se: SelectItem[?]): String =
+          if (grouped) groupedField(itemExpression(se)).getOrElse(columnPath(itemExpression(se))) else columnPath(itemExpression(se))
+        // an aggregate function: count is a count of rows, every other function is the accumulator of the same name
+        def accumulator(f: net.sf.jsqlparser.expression.Function): Map[String, Any] =
+          if (f.getName.equalsIgnoreCase("count")) {
+            Map("$sum" -> 1)
           }
-        maybeGroupByElement.foreach(
-          _ => {
-            val groupId = mutable.Map[String, Any]()
-            val group   = mutable.Map[String, Any]()
-            groupKeys.foreach {
-              case (field, path) => groupId += field -> ("$" + path)
+          else {
+            val argument = Option(f.getParameters).filter(_.size == 1).map(_.get(0)) match {
+              case Some(c: Column) => "$" + columnPath(c)
+              case _               => "$" + f.toString.split('(').map(_.trim.replace(")", "")).last
             }
-            selectItems.foreach {
-              case e: SelectItem[Expression] =>
-                val expressionName = e.getExpression.toString
-                if (expressionName.toLowerCase().contains("count")) {
-                  group += aggregateField(expressionName) -> Map("$sum" -> 1)
-                }
-                else {
-                  if (groupKeyOf(e.getExpression).isEmpty) {
-                    val espr = expressionName
-                      .split('(')
-                      .map(_.trim.replace(")", ""))
-                      .map(
-                        s => ("$" + s)
-                      )
-                    group += aggregateField(expressionName) -> Map(espr.head -> aggregateArgument(e.getExpression, espr.last))
-                  }
-                }
-            }
-            val groupMap = Map("_id" -> groupId) ++ group.toMap ++ groupId
-              .map {
-                case (field, path) => field -> Map("$first" -> path)
-              }
-              .toMap
-            aggregatePipeline += Map("$group" -> groupMap)
+            Map("$" + f.getName.toLowerCase -> argument)
           }
-        )
-        if (maybeGroupByElement.isEmpty && keepOneDocument) {
-          val group      = mutable.Map[String, Any]()
-          val idGroupMap = mutable.Map()
+        if (grouped) {
+          if (maybeDistinct.nonEmpty && maybeGroupByElement.nonEmpty && !keyExpressions.forall(k => selectItems.exists(se => groupKeyOf(itemExpression(se)) == groupKeyOf(k)))) {
+            throw new IllegalArgumentException("DISTINCT with GROUP BY needs every GROUP BY column in the select list")
+          }
+          val accumulators = ArrayBuffer[(String, Any)]()
           selectItems.foreach {
-            case se: SelectItem[Expression] =>
-              val expressionName = se.getExpression.toString
-              if (expressionName.toLowerCase().contains("count")) {
-                group += aggregateField(expressionName) -> Map("$sum" -> 1)
-              }
-              else {
-                val espr = expressionName
-                  .split('(')
-                  .map(_.trim.replace(")", ""))
-                  .map(
-                    s => ("$" + s)
-                  )
-                val functionName: String = espr.head.toLowerCase match {
-                  case "$max" => "$last"
-                  case "$min" => "$first"
-                  case _      => espr.head
-                }
-                val expression =
-                  if (functionName.equalsIgnoreCase(espr.last)) Map("$first" -> espr.last) else Map(functionName -> aggregateArgument(se.getExpression, espr.last))
-                group += aggregateField(expressionName) -> expression
+            se =>
+              itemExpression(se) match {
+                case c: Column =>
+                  if (groupKeyOf(c).isEmpty) {
+                    throw new IllegalArgumentException(s"column '$c' must be in GROUP BY or inside an aggregate function")
+                  }
+                case f: net.sf.jsqlparser.expression.Function =>
+                  accumulators += aggregateField(f.toString) -> accumulator(f)
+                case other =>
+                  throw new IllegalArgumentException(s"expression '$other' is not supported with GROUP BY, DISTINCT or aggregate functions")
               }
           }
-
-          val groupMap = Map("_id" -> idGroupMap) ++ group.toMap
+          val groupId  = ListMap.from(groupKeys.map { case (field, path) => field -> ("$" + path) })
+          val firsts   = groupKeys.map { case (field, path) => field -> Map("$first" -> ("$" + path)) }
+          val groupMap = ListMap[String, Any]("_id" -> groupId) ++ accumulators ++ firsts
           aggregatePipeline += Map("$group" -> groupMap)
         }
-        val grouped = maybeGroupByElement.nonEmpty || keepOneDocument
-        // before $group a column is read from its resolved path, after $group from the field of its group key or aggregate
-        def groupedPath(expression: Expression): String = groupedField(expression).getOrElse(expression.toString)
+        // ORDER BY and HAVING: a select alias names its item (the output column wins over a source column of the same name)
+        val selectAliases: Map[String, Expression] =
+          selectItems.toList.flatMap(se => Option(se.getAlias).map(a => a.getName.toLowerCase -> itemExpression(se))).toMap
+        def aliasTarget(expression: Expression): Expression =
+          unwrap(expression) match {
+            case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(c.toString.toLowerCase, c)
+            case other                                  => other
+          }
+        // before $group the resolved path, after $group the field of the group key or aggregate
+        def orderPath(expression: Expression): String = {
+          val target = aliasTarget(expression)
+          if (grouped) groupedField(target).getOrElse(target.toString) else columnPath(target)
+        }
         Option(plainSelect.getOrderByElements).foreach {
           orderBy =>
-            aggregatePipeline += Map(
-              "$sort" -> orderBy.asScala
-                .map(
-                  e => (if (grouped) groupedPath(e.getExpression) else columnPath(e.getExpression)) -> (if (e.isAsc) 1 else -1)
-                )
-                .toMap
-            )
+            val keys = orderBy.asScala.toList.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
+            // in ORDER BY order, the first occurrence of a field decides
+            aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
         }
         Option(plainSelect.getHaving()).foreach {
           having =>
             val filterQuery = mutable.Map[String, Any]()
-            parseWhere(having, filterQuery, matchedJoinStatement, groupedPath)
+            parseWhere(having, filterQuery, List.empty, orderPath)
             aggregatePipeline += Map("$match" -> filterQuery)
         }
         val seenLabels = mutable.Map[String, String]()
@@ -795,17 +768,15 @@ class MongoSqlQueryHolder {
             }
             else {
               val label = labelOfItem(se)
-              if (stripQualifier) {
-                // the same resolved column twice is one column, different columns with the same label are ambiguous
-                val source = se.getExpression match {
-                  case c: Column => columnPath(c).toLowerCase
-                  case _         => expression.toLowerCase
-                }
-                seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
-                  _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
-                }
-                seenLabels += label.toLowerCase -> source
+              // the same resolved column twice is one column, different columns with the same label are ambiguous
+              val source = itemExpression(se) match {
+                case c: Column => columnPath(c).toLowerCase
+                case other     => other.toString.toLowerCase
               }
+              seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
+                _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
+              }
+              seenLabels += label.toLowerCase -> source
               selectColumns += label
             }
         }
@@ -825,20 +796,22 @@ class MongoSqlQueryHolder {
                 if (label.contains(".")) {
                   throw new IllegalArgumentException(s"column '$label' next to * needs an alias (the label must not contain a dot)")
                 }
-                List(Map(label -> ("$" + sourcePath(se))))
+                List(Map(label -> ("$" + outputPath(se))))
               }
           }
           aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
         }
+        // an aggregate label with a dot (`sum(p.age)`) cannot be written by $addFields / $project: it is set as a flat field at the end
+        def flatLabel(se: SelectItem[?]): Boolean = grouped && se.getAlias == null && isFunction(itemExpression(se)) && labelOfItem(se).contains(".")
+        val flatLabels = selectItems.toList.filter(flatLabel)
         if (selectItems.nonEmpty && !hasAllColumns) {
           // a column whose output field is not its label (alias, unqualified column of a nested row, renamed group key) is copied to the label
-          def copied(e: SelectItem[Expression]): Boolean =
-            e.getAlias != null || rowResolved(e.getExpression) || groupedField(e.getExpression).exists(_ != labelOfItem(e))
-          val fields: Map[String, Any] = selectItems
-            .map(_.asInstanceOf[SelectItem[Expression]])
+          def copied(se: SelectItem[?]): Boolean =
+            !flatLabel(se) && (se.getAlias != null || rowResolved(itemExpression(se)) || (grouped && groupedField(itemExpression(se)).exists(_ != labelOfItem(se))))
+          val fields: Map[String, Any] = selectItems.toList
             .filter(copied)
             .map(
-              e => labelOfItem(e) -> ("$" + outputPath(e))
+              se => labelOfItem(se) -> ("$" + outputPath(se))
             )
             .toMap
 
@@ -846,30 +819,10 @@ class MongoSqlQueryHolder {
             aggregatePipeline += Map("$addFields" -> fields)
           }
           aggregatePipeline += Map(
-            "$project" -> selectItems
-              .filterNot(
-                s => isAllColumns(s)
+            "$project" -> selectItems.toList
+              .map(
+                se => (if (copied(se)) labelOfItem(se) else outputPath(se)) -> 1
               )
-              .map {
-                case e: SelectItem[Expression] =>
-                  if (copied(e)) {
-                    labelOfItem(e) -> 1
-                  }
-                  else {
-                    var expressionName = outputPath(e)
-                    var removedPrefix  = false
-                    if (expressionName.startsWith("(")) {
-                      expressionName = expressionName.substring(1)
-                      removedPrefix = true
-                    }
-                    if (removedPrefix && expressionName.endsWith(")")) {
-                      expressionName = expressionName.substring(0, expressionName.length - 1)
-                    }
-                    expressionName = expressionName.trim
-                    expressionName -> 1
-                  }
-                case _ => throw new IllegalArgumentException("not supported sql command type")
-              }
               .toMap
           )
 
@@ -886,57 +839,18 @@ class MongoSqlQueryHolder {
             )
           )
         }
-        maybeDistinct.foreach {
-          _ =>
-            val groupMap: mutable.Map[String, Any] = mutable.Map()
-            selectItems.foreach {
-              case e: SelectItem[Expression] =>
-                var expressionName = e.getExpression.toString
-                var prefixRemoved  = false
-                if (expressionName.startsWith("(")) {
-                  expressionName = expressionName.substring(1)
-                  prefixRemoved = true
-                }
-                if (prefixRemoved && expressionName.endsWith(")")) {
-                  expressionName = expressionName.substring(0, expressionName.length - 1)
-                }
-                expressionName = expressionName.trim
-                if (expressionName.contains("count")) {
-                  groupMap += expressionName -> Map("$sum" -> 1)
-                }
-                else {
-                  val espr = expressionName
-                    .split('(')
-                    .map(_.trim.replace(")", ""))
-                    .map(
-                      s => ("$" + s)
-                    )
-                  if (espr.head.equalsIgnoreCase(espr.last)) {
-                    groupMap += expressionName -> Map("$first" -> espr.last)
-                  }
-                  else {
-                    groupMap += expressionName -> Map(espr.head -> espr.last)
-                  }
-                }
-            }
-            groupMap.put(
-              "_id",
-              groupMap.keys
-                .map(
-                  s => s -> ("$" + s)
+        flatLabels.foreach {
+          se =>
+            val field = outputPath(se)
+            aggregatePipeline += Map(
+              "$replaceWith" -> Map(
+                "$setField" -> Map(
+                  "field" -> Map("$literal" -> labelOfItem(se)),
+                  "input" -> Map("$unsetField" -> Map("field" -> field, "input" -> "$$ROOT")),
+                  "value" -> ("$" + field)
                 )
-                .toMap
-            )
-            aggregatePipeline += Map("$group" -> groupMap.toMap)
-            if (plainSelect.getOrderByElements != null) {
-              aggregatePipeline += Map(
-                "$sort" -> plainSelect.getOrderByElements.asScala
-                  .map(
-                    e => e.getExpression.toString -> (if (e.isAsc) 1 else -1)
-                  )
-                  .toMap
               )
-            }
+            )
         }
         if (usesMergedRow) {
           aggregatePipeline.insert(
@@ -965,9 +879,8 @@ class MongoSqlQueryHolder {
         case e: AndExpression =>
           findEqualStatementsRec(e.getLeftExpression)
           findEqualStatementsRec(e.getRightExpression)
-        case e: OrExpression =>
-          findEqualStatementsRec(e.getLeftExpression)
-          findEqualStatementsRec(e.getRightExpression)
+        case e: ParenthesedExpressionList[?] if e.size == 1 =>
+          findEqualStatementsRec(e.get(0))
         case _ =>
           ""
       }

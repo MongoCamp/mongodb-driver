@@ -697,6 +697,128 @@ class SelectSqlSuite extends BasePersonSuite {
     }
   }
 
+  // --- fix round 5: DISTINCT, select aliases in ORDER BY / HAVING, comma joins, aggregates ---
+
+  private val r5Items = "t11r5_items"
+
+  // account/discount contain "count"; discount is inserted as 5, 7, 1 (natural order differs from min/max)
+  private def withR5Items[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao(r5Items)
+    dao.drop().result()
+    List(("a", 5, 1, 1, 1), ("a", 7, 1, 2, 3), ("b", 1, 2, 3, 3)).foreach {
+      case (account, discount, grp, iid, oid) =>
+        dao
+          .insertOne(
+            org.mongodb.scala.bson.collection.immutable.Document("account" -> account, "discount" -> discount, "grp" -> grp, "iid" -> iid, "oid" -> oid)
+          )
+          .result()
+    }
+    try body
+    finally dao.drop().result()
+  }
+
+  private def strings(sql: String, key: String): List[String] = rows(sql).map(_.getString(key))
+
+  test("DISTINCT on an aliased table and a join reads the columns through the resolver") {
+    val expected = strings("select name from people where id <= 3 order by name", "name")
+    assertEquals(expected.distinct.size, 4)
+    assertEquals(strings("select distinct name from people p where p.id <= 3 order by name", "name"), expected)
+    assertEquals(strings("select distinct p.name from people p where p.id <= 3 order by p.name desc", "name"), expected.reverse)
+    withR4Orders {
+      assertEquals(values(s"select distinct pid $r4Join order by pid", "pid"), List(1L, 2L, 3L).map(List(_)))
+      assertEquals(values(s"select distinct p.age $r4Join order by p.age", "age"), List(24L, 25L, 40L).map(List(_)))
+    }
+  }
+
+  // the unaliased form is a characterization (worked before), the aliased form failed with 40235
+  test("DISTINCT with GROUP BY returns each selected value once") {
+    val ages = values("select age from people group by age order by age", "age")
+    assertEquals(values("select distinct age from people group by age, gender order by age", "age"), ages)
+    assertEquals(values("select distinct p.age from people p group by p.age, p.gender order by age", "age"), ages)
+  }
+
+  test("characterization: DISTINCT with count(*) counts per distinct value") {
+    val doc = rows("select distinct favoriteFruit, count(*) from people order by count(*) desc").head
+    assertEquals(doc.getInteger("count(*)").toInt, 71)
+  }
+
+  test("ORDER BY and HAVING use a select alias") {
+    assertEquals(strings("select name as n from people order by n", "n"), strings("select name from people order by name", "name"))
+    // the alias wins over the source column of the same name
+    assertEquals(strings("select name as age from people where id <= 4 order by age", "age"), strings("select name from people where id <= 4 order by name", "name"))
+    val grouped = values("select age, count(*) as cnt from people group by age order by age", "age", "cnt")
+    val byCount = grouped.sortBy(r => (-r(1), r.head))
+    assertEquals(values("select age, count(*) as cnt from people group by age order by cnt desc, age", "age", "cnt"), byCount)
+    assertEquals(values("select p.age as a, count(*) as cnt from people p group by p.age order by a desc", "a", "cnt"), grouped.reverse)
+    assertEquals(values("select age, count(*) as cnt from people group by age having cnt > 10 order by age", "age", "cnt"), grouped.filter(_(1) > 10))
+  }
+
+  test("ORDER BY with five keys keeps the key order") {
+    val all      = values("select id, age from people", "id", "age")
+    val expected = all.sortBy(r => (-r(1), r.head)).map(_.head)
+    assertEquals(values("select id, age from people order by age desc, id, name, email, balance", "id").map(_.head), expected)
+  }
+
+  test("comma join: reversed operands, several joins, other conditions") {
+    withR4Orders {
+      withR5Items {
+        assertEquals(values(s"select o.oid from people p, $r4Orders o where o.pid = p.id order by o.oid", "oid"), List(1L, 2L, 3L, 4L).map(List(_)))
+        assertEquals(values(s"select o.oid from people p, $r4Orders o where o.pid = p.id and o.total > 15 order by o.oid", "oid"), List(2L, 3L, 4L).map(List(_)))
+        assertEquals(
+          values(s"select p.id, o.oid, i.iid from people p, $r4Orders o, $r5Items i where p.id = o.pid and i.oid = o.oid order by i.iid", "id", "oid", "iid"),
+          List(List(1L, 1L, 1L), List(2L, 3L, 2L), List(2L, 3L, 3L))
+        )
+        // an unqualified column compared with a column is a value comparison, not a join condition (no NullPointerException)
+        assertEquals(rows(s"select o.oid from people p, $r4Orders o where p.id = o.pid and pid = oid").size, 0)
+      }
+    }
+  }
+
+  test("comma join: a table name after its alias is rejected") {
+    withR4Orders {
+      val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(s"select o.oid from people p, $r4Orders o where people.id = o.pid"))
+      assert(e.getMessage.contains("unknown table or alias people"), e.getMessage)
+    }
+  }
+
+  test("count is detected by the function name") {
+    withR5Items {
+      assertEquals(num(rows(s"select sum(discount) as s from $r5Items").head, "s"), 13L)
+      assertEquals(values(s"select grp, sum(discount) as s from $r5Items group by grp order by grp", "grp", "s"), List(List(1L, 12L), List(2L, 1L)))
+      assertEquals(strings(s"select distinct account from $r5Items order by account", "account"), List("a", "b"))
+    }
+  }
+
+  test("max and min without GROUP BY return the maximum and minimum") {
+    withR5Items {
+      val doc = rows(s"select max(discount) as mx, min(discount) as mn from $r5Items").head
+      assertEquals((num(doc, "mx"), num(doc, "mn")), (7L, 1L))
+    }
+    assertEquals(num(rows("select max(p.age) as m from people p").head, "m"), values("select age from people group by age order by age desc", "age").head.head)
+  }
+
+  test("a plain column next to an aggregate without GROUP BY is rejected") {
+    List("select name, max(age) from people p", "select p.name, max(p.age) from people p", "select name, count(*) from people").foreach {
+      sql =>
+        val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("must be in GROUP BY or inside an aggregate function"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("GROUP BY _id keeps the group key") {
+    val result = rows("select _id, count(*) as c from people group by _id")
+    assertEquals(result.size, 200)
+    assertEquals(result.map(num(_, "c")).distinct, List(1L))
+    assertEquals(result.map(_("_id")).distinct.size, 200)
+    assert(result.forall(_("_id").isObjectId), result.head.toString)
+  }
+
+  test("an aggregate label with a dot is a flat key of the row") {
+    val doc = rows("select p.age, sum(p.age) from people p group by p.age order by p.age").head
+    assert(doc.keys.toList.contains("sum(p.age)"), doc.toString)
+    assertEquals(num(doc, "sum(p.age)"), num(doc, "age") * values("select age, count(*) as c from people group by age order by age", "c").head.head)
+  }
+
   test("characterization: ON with reversed operands and nested paths keep working") {
     withR4Orders {
       assertEquals(values(s"select o.oid from people p join $r4Orders o on o.pid = p.id order by o.oid", "oid"), List(1L, 2L, 3L, 4L).map(List(_)))

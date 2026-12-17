@@ -610,6 +610,82 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     }
   }
 
+  // --- fix round 5 ---
+
+  private val r5Items = "t11r5_jitems"
+
+  private def withR5Items[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao(r5Items)
+    dao.drop().result()
+    List(("a", 5, 1, 1, 1), ("a", 7, 1, 2, 3), ("b", 1, 2, 3, 3)).foreach {
+      case (account, discount, grp, iid, oid) =>
+        dao.insertOne(Document("account" -> account, "discount" -> discount, "grp" -> grp, "iid" -> iid, "oid" -> oid)).result()
+    }
+    try body
+    finally dao.drop().result()
+  }
+
+  private def stringRows(sql: String, label: String): List[String] = {
+    val rs     = connection.createStatement().executeQuery(sql)
+    val result = ArrayBuffer[String]()
+    while (rs.next()) {
+      assertRowAgrees(rs, assertConsistent(rs))
+      result += rs.getString(label)
+    }
+    result.toList
+  }
+
+  test("DISTINCT, ORDER BY a select alias and HAVING an alias") {
+    val names = stringRows("select name from people where id <= 3 order by name", "name")
+    assertEquals(stringRows("select distinct p.name from people p where p.id <= 3 order by p.name", "name"), names)
+    assertEquals(stringRows("select distinct name from people p where p.id <= 3 order by name desc", "name"), names.reverse)
+    assertEquals(stringRows("select name as age from people where id <= 3 order by age", "age"), names)
+    val grouped = longRows("select age, count(*) as cnt from people group by age order by age", "age", "cnt")
+    assertEquals(longRows("select age, count(*) as cnt from people group by age order by cnt desc, age", "age", "cnt"), grouped.sortBy(r => (-r(1), r.head)))
+    assertEquals(longRows("select age, count(*) as cnt from people group by age having cnt > 10 order by age", "age", "cnt"), grouped.filter(_(1) > 10))
+  }
+
+  test("comma joins, count by function name, max/min and plain columns next to aggregates") {
+    withR4Orders {
+      withR5Items {
+        assertEquals(longRows(s"select o.oid from people p, $r4Orders o where o.pid = p.id order by o.oid", "oid"), List(1L, 2L, 3L, 4L).map(List(_)))
+        assertEquals(
+          longRows(s"select p.id, o.oid, i.iid from people p, $r4Orders o, $r5Items i where p.id = o.pid and i.oid = o.oid order by i.iid", "id", "oid", "iid"),
+          List(List(1L, 1L, 1L), List(2L, 3L, 2L), List(2L, 3L, 3L))
+        )
+        intercept[java.sql.SQLException](connection.createStatement().executeQuery(s"select o.oid from people p, $r4Orders o where people.id = o.pid"))
+        assertEquals(longRows(s"select sum(discount) as s, max(discount) as mx, min(discount) as mn from $r5Items", "s", "mx", "mn"), List(List(13L, 7L, 1L)))
+        assertEquals(stringRows(s"select distinct account from $r5Items order by account", "account"), List("a", "b"))
+        intercept[java.sql.SQLException](connection.createStatement().executeQuery("select name, max(age) from people p"))
+      }
+    }
+  }
+
+  test("GROUP BY _id and an aggregate label with a dot") {
+    val rs    = connection.createStatement().executeQuery("select _id, count(*) as c from people group by _id")
+    var count = 0
+    while (rs.next()) {
+      assertRowAgrees(rs, assertConsistent(rs))
+      assertEquals(rs.getInt("c"), 1)
+      assert(rs.getObject("_id") != null)
+      count += 1
+    }
+    assertEquals(count, 200)
+    val sums = longRows("select p.age, sum(p.age) from people p group by p.age order by p.age", "age", "sum(p.age)")
+    assertEquals(sums.size, 21)
+    val doc = {
+      val r = connection.createStatement().executeQuery("select p.age, sum(p.age) from people p group by p.age order by p.age")
+      assert(r.next())
+      r.asInstanceOf[dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet].getDocument
+    }
+    assert(doc.contains("sum(p.age)"), doc.toString)
+  }
+
+  test("updateRow before next is a SQLException when a nested path is selected") {
+    val rs = connection.createStatement().executeQuery("select _id, address.city from people")
+    intercept[java.sql.SQLException](rs.updateRow())
+  }
+
   test("the resolved value of a nested path label is neither in getDocument nor written by updateRow") {
     val dao = TestDatabase.provider.dao("t11_nested2")
     dao.drop().result()

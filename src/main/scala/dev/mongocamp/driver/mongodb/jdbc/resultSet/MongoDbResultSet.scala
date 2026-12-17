@@ -91,7 +91,12 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   def getDocument: Document = rawRow
 
   // the resolved nested path labels exist only for reading, they are not part of the row that is written back
-  private def writableRow: Document = nestedLabels.filterNot(rawRow.contains).foldLeft(currentRow)((row, label) => row - label)
+  private def writableRow: Document = {
+    if (currentRow == null || rawRow == null) {
+      throw new SQLException("the result set is not positioned on a row")
+    }
+    nestedLabels.filterNot(rawRow.contains).foldLeft(currentRow)((row, label) => row - label)
+  }
 
   override def next(): Boolean = {
     checkClosed()
@@ -248,7 +253,8 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   override def getDouble(columnLabel: String): Double = {
     checkClosed()
     markNullState(columnLabel)
-    val value = currentRow.getValue(columnLabel)
+    // the label is a key of the row (also a flat key with a dot like `sum(p.age)`), otherwise a nested path
+    val value: Any = currentRow.get(columnLabel).map(BsonConverter.fromBson).getOrElse(currentRow.getValue(columnLabel))
     value match {
       case b: BsonInt32  => b.doubleValue()
       case b: BsonInt64  => b.doubleValue()
