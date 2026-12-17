@@ -37,6 +37,8 @@ jobs:
         with:
           mongodb-version: ${{ matrix.mongodb-version }}
       - name: Run tests
+        env:
+          MONGODB_VERSION: ${{ matrix.mongodb-version }}
         run: |
           timedatectl
           sbt --server --batch -Dsbt.server.autostart=false '+testFull'
