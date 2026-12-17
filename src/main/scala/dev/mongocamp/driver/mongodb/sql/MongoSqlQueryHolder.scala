@@ -75,7 +75,20 @@ class MongoSqlQueryHolder {
   private val GroupKeyPrefix = "_mongocamp_group_"
   private val AggregatePrefix = "_mongocamp_aggregate_"
   // the functions that are $group accumulators; every other function is rejected after grouping
-  private val AggregateFunctionNames = Set("count", "sum", "avg", "min", "max", "first", "last", "push", "addtoset", "stddevpop", "stddevsamp")
+  // lower case SQL name -> the $group accumulator (MongoDB operators are case sensitive); also the whitelist of the aggregate functions
+  private val AggregateAccumulators: Map[String, String] = Map(
+    "count"      -> "$sum",
+    "sum"        -> "$sum",
+    "avg"        -> "$avg",
+    "min"        -> "$min",
+    "max"        -> "$max",
+    "first"      -> "$first",
+    "last"       -> "$last",
+    "push"       -> "$push",
+    "addtoset"   -> "$addToSet",
+    "stddevpop"  -> "$stdDevPop",
+    "stddevsamp" -> "$stdDevSamp"
+  )
   // internal field -> label of the rows of a SELECT (an aggregate label with a dot)
   private val renamedFields: mutable.ListBuffer[(String, String)] = mutable.ListBuffer.empty
   // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
@@ -661,7 +674,7 @@ class MongoSqlQueryHolder {
         def isFunction(expression: Expression): Boolean = expression.isInstanceOf[net.sf.jsqlparser.expression.Function]
         // GROUP BY, DISTINCT (grouped by the selected columns) and aggregate functions without GROUP BY group the rows
         val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument || plainSelect.getHaving != null
-        // no fallback row for an empty result: a HAVING can filter out the single group of an aggregate query
+        // no fallback row in the JDBC statement: a HAVING decides about the single group of an aggregate query (see the $facet below)
         groupsByColumns = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || plainSelect.getHaving != null
         if (grouped && hasAllColumns) {
           selectItems.find(se => !isStar(se) && !se.getExpression.isInstanceOf[Column]).foreach {
@@ -753,7 +766,7 @@ class MongoSqlQueryHolder {
               case f: net.sf.jsqlparser.expression.Function => f
             }.distinctBy(_.toString.toLowerCase)
         // only aggregate functions can be evaluated after grouping, other functions (lower(name), ...) are rejected
-        aggregates.find(f => !AggregateFunctionNames.contains(f.getName.toLowerCase)).foreach {
+        aggregates.find(f => !AggregateAccumulators.contains(f.getName.toLowerCase)).foreach {
           f => throw new IllegalArgumentException(s"function '$f' is not an aggregate function and is not supported with GROUP BY, DISTINCT, HAVING or aggregate functions")
         }
         val aggregateFields: Map[String, String] = aggregates.zipWithIndex.map {
@@ -780,7 +793,7 @@ class MongoSqlQueryHolder {
                 val values = Map("$filter" -> Map("input" -> ("$" + field), "cond" -> Map("$ne" -> List("$$this", null))))
                 val value = name match {
                   case "count"         => Map("$size" -> values)
-                  case "sum" | "avg"   => Map("$" + name -> values)
+                  case "sum" | "avg"   => Map(AggregateAccumulators(name) -> values)
                   case _               => throw new IllegalArgumentException(s"DISTINCT is not supported in the aggregate function '$f'")
                 }
                 (Map("$addToSet" -> path), Some(value))
@@ -789,7 +802,7 @@ class MongoSqlQueryHolder {
                 (Map("$sum" -> Map("$cond" -> List(Map("$eq" -> List(Map("$ifNull" -> List(path, null)), null)), 0, 1))), None)
               }
               else {
-                (Map("$" + name -> path), None)
+                (Map(AggregateAccumulators(name) -> path), None)
               }
             case _ => throw new IllegalArgumentException(s"aggregate function '$f' needs a column as argument")
           }
@@ -812,16 +825,31 @@ class MongoSqlQueryHolder {
           val groupId      = ListMap.from(groupKeys.map { case (field, path) => field -> ("$" + path) })
           val firsts       = groupKeys.map { case (field, path) => field -> Map("$first" -> ("$" + path)) }
           val groupMap     = ListMap[String, Any]("_id" -> groupId) ++ accumulators ++ firsts
-          aggregatePipeline += Map("$group" -> groupMap)
           val distinctValues = computed.collect { case (field, (_, Some(value))) => field -> value }
-          if (distinctValues.nonEmpty) {
-            aggregatePipeline += Map("$addFields" -> ListMap.from(distinctValues))
+          val groupStages: List[Map[String, Any]] =
+            List(Map[String, Any]("$group" -> groupMap)) ++ (if (distinctValues.nonEmpty) List(Map[String, Any]("$addFields" -> ListMap.from(distinctValues))) else Nil)
+          if (maybeGroupByElement.isEmpty && maybeDistinct.isEmpty && plainSelect.getHaving != null) {
+            // HAVING without GROUP BY: an empty input is one group of the empty aggregate (count 0, every other aggregate NULL) that
+            // the HAVING condition decides about; $facet always outputs one document, so the group falls back to that row
+            val emptyAggregate = ListMap.from(aggregates.map(f => aggregateField(f.toString) -> (if (f.getName.equalsIgnoreCase("count")) 0 else null)))
+            aggregatePipeline += Map("$facet" -> Map("g" -> groupStages))
+            aggregatePipeline += Map("$unwind" -> Map("path" -> "$g", "preserveNullAndEmptyArrays" -> true))
+            aggregatePipeline += Map("$replaceRoot" -> Map("newRoot" -> Map("$ifNull" -> List("$g", Map("$literal" -> emptyAggregate)))))
+          }
+          else {
+            groupStages.foreach(stage => aggregatePipeline += stage)
           }
         }
         // before $group the resolved path, after $group the field of the group key or aggregate
         def orderPath(expression: Expression): String = {
           val target = aliasTarget(expression)
-          if (grouped) groupedField(target).getOrElse(target.toString) else columnPath(target)
+          if (grouped) {
+            groupedField(target).getOrElse(target match {
+              case _: Column => target.toString
+              case other     => throw new IllegalArgumentException(s"expression '$other' is not supported in ORDER BY or HAVING with GROUP BY, DISTINCT or aggregate functions, use a group column, an aggregate function or an alias")
+            })
+          }
+          else columnPath(target)
         }
         Option(plainSelect.getHaving()).foreach {
           having =>
