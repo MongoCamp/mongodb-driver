@@ -36,7 +36,7 @@ Other statement types throw a `SqlCommandNotSupportedException`.
 * `ORDER BY`
 * `LIMIT` and `OFFSET`
 * `DISTINCT` (groups by the selected columns, so `SELECT DISTINCT fruit, count(*)` counts per value)
-* aggregate functions like `count(*)`, `sum(...)`, `avg(...)`, `min(...)` and `max(...)`, with and without `GROUP BY`
+* aggregate functions like `count(*)`, `sum(...)`, `avg(...)`, `min(...)` and `max(...)`, with and without `GROUP BY`, also with `DISTINCT` (`count(DISTINCT account)`). The argument is a column. `count(*)` and `count(1)` count rows, `count(x)` counts the rows where `x` is not `NULL` or missing, and `DISTINCT` uses each distinct non-`NULL` value once. An aggregate may also appear only in `HAVING` or `ORDER BY`, and aggregates match case-insensitively (`ORDER BY SUM(age)` after `sum(age)`)
 * `*`, `table.*` and aliases in one select list (later item wins, `*` expands every table of the FROM clause, see [JDBC driver](jdbc-driver.md#column-lists-table-and-aliases))
 
 ## Column names
@@ -62,6 +62,7 @@ One rule finds the column of a name in every clause: the select list, `ON`, the 
 * **Anchored match:** the pattern has to match the whole value (`'a%'` matches `ab`, not `xab`; `'a'` matches only `a`). `%` is any sequence, `_` exactly one character, every other character is literal.
 * **Case and line breaks:** matching is always case-insensitive and `.` (from `_` and `%`) also matches line breaks, because the query uses the regex options `is`.
 * **Several `%`:** consecutive `%` collapse to one (`'a%%b'` is `'a%b'`, `'%%'` is `'%'`).
+* **Untrusted patterns:** a pattern with several `%` separated by literals (`'%a%a%a%a%b'`) can still make the server regex backtrack for a long time. For `LIKE ?` with end-user input, limit the number of `%` (or the pattern length) before binding, and set a query timeout. The JDBC query timeout (`Statement.setQueryTimeout`) only bounds how long the client waits, the server keeps running the query until it ends or a server-side limit stops it.
 * **`NOT LIKE`, `ILIKE`, `NOT ILIKE`:** `NOT LIKE` negates the match. `ILIKE` is parsed and behaves exactly like `LIKE` (which is already case-insensitive).
 * **`ESCAPE`:** `LIKE 'a!%b' ESCAPE '!'` takes a single character literal; the escape character followed by `%`, `_` or itself is that literal character, anything else throws an `IllegalArgumentException`. Without `ESCAPE` a backslash in a pattern is a normal character.
-* **Shared translation:** the SQL `LIKE` and the JDBC `DatabaseMetaData` patterns (`getTables`, `getColumns`, `getSchemas`) use the same pattern translation, but the metadata methods compare in Java, with the backslash as fixed escape character and a case-sensitive match.
+* **Shared translation:** the SQL `LIKE` and the JDBC `DatabaseMetaData` patterns (`getTables`, `getColumns`, `getSchemas`) use the same pattern translation, but the metadata methods compare in Java, with the backslash as fixed escape character and a case-sensitive match. A backslash before any other character than `%`, `_` or a backslash, or at the end of a metadata pattern, is a literal backslash.
