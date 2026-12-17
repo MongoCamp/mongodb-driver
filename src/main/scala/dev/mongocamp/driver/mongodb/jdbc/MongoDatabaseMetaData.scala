@@ -758,7 +758,7 @@ object MongoDatabaseMetaData {
   private def encodePathPart(part: String): String = {
     val out = new StringBuilder
     part.foreach {
-      case c @ ('/' | '?' | '#' | '%') => out.append("%%%02X".format(c.toInt))
+      case c @ ('/' | '?' | '#' | '%' | '+') => out.append("%%%02X".format(c.toInt))
       case c                           => out.append(c)
     }
     out.toString()
