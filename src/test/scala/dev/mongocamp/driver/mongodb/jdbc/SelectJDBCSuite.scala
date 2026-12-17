@@ -700,6 +700,23 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     )
   }
 
+  // --- final-review fix wave ---
+
+  test("DISTINCT inside aggregates counts and sums the distinct non-NULL values") {
+    withR5Items {
+      val dao = TestDatabase.provider.dao(r5Items)
+      dao.insertOne(Document("account" -> org.mongodb.scala.bson.BsonNull(), "discount" -> 5, "grp" -> 2)).result()
+      assertEquals(
+        longRows(s"select count(distinct account) as ca, count(account) as cn, count(*) as c, sum(distinct discount) as sd from $r5Items", "ca", "cn", "c", "sd"),
+        List(List(2L, 3L, 4L, 13L))
+      )
+      assertEquals(
+        longRows(s"select grp, count(distinct discount) as cd from $r5Items group by grp order by count(distinct discount) desc, grp", "grp", "cd"),
+        List(List(1L, 2L), List(2L, 2L))
+      )
+    }
+  }
+
   test("an aggregate label with a dot is a flat key of getDocument") {
     val rs = connection.createStatement().executeQuery("select p.age, sum(p.age), count(*) as c from people p group by p.age order by p.age")
     assert(rs.next())
