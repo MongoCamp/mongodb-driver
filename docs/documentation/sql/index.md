@@ -32,12 +32,22 @@ Other statement types throw a `SqlCommandNotSupportedException`.
 * `BETWEEN` / `NOT BETWEEN`
 * `IS NULL` / `IS NOT NULL`
 * `JOIN` (converted to a `$lookup`), tables with or without alias, also the comma join with the condition in `WHERE`
-* `GROUP BY` (qualified keys like `p.age` are fine) and `HAVING`
+* `GROUP BY` and `HAVING`
 * `ORDER BY`
 * `LIMIT` and `OFFSET`
 * `DISTINCT`
 * aggregate functions like `count(*)` and `sum(...)`
 * `*`, `table.*` and aliases in one select list (later item wins, `*` expands every table of the FROM clause, see [JDBC driver](jdbc-driver.md#column-lists-table-and-aliases))
+
+## Column names
+
+One rule finds the column of a name in every clause: the select list, `ON`, `WHERE`, `GROUP BY`, aggregate arguments (`sum(age)`), `HAVING` and `ORDER BY`.
+
+* A qualified column `t.col` is read from the table or alias `t`. Once a table has an alias, its table name is no qualifier any more: `SELECT people.name FROM people p` and `... FROM people p JOIN orders o ON p.id = o.pid WHERE orders.total > 1` throw `unknown table or alias`.
+* A dotted name whose first part is no table or alias of the FROM clause is a nested field: `address.city`, `p.address.city`.
+* A column without qualifier belongs to the only table of the FROM clause, with or without alias (`SELECT name FROM people p WHERE age > 30 ORDER BY name`). In a join it is read from the merged row of all tables in FROM order: a field that exists in several tables has the value of the later table, like `*`. The driver knows no schema and cannot report such a column as ambiguous, so qualify a column whose name exists in more than one table.
+* In `ON` one side is a column of the joined table, the other a qualified column of an earlier table, in either order.
+* A `GROUP BY` key is matched by the column it resolves to: after `GROUP BY p.age` the key can be selected, sorted and filtered as `p.age` or `age` (`ORDER BY p.age`, `HAVING p.age > 30`). Keys with the same plain name from different tables (`GROUP BY p.age, o.age`) stay separate keys; select them with aliases (`SELECT p.age AS pa, o.age AS oa`), without aliases both are labelled `age` and the query is rejected as ambiguous.
 
 ## String literals and LIKE
 
