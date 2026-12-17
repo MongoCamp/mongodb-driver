@@ -165,9 +165,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
           case v: BsonObjectId => v.asObjectId().getValue.toHexString
           case _               => Option(BsonConverter.fromBson(value)).map(_.toString).orNull
         }
-      case None =>
-        requireColumn(columnLabel)
-        null
+      case None => null
     }
   }
 
@@ -645,6 +643,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     checkClosed()
     val ref = getObject(columnIndex)
     ref match {
+      case null => null.asInstanceOf[T]
       case t: T => t
       case _    => throw new SQLException("Invalid type")
     }
@@ -654,6 +653,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     checkClosed()
     val ref = getObject(columnLabel)
     ref match {
+      case null => null.asInstanceOf[T]
       case t: T => t
       case _    => throw new SQLException("Invalid type")
     }
@@ -693,12 +693,12 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getURL(columnIndex: Int): URL = {
     checkClosed()
-    new URI(getString(columnIndex)).toURL
+    Option(getString(columnIndex)).map(new URI(_).toURL).orNull
   }
 
   override def getURL(columnLabel: String): URL = {
     checkClosed()
-    new URI(getString(columnLabel)).toURL
+    Option(getString(columnLabel)).map(new URI(_).toURL).orNull
   }
 
   override def getRowId(columnIndex: Int): RowId                = sqlFeatureNotSupported()
@@ -819,11 +819,11 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   }
 
   override def getBlob(columnIndex: Int): Blob = {
-    new SerialBlob(getBytes(columnIndex))
+    Option(getBytes(columnIndex)).map(new SerialBlob(_): Blob).orNull
   }
 
   override def getBlob(columnLabel: String): Blob = {
-    new SerialBlob(getBytes(columnLabel))
+    Option(getBytes(columnLabel)).map(new SerialBlob(_): Blob).orNull
   }
 
   override def updateBlob(columnIndex: Int, x: Blob): Unit = {
