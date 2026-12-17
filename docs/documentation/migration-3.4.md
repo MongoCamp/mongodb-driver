@@ -9,7 +9,7 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * The JDBC driver and the SQL layer are stricter and closer to the JDBC specification (see [SQL and JDBC](#sql-and-jdbc)).
 * Relationship caching is opt-in.
 * Dependencies changed, see [Dependency changes](#dependency-changes).
-* Items that are known and planned for 3.4.1 are listed under [Known limitations](#known-limitations-planned-for-3-4-1).
+* Items marked **Breaking** change the result of code that ran without error on 3.3.7. Everything else repairs results that were wrong or failed on 3.3.7.
 
 ## Breaking changes by area
 
@@ -27,7 +27,7 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 ### Import and export
 
 * `importJsonFile` is all-or-nothing: a malformed line imports nothing and throws `IllegalArgumentException` with the line number (the parse exception is the cause). A missing file throws `FileNotFoundException`. Clean the file or catch the exception.
-* `importJsonFile` supports http(s) URLs and closes the jar file systems it opens.
+* `importJsonFile` supports http(s) URLs and reads `jar:` URLs without opening a jar file system.
 * `FileUtils.getFile(url)` no longer registers `deleteOnExit` for the temporary file of non-`file:` URLs. The caller deletes the returned file when done.
 
 ### Operations and indexes
@@ -38,7 +38,7 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 
 ### BSON
 
-* `updateDocumentValue` keeps the BSON types (an `Int64` is no longer read back as `Int32`), copies `BsonDocument` and `BsonArray` values and throws `IllegalArgumentException` when a parent key of a nested key exists but is not a document.
+* `updateDocumentValue` keeps the BSON types (an `Int64` is no longer read back as `Int32`), copies `BsonDocument` and `BsonArray` values and throws `IllegalArgumentException` when a parent key of a nested key exists but is neither null nor a document. A null parent behaves like a missing key and is replaced by a new document, as in 3.3.7.
 
 ### Decoding
 
@@ -70,11 +70,15 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * `MongoDAO.collection` is a `def` and resolved lazily, so DAOs survive `closeClient()`. The accessor stays binary compatible, but code that uses `dao.collection` as a stable path (imports, singleton types) loses source compatibility. An overriding `val` is not re-resolved after `closeClient()`.
 * `DatabaseProvider` is thread safe (one `MongoClient` under concurrent access) and `closeClient()` no longer opens a connection on an unused provider.
 
+### Pagination
+
+* A pagination result with a missing facet metadata or data entry returns an empty page instead of throwing `NoSuchElementException`.
+
 ### Sync
 
 * Changed documents are replaced via upsert and overwrite the target document instead of failing with `E11000`. `syncStrategy` is deprecated and has no effect.
-* `MongoSyncOperation` has a new trailing parameter `batchSize` (default 1000, must be greater than 0). `apply`, `copy` and `unapply` changed (binary incompatible); fixed-arity matches need a fifth wildcard. Documents are processed in batches, writes are upserts and not atomic across batches. A failed run keeps `_lastSync` on completed batches.
-* Id columns of any BSON type and a custom `idColumnName` are supported.
+* `MongoSyncOperation` has a new trailing parameter `batchSize` (default 1000, must be greater than 0). `apply`, `copy` and `unapply` changed (binary incompatible); fixed-arity matches need a fifth wildcard. Documents are processed in batches, writes are upserts and not atomic across batches. A failed run keeps `_lastSync` and `_lastUpdate` on the batches that were completed before the failure, so a rerun transfers only the rest.
+* Id columns of any BSON type and a custom `idColumnName` are supported. Ids that are numerically equal match across numeric types (`Int32`, `Int64`, `Double`, `Decimal128`, including negative zero, `NaN` and infinity).
 * Exceptions in the sync log are stored as `{message, className}` and can be read back. `getMessage` is `null` (3.3.7: `""`) when no message was stored, and the exception is a `StoredSyncException` (a `MongoSyncException`). Null-check the message. Do not put credentials into exception messages, they are persisted unsanitised.
 
 ### GridFS
@@ -84,8 +88,17 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * `downloadFileResult` and `downloadStreamResult` throw stream errors (for example an unknown file id) instead of returning `-1`, and a failing `OutputStream` throws as well. Catch the exception instead of checking for `-1`.
 * **Waiting:** the overloads without `maxWait` wait without a limit, exactly like 3.3.7 (they do not time out after 10 seconds). The overloads with `maxWait` bound the wait: on timeout they throw `TimeoutException`, cancel the download and close the `OutputStream` or file, which then holds an incomplete download. An interrupted wait also cancels the download and closes the output. Cancelling does not close the output during a running write.
 * `streamObserverResult` is `private[mongodb]` (3.3.7: `protected`). Subclasses outside the package use `downloadFileResult`, `downloadStreamResult` or `observer.done`.
-* `GridFSStreamObservable`: can be subscribed more than once (the lazy variant opens a fresh stream, the eager variant signals `onError` to the second subscriber), opens its stream lazily, honours `request(n)`, closes the stream exactly once and closes a caller-supplied stream when cancelled early. `isPublishing` is `true` while a subscription is active and `false` again after completion, so it is not a completed flag. `bufferSize` must be greater than 0 (3.3.7 looped forever for `bufferSize <= 0`, now `IllegalArgumentException`). `subscribe` no longer rethrows an exception of the subscriber's `onSubscribe`, it logs it and cancels the subscription.
-* `find(..., limit)` honours the limit. The default chunk size is 256 KiB (3.3.7: 301 KiB because of a typo). A non-positive `chunkSizeBytes` throws immediately.
+* `GridFSStreamObservable`: can be subscribed more than once (the lazy variant opens a fresh stream, the eager variant signals `onError` to the second subscriber), opens its stream lazily, honours `request(n)`, closes the stream exactly once and closes a caller-supplied stream when cancelled early. `isPublishing` is `true` while a subscription is active and `false` again after completion, so it is not a completed flag. `bufferSize` must be greater than 0 (3.3.7 looped forever for `bufferSize <= 0`, now `IllegalArgumentException`). `subscribe` no longer rethrows an exception of the subscriber's `onSubscribe`, it logs it and cancels the subscription. An exception of `Subscription.unsubscribe` never escapes `onNext` or `cancel`.
+* `find(..., limit)` honours the limit. The default chunk size is 256 KiB (3.3.7: 301 KiB because of a typo). A non-positive `chunkSizeBytes` throws `IllegalArgumentException` immediately, before an `Observable` is returned; this check applies to `insertOne` (with a stream) and `uploadFile` only.
+* A download cancelled because a write failed unsubscribes after the first failing write instead of reading the remaining requested chunks. The download still fails with the write error.
+
+### Local server
+
+* `LocalServer` removes its self-generated temporary H2 files on `shutdown()`. Explicitly configured paths are left untouched, and `shutdown()` may be called twice.
+
+### Deprecations
+
+* `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 3.3.6. Nothing is removed.
 
 ## SQL and JDBC
 
@@ -94,7 +107,27 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * `LIKE` patterns are anchored: `LIKE 'abc'` no longer matches `xabcx`, use `'%abc%'`. `%` and `_` are wildcards, regex metacharacters are literal, and values with line breaks match.
 * `LIKE ... ESCAPE` is honoured (3.3.7 ignored it, so the escape character was matched literally; double it to match it literally). An escape character followed by anything other than `%`, `_` or the escape character, or at the end of the pattern, throws. A single quote is accepted as escape character.
 * String literals `'null'` and `'NULL'` are text and no longer BSON `null` (use `IS NULL` or `setNull`). Doubled quotes in a literal are unescaped (`'O''Neil'` becomes `O'Neil`). Lexer errors in the SQL text are reported as `SQLException` through JDBC.
-* `table.*` in a select list behaves like `*`.
+* **Breaking:** `LIKE ... ESCAPE 'c'` is honoured, see above. An `ESCAPE` that is not a single character string literal throws `IllegalArgumentException`.
+* `MongoSqlQueryHolder` reports lexer errors in the SQL text as `SQLException` instead of the parser's `TokenMgrException`.
+
+### SQL: column names, select lists and joins
+
+The column rule itself (which table an unqualified or qualified name belongs to, nested fields, comma joins, value comparison) is described under [Column names](sql/index.md#column-names) and is not repeated here. What changed against 3.3.7:
+
+* **Breaking:** one column rule applies in the select list, `ON`, `WHERE`, `GROUP BY`, aggregate arguments, `HAVING` and `ORDER BY`. A table name used as qualifier after the table got an alias (`FROM people p ... people.age`, `JOIN orders o ... orders.total`) is rejected with "unknown table or alias" in every clause (3.3.7 returned `NULL` or no rows). Use the alias.
+* Unqualified columns on an aliased table or in a join now work in `WHERE`, `ORDER BY`, `GROUP BY`, aggregate arguments and `HAVING` (3.3.7: no rows, no ordering, one `NULL` group or a sum of 0). `WHERE people.age` on an unaliased table works. An unaliased base table of a join is addressed by its table name in `ON`, `WHERE` and the select list (3.3.7: no rows or `NullPointerException`).
+* **Breaking:** `table.*` expands to the fields of that table only (`_id` included), also in a join. 3.3.7 had no `.*` handling: the row contained none of the table's fields and the column `p.*` was `NULL`. An unknown qualifier (`x.*`) throws.
+* `*` expands every table of the `FROM` clause in order, a later table wins when names clash, and the nested alias documents (`p`, `o`) are no longer columns.
+* Aliases next to `*` or `table.*` are applied (3.3.7 ignored them next to a bare `*`). The select list is evaluated in order, a later item wins, and an alias that collides with an expanded field replaces it (one column, at the position of the star). Expressions, and dotted columns without alias, next to `*` are rejected.
+* **Breaking:** a qualified column is labelled with the plain column name: `SELECT p.name` returns the column `name` (3.3.7: label `p.name` with value `NULL`). Nested paths such as `address.city` keep the path as label. Read the columns by the new labels.
+* **Breaking:** two columns with the same label (`SELECT p.name, o.name`) are rejected with "ambiguous column, use an alias". `p.name, name` and `p.name, p.name` are one column.
+* `GROUP BY p.age` and `GROUP BY people.age` work and are labelled `age` (3.3.7: server error 16412). `GROUP BY p.age, o.age` keeps both keys, `GROUP BY address.city` and `sum(p.age)` work, and `GROUP BY _id` works.
+* Comma joins find their conditions with the column rule: operands in either order, several comma joins, conditions combined with `AND` only. The row contains the joined fields. Unqualified column comparisons no longer throw `NullPointerException`.
+* `DISTINCT` is a group by the selected columns and works with aliases and joins (3.3.7: `NULL` values or server error 40235). `DISTINCT` with `GROUP BY` and aggregates groups by every `GROUP BY` column, also unselected ones, and returns equal output rows once, as in standard SQL (3.3.7 returned wrong aggregate values when a `GROUP BY` column was not selected).
+* `ORDER BY` and `HAVING` name a select alias first. **Breaking:** `SELECT name AS age ... ORDER BY age` sorts by `name` (3.3.7 sorted by the source column `age`); qualify the column to sort by the source. `ORDER BY` keeps the order of five and more keys. `SELECT DISTINCT ... ORDER BY` a column that is not selected throws "ORDER BY with DISTINCT needs a selected column" (3.3.7 returned the rows unsorted).
+* Aggregates are detected by the function name: `sum(discount)` and `count(DISTINCT account)` no longer return the row count, and `max` and `min` without `GROUP BY` return the real maximum and minimum (3.3.7: the last or first document).
+* **Breaking:** with `GROUP BY`, `DISTINCT` or an aggregate function every selected column must be a `GROUP BY` column or inside an aggregate function, as in standard SQL. `SELECT name, max(age) FROM people` is rejected (3.3.7 returned the value of the first document), `*` cannot be combined with `GROUP BY`, `DISTINCT` or aggregates, and a literal or other non-function expression next to an aggregate or `GROUP BY` (`SELECT 1, count(*)`, 3.3.7: `NULL`) is rejected too.
+* An aggregate label with a dot (`sum(p.age)` without alias) is one flat key of the row, also on MongoDB 4.4.
 
 ### Connection and statements
 
@@ -102,21 +135,27 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * `execute` and `executeQuery` throw `SQLException` for null SQL, parse errors and unsupported statements (for example `CREATE VIEW`, also through Liquibase) instead of returning `false` or an empty `ResultSet`.
 * After `Connection.close()`: `createStatement()` and `prepareStatement(sql)` throw `SQLException` at creation, executing an existing statement throws `SQLException` (3.3.7: `IllegalStateException`), `getMetaData()` throws, statements and result sets report `isClosed() == true`, and `DatabaseMetaData` methods and `ResultSet.insertRow/updateRow/deleteRow/refreshRow` throw `SQLException`. No new MongoDB client is created after close. `isValid()` returns `false` (3.3.7: threw). `close()` is idempotent.
 * `setMaxRows`/`getMaxRows` are supported and bound the result; a negative value for `setMaxRows` or `setFetchSize` throws `SQLException`. `getFetchSize` defaults to 0.
-* `setBlob`, `setBinaryStream`, `setAsciiStream`, `setUnicodeStream`, `setRef`, `setRowId`, `setSQLXML`, `setArray`, `addBatch` and `executeBatch` throw `SQLFeatureNotSupportedException` instead of doing nothing. Use `setString` or `setBytes` and execute statements one by one. `setNString`, `setCharacterStream`, `setClob` and similar bind the value as text.
-* String parameters are escaped, `?` inside literals is not a placeholder, and `setObject(String)` is quoted. `CallableStatement.getString(index)` returns bound values with their quotes (`O'Neil`). A `?` inside a backtick identifier is no longer a placeholder, so later parameter indexes shift by one.
-* `setObject` with a `java.util.Collection` or an array (not `Array[Byte]`) binds a JSON array such as `["a","b"]` instead of the quoted `toString`. Elements with a double quote throw `SQLException`.
+* `setBlob`, `setBinaryStream`, `setAsciiStream`, `setUnicodeStream`, `setRef`, `setRowId`, `setSQLXML`, `setArray`, `addBatch` and `executeBatch` throw `SQLFeatureNotSupportedException` instead of doing nothing. Use `setString` or `setBytes` and execute statements one by one. `setNString`, `setCharacterStream`, `setClob` and similar bind the value as text. `execute(sql)` stores its result, so `getResultSet` returns it.
+* String parameters are escaped, `?` inside literals is not a placeholder, and `setObject(String)` is quoted. `setObject` quotes every value without a dedicated rendering (for example `StringBuilder`, `Character`, enums, custom objects); numbers, booleans, dates, byte arrays and collections keep their own rendering. `CallableStatement.getString(index)` returns bound values with their quotes (`O'Neil`). A `?` inside a backtick identifier is no longer a placeholder, so later parameter indexes shift by one.
+* **Security fix:** `setObject` with an `Iterable` or collection that contains a double quote in a string element or key throws `SQLException` instead of putting the value into the SQL text (the quote could end a quoted identifier and let the rest of the value be parsed as SQL).
+* **Breaking:** `setObject` with a `java.util.Collection` or an array (not `Array[Byte]`) binds a JSON array such as `["a","b"]`. 3.3.7 bound the unquoted `toString` of a top-level Java collection, map or array, and the quoted `toString` of a Java value nested inside an `Iterable`. Code that relied on the `toString` text must pass a `String`.
+* **Breaking:** maps (Java and Scala, also mutable) bind as a JSON object. 3.3.7 bound a `java.util.Map` as its `toString` and a Scala `Map` as an array of key/value pairs. Collections, maps and arrays (also primitive arrays) nested at any depth render like the equivalent nested Scala `Seq` or `Map`. A value that contains itself, a value nested deeper than 100 levels and a map with two keys that render to the same text throw `SQLException` (3.3.7: `StackOverflowError` or a silently dropped entry).
+* JDBC connections keep the `applicationName` property and the library pool defaults, and a URL `authSource` applies to credentials given as properties.
 
 ### ResultSet
 
-* `SELECT *` and `table.*` keep the `_id` column (3.3.7 dropped it unless the SQL text contained `_id`). Code that relies on the column count or position of `SELECT *` results must be adjusted. For an explicit select list `_id` is kept only when it is selected.
+* `SELECT *` and `table.*` keep the `_id` column (3.3.7 dropped it unless the SQL text contained `_id`; see also the select list rules above). Code that relies on the column count or position of `SELECT *` results must be adjusted. For an explicit select list `_id` is kept only when it is selected.
 * Every label getter throws `SQLException` for a column that is not part of the result (3.3.7 returned `null`, `0` or `false` for some). `getString` returns `null` instead of `""` for a field that is missing in the current row. `getBigDecimal` and `getBytes` return `null` for a missing value, and `wasNull()` works. `findColumn` throws instead of returning `0`. Check labels, use `wasNull()` where `null` and `0` must be told apart.
 * `getCharacterStream`, `getAsciiStream`, `getNString` and `getClob` read the value as text (3.3.7: `null` streams, or `SQLFeatureNotSupportedException`). `getBlob`, `getURL` and `getObject(label, Class)` return `null` for a null value.
+
+* `ResultSetMetaData.getColumnCount` equals the number of labels, so values by index and by label agree and missing fields are `NULL`. 3.3.7 returned the number of distinct keys over all rows (for example 2 for `SELECT p.name FROM people p`). Every index has a label, name and type, `getColumnType` of a column that is absent in all rows is `NULL` (3.3.7: `NoSuchElementException`), and an index out of range throws `SQLException` (3.3.7: `IndexOutOfBoundsException`).
+* Unqualified columns next to `*` or in a select list with an aliased or joined `FROM` clause are read from the merged row (3.3.7: `NULL`). A value resolved for a nested path label is not part of `getDocument` and is not written by `insertRow`, `updateRow` and `deleteRow`. These three methods throw `SQLException` when no row is positioned (3.3.7 passed `null` to the driver).
 
 ### DatabaseMetaData
 
 * The pattern arguments of `getTables`, `getColumns` and `getSchemas` are JDBC search patterns and no longer regular expressions: `%` and `_` are wildcards, backslash escapes them, the whole name must match, regex syntax such as `db.*` or `name$` no longer works. `null` returns everything (3.3.7 threw `NullPointerException` in `getColumns`, `getIndexInfo` and `getSchemas`). `getIndexInfo` and `getPrimaryKeys` compare names for equality; `getPrimaryKeys` lists all matching tables.
 * Methods that read from the server throw `SQLException` (original exception as cause) instead of the raw driver exception. `getPrimaryKeys` and `getIndexInfo` throw when the indexes cannot be read.
-* `getURL` returns the connection URL (scheme, hosts, database and options) without user name, password and credential bearing options (`authMechanismProperties` and options containing `password`, `secret` or `token`). It no longer returns a rebuilt `mongodb://host:port/db`. It does no network or DNS lookup; for `mongodb+srv` only the options written in the URL are shown. Read credentials from your own configuration.
+* `getURL` returns the connection URL (scheme, hosts, database and options) without user name, password and credential bearing options (`authMechanismProperties` and options containing `password`, `secret` or `token`). 3.3.7 returned a rebuilt `mongodb://host:port/db`. It does no network or DNS lookup; for `mongodb+srv` only the options written in the URL are shown. Read credentials from your own configuration.
 * `getColumns` returns the standard columns `IS_GENERATEDCOLUMN` and `SCOPE_CATALOG` (misspelled `SCOPE_CATLOG` is kept as an alias).
 
 ## Dependency changes
@@ -125,13 +164,11 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 |---|---|---|
 | Caffeine | not used | 3.3.1 (new, bounded relation cache) |
 | scala-logging | 3.9.6 | 4.0.0 (major) |
+| lucene-queryparser | 10.5.2 | 10.6.1 |
+| config (Typesafe) | 1.4.9 | 1.4.10 |
+| joda-time | 2.15.0 | 2.15.2 |
+| zstd-jni (provided) | 1.5.7-24 | 1.6.0-2 |
 | mongo-scala-driver | 5.13 | 5.17 |
-| Scala | see [Scala Compatibility](/documentation/scala-compatibility) | 2.13.18 and 3.9.0 |
+| Scala | 2.13.18 and 3.9.0 | unchanged, see [Scala Compatibility](/documentation/scala-compatibility) |
 
 Check that your build does not pin an older scala-logging.
-
-## Known limitations (planned for 3.4.1)
-
-* `setObject` with nested Java collections (for example a `List` of `List`s) binds the nested value as JSON text.
-* `SELECT p.*, c.x` over a join and alias handling with `p.*`: `getColumnCount` and the column labels can disagree.
-* `GridFSDAO` uploads: after a write error `onNext` does not unsubscribe, so already requested chunks are still read (no hang, only wasted work).
