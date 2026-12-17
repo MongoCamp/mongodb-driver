@@ -52,7 +52,7 @@ object BsonConverter {
   }
 
   /** Sets a (possibly nested, dot separated) key on a copy of the document. Existing BSON types are preserved, missing parent
-    * documents are created. If a parent key exists but is not a document an [[IllegalArgumentException]] is thrown, so no data
+    * documents are created, a `null` parent is treated like a missing one. If a parent key exists but is neither null nor a document an [[IllegalArgumentException]] is thrown, so no data
     * is silently dropped. The input document is never modified.
     */
   def updateDocumentValue(document: Document, key: String, value: Any): Document = {
@@ -74,7 +74,7 @@ object BsonConverter {
       val relation = relationKey(key)
       val newKey   = newKeyFromRelation(key)
       val child =
-        if (document.containsKey(relation)) {
+        if (document.containsKey(relation) && !document.get(relation).isNull) {
           val existing = document.get(relation)
           if (!existing.isDocument) {
             throw new IllegalArgumentException(s"Cannot set '$key': '$relation' exists and is not a document (${existing.getBsonType})")
