@@ -75,4 +75,10 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
     assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db?w=1")
     assertEquals(new com.mongodb.ConnectionString(r).getHosts.size(), 1)
   }
+
+  test("plus in the database and collection name stays encoded") {
+    val r = strip("mongodb://h/db%2Bx.coll%2By")
+    assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db+x")
+    assertEquals(new com.mongodb.ConnectionString(r).getCollection, "coll+y")
+  }
 }
