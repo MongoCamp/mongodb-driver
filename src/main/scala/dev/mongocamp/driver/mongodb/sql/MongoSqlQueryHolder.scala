@@ -376,7 +376,10 @@ class MongoSqlQueryHolder {
         case e: LikeExpression =>
           val pattern = e.getRightExpression match {
             case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
-            case _                                           => throw new IllegalArgumentException("LIKE requires a string literal")
+            case other =>
+              throw new IllegalArgumentException(
+                s"LIKE requires a string literal on the right-hand side, but found ${other.getClass.getSimpleName} '$other'; columns, functions and other expressions are not supported"
+              )
           }
           val escape = Option(e.getEscape).map {
             case s: net.sf.jsqlparser.expression.StringValue if s.getNotExcapedValue.length == 1 => s.getNotExcapedValue.charAt(0)
