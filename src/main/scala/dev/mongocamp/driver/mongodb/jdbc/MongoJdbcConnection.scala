@@ -40,6 +40,9 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   /** The URL the connection was created with (without the `jdbc:` prefix), used by `DatabaseMetaData.getURL` after removing credentials. */
   @volatile private[jdbc] var sourceUrl: Option[String] = None
 
+  /** The server's `buildInfo`, read once per connection by `DatabaseMetaData` (the server version does not change while connected). */
+  @volatile private[jdbc] var serverBuildInfo: Option[org.mongodb.scala.bson.collection.immutable.Document] = None
+
   def getDatabaseProvider: DatabaseProvider = databaseProvider
 
   override def createStatement(): Statement = {
