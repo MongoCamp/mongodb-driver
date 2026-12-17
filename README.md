@@ -7,7 +7,16 @@
 A library for easy usage of the mongo-scala-driver (5.x). Full MongoDB Functionality in Scala with a few lines of code.
 
 ## MongoDB Support
-We currently testing with '4.4', '5.0', '6.0', '7.0' '8.0' and '8.2'.
+We support all MongoDB Server versions that are currently supported by MongoDB, see the [MongoDB Software Lifecycle Schedules](https://www.mongodb.com/legal/support-policy/lifecycles):
+
+| MongoDB | Released       | End of Life        |
+|---------|----------------|--------------------|
+| 9.0     | September 2026 | October 31, 2031   |
+| 8.3     | May 2026       | October 31, 2029   |
+| 8.0     | October 2024   | October 31, 2029   |
+| 7.0     | August 2023    | August 31, 2027    |
+
+The CI runs the full test suite against each of these versions. We also keep testing against MongoDB 4.4 to check the legacy support, even though MongoDB itself no longer supports it.
 
 ## Features
 
