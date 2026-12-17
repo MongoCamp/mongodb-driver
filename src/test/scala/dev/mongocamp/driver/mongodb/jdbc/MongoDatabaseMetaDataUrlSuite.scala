@@ -1,7 +1,15 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
-  private def strip(url: String) = MongoDatabaseMetaData.withoutCredentials(url)
+  private def strip(url: String) = {
+    val r = MongoDatabaseMetaData.withoutCredentials(url)
+    // getURL output must be a valid connection string again (url-only: options that need credentials are not used here)
+    if (r != "mongodb://" && r != "mongodb+srv://") {
+      assert(new com.mongodb.ConnectionString(r).getHosts.size() > 0)
+      assertEquals(MongoDatabaseMetaData.withoutCredentials(r), r)
+    }
+    r
+  }
 
   // The Java driver (ConnectionString) rejects an unescaped / or @ in the password, so such URLs never reach getURL; if one does, nothing of it may be shown.
   test("urls with unescaped slash or at sign in the password show no credentials") {
@@ -47,7 +55,7 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
       "mongodb://u:p@h1:1,h2:2/db@x"            -> "mongodb://h1:1,h2:2/db@x",
       "mongodb://u:p@[::1]:27017/db@x"          -> "mongodb://[::1]:27017/db@x",
       "mongodb://u:p@[::1]/db@x"                -> "mongodb://[::1]/db@x",
-      "mongodb://u:p@h:1/db#a@b"                -> "mongodb://h:1/db#a@b",
+      "mongodb://u:p@h:1/db#a@b"                -> "mongodb://h:1/db%23a@b",
       "mongodb://u:p#q@h:1/db@x"                -> "mongodb://h:1/db@x",
       "mongodb://u:p@h:1/db@x?replicaSet=rs"    -> "mongodb://h:1/db@x?replicaSet=rs",
       "mongodb://u:p@host/db@x"                 -> "mongodb://host/db@x",
@@ -56,5 +64,15 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
       case (url, expected) =>
         assertEquals(strip(url), expected)
     }
+  }
+
+  test("unix socket host stays percent encoded") {
+    assertEquals(strip("mongodb://u:p@%2Ftmp%2Fmongodb-27017.sock/db"), "mongodb://%2Ftmp%2Fmongodb-27017.sock/db")
+  }
+
+  test("reserved characters in the database name stay encoded") {
+    val r = strip("mongodb://h/db%3Fw%3D1")
+    assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db?w=1")
+    assertEquals(new com.mongodb.ConnectionString(r).getHosts.size(), 1)
   }
 }
