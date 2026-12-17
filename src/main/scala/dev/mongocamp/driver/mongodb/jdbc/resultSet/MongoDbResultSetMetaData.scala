@@ -59,27 +59,41 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
     row
   }
 
-  override def getColumnCount: Int = document.size
+  private def isStarMarker(key: String): Boolean = key == "*" || key.endsWith(".*")
 
-  override def getColumnLabel(column: Int): String = {
-    val keys: Iterable[String] = if (keySet.nonEmpty) {
-      keySet.map(
-        s => {
-          var key = s
-          if (key.startsWith("(")) {
-            key = key.substring(1, key.length - 1)
-          }
-          if (key.endsWith("(")) {
-            key = key.substring(0, key.length - 1)
-          }
-          key
-        }
-      )
+  // the columns in select order: aliases and columns by label, `*` and `t.*` expand to the remaining fields of the rows
+  private lazy val columns: List[String] = {
+    if (keySet.isEmpty) {
+      document.keys.toList
     }
     else {
-      document.keys
+      val cleaned = keySet.map(
+        key => {
+          var label = key
+          if (label.startsWith("(")) {
+            label = label.substring(1, label.length - 1)
+          }
+          if (label.endsWith("(")) {
+            label = label.substring(0, label.length - 1)
+          }
+          label
+        }
+      )
+      val explicit = cleaned.filterNot(isStarMarker).toSet
+      val expanded = document.keys.filterNot(explicit.contains).toList
+      cleaned.flatMap(
+        key => if (isStarMarker(key)) expanded else List(key)
+      ).distinct
     }
-    keys.toList(column - 1)
+  }
+
+  override def getColumnCount: Int = columns.size
+
+  override def getColumnLabel(column: Int): String = {
+    if (column < 1 || column > columns.size) {
+      throw new SQLException("Column index out of range: " + column)
+    }
+    columns(column - 1)
   }
 
   override def getColumnName(column: Int): String = getColumnLabel(column)
@@ -109,7 +123,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
   override def getCatalogName(column: Int): String = collectionDao.name
 
   override def getColumnType(column: Int): Int = {
-    document(getColumnLabel(column)) match {
+    document.get(getColumnLabel(column)).orNull match {
       case _: BsonInt32   => java.sql.Types.INTEGER
       case _: BsonInt64   => java.sql.Types.BIGINT
       case _: BsonNumber  => java.sql.Types.DOUBLE
@@ -154,13 +168,5 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   override def isWrapperFor(iface: Class[_]): Boolean = false
 
-  def getColumnIndex(columnLabel: String): Int = {
-    val keys: List[String] = if (keySet.nonEmpty) {
-      keySet
-    }
-    else {
-      document.keys.toList
-    }
-    keys.indexOf(columnLabel) + 1
-  }
+  def getColumnIndex(columnLabel: String): Int = columns.indexOf(columnLabel) + 1
 }

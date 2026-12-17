@@ -65,6 +65,7 @@ class MongoSqlQueryHolder {
   private var callFunction: Option[String]                   = None
   private var keepOneDocument: Boolean                       = false
   private val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
+  private val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
   private var selectsAllColumns: Boolean                      = false
 
   def this(statement: net.sf.jsqlparser.statement.Statement) = {
@@ -254,7 +255,23 @@ class MongoSqlQueryHolder {
     }
   }
 
+  private def selectLabel(expression: String, qualifiers: List[String]): String =
+    qualifiers
+      .find(
+        q => expression.length > q.length + 1 && expression.regionMatches(true, 0, q + ".", 0, q.length + 1)
+      )
+      .map(
+        q => expression.substring(q.length + 1)
+      )
+      .getOrElse(expression)
+
   def getKeysFromSelect: List[String] = keysFromSelect.toList
+
+  /**
+    * The select list in order: the label of every column (the alias, otherwise the column name without its table qualifier) and the markers `*` and `alias.*`
+    * for the expanded columns. Used for the column labels of the JDBC ResultSetMetaData.
+    */
+  def getSelectColumns: List[String] = selectColumns.toList
 
   // a qualified or nested suffix match (e.g. `x._id`) is intentionally treated as the field itself;
   // `*` selects every field. An aliased expression (`_id AS docId`) is returned under its alias, so the source field is not kept.
@@ -450,6 +467,7 @@ class MongoSqlQueryHolder {
           }
         )
         var matchedJoinStatement: List[Expression] = List.empty
+        val joinNames                              = ArrayBuffer[String]()
         Option(plainSelect.getJoins)
           .map(_.asScala)
           .getOrElse(List.empty)
@@ -464,6 +482,7 @@ class MongoSqlQueryHolder {
                   lookupMap += "from" -> join.getRightItem.toString.replace(join.getRightItem.getAlias.toString, "")
                   lookupMap += "as"   -> join.getRightItem.getAlias.getName
               }
+              joinNames += lookupMap("as").toString
               val joinCollectionPrefix = s"${lookupMap("as")}."
 
               if (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) {
@@ -646,6 +665,62 @@ class MongoSqlQueryHolder {
         val hasAllColumns = selectItems.exists(
           i => isAllColumns(i)
         )
+        val baseTableName = sqlTable.getName.trim
+        val qualifiers    = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
+        val stripQualifier = maybeGroupByElement.isEmpty && maybeDistinct.isEmpty && !keepOneDocument
+        selectItems.foreach {
+          case se: SelectItem[Expression] =>
+            val expression = se.getExpression.toString
+            if (expression == "*" || expression.endsWith(".*")) {
+              selectColumns += expression
+            }
+            else {
+              selectColumns += Option(se.getAlias)
+                .map(_.getName)
+                .getOrElse(
+                  if (stripQualifier && se.getExpression.isInstanceOf[Column]) selectLabel(expression, qualifiers) else expression
+                )
+            }
+          case _ =>
+        }
+        val hasUnqualifiedStar = selectItems.exists(
+          i => i.toString.trim == "*"
+        )
+        def aliasFields: Map[String, Any] = selectItems
+          .collect {
+            case se: SelectItem[Expression] if se.getAlias != null && !isAllColumns(se) => se.getAlias.getName -> ("$" + se.getExpression.toString)
+          }
+          .toMap
+        // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
+        def expandTable(qualifier: String): Any = {
+          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(qualifier))
+          joined match {
+            case Some(name) => "$" + name
+            case None =>
+              if (qualifier.equalsIgnoreCase(baseTableName) && alias.isEmpty) {
+                if (joinNames.isEmpty) "$$ROOT"
+                else Map("$arrayToObject" -> Map("$filter" -> Map(
+                  "input" -> Map("$objectToArray" -> "$$ROOT"),
+                  "cond"  -> Map("$not" -> Map("$in" -> List("$$this.k", joinNames.toList)))
+                )))
+              }
+              else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
+          }
+        }
+        val onlyQualifiedStars = hasAllColumns && !hasUnqualifiedStar
+        if (onlyQualifiedStars) {
+          val parts = selectItems.map {
+            case se: SelectItem[Expression] =>
+              val expression = se.getExpression.toString
+              if (expression.endsWith(".*")) expandTable(expression.substring(0, expression.length - 2))
+              else {
+                val label = selectColumns(selectItems.indexOf(se))
+                Map(label -> ("$" + expression))
+              }
+            case _ => throw new IllegalArgumentException("not supported sql command type")
+          }
+          aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
+        }
         if (selectItems.nonEmpty && !hasAllColumns) {
           val addFields = selectItems.filter {
             case e: SelectItem[Expression] =>
@@ -695,7 +770,7 @@ class MongoSqlQueryHolder {
           )
 
         }
-        if (aliasList.nonEmpty) {
+        if (aliasList.nonEmpty && !onlyQualifiedStars) {
           aliasList += "$$ROOT"
           aggregatePipeline += Map(
             "$replaceWith" -> Map(
@@ -706,6 +781,9 @@ class MongoSqlQueryHolder {
                 .toList
             )
           )
+        }
+        if (hasUnqualifiedStar && aliasFields.nonEmpty) {
+          aggregatePipeline += Map("$addFields" -> aliasFields)
         }
         maybeDistinct.foreach {
           _ =>
