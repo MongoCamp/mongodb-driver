@@ -42,10 +42,7 @@ class JdbcPropertiesSuite extends BasePersonSuite {
     finally {
       connection.close()
     }
-    assertEquals(
-      MongoDatabaseMetaData.withoutCredentials("mongodb+srv://u:p@cluster0.example.com/db?authMechanismProperties=A:b"),
-      "mongodb+srv://cluster0.example.com/db"
-    )
+    assertEquals(MongoDatabaseMetaData.withoutCredentials("mongodb+srv://u:p@h/db?authMechanismProperties=A:b"), "mongodb+srv://h/db")
   }
 
   test("getURL falls back to the scheme for an unparsable SRV url") {

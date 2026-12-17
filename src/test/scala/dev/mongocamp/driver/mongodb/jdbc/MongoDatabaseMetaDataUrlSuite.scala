@@ -1,11 +1,13 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
+  private val noDns: com.mongodb.spi.dns.DnsClient = (_, _) => java.util.Collections.emptyList[String]()
+
   private def strip(url: String) = {
     val r = MongoDatabaseMetaData.withoutCredentials(url)
     // getURL output must be a valid connection string again (url-only: options that need credentials are not used here)
     if (r != "mongodb://" && r != "mongodb+srv://") {
-      assert(new com.mongodb.ConnectionString(r).getHosts.size() > 0)
+      assert(new com.mongodb.ConnectionString(r, noDns).getHosts.size() > 0)
       assertEquals(MongoDatabaseMetaData.withoutCredentials(r), r)
     }
     r
@@ -72,20 +74,20 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
 
   test("reserved characters in the database name stay encoded") {
     val r = strip("mongodb://h/db%3Fw%3D1")
-    assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db?w=1")
-    assertEquals(new com.mongodb.ConnectionString(r).getHosts.size(), 1)
+    assertEquals(new com.mongodb.ConnectionString(r, noDns).getDatabase, "db?w=1")
+    assertEquals(new com.mongodb.ConnectionString(r, noDns).getHosts.size(), 1)
   }
 
   test("plus in the database and collection name stays encoded") {
     val r = strip("mongodb://h/db%2Bx.coll%2By")
-    assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db+x")
-    assertEquals(new com.mongodb.ConnectionString(r).getCollection, "coll+y")
+    assertEquals(new com.mongodb.ConnectionString(r, noDns).getDatabase, "db+x")
+    assertEquals(new com.mongodb.ConnectionString(r, noDns).getCollection, "coll+y")
   }
 
   test("space in the collection name stays encoded and the url is a valid URI") {
     val r = strip("mongodb://h/db.coll%20y")
-    assertEquals(new com.mongodb.ConnectionString(r).getDatabase, "db")
-    assertEquals(new com.mongodb.ConnectionString(r).getCollection, "coll y")
+    assertEquals(new com.mongodb.ConnectionString(r, noDns).getDatabase, "db")
+    assertEquals(new com.mongodb.ConnectionString(r, noDns).getCollection, "coll y")
     assert(!r.contains(" "), r)
     new java.net.URI(r)
   }

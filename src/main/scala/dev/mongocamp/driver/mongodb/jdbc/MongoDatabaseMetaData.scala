@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import com.mongodb.ConnectionString
+import com.mongodb.spi.dns.DnsClient
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.database.MongoIndex
@@ -766,11 +767,15 @@ object MongoDatabaseMetaData {
 
   /**
     * Rebuilds the connection URL from the parsed [[com.mongodb.ConnectionString]] (scheme, hosts, database) and the query options without credential bearing options
-    * (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. If the URL cannot be parsed only the scheme is returned.
+    * (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. The URL is parsed with a no-op DNS client, so getURL never performs a DNS lookup. If the URL cannot be parsed only the scheme is returned.
     */
+  private object NoDnsClient extends DnsClient {
+    override def getResourceRecordData(name: String, recordType: String): java.util.List[String] = java.util.Collections.emptyList[String]()
+  }
+
   private[jdbc] def withoutCredentials(url: String): String = {
     val scheme = if (url != null && url.startsWith("mongodb+srv://")) "mongodb+srv://" else "mongodb://"
-    Try(new ConnectionString(url)).toOption match {
+    Try(new ConnectionString(url, NoDnsClient)).toOption match {
       case None => scheme
       case Some(parsed) =>
         val database = Option(parsed.getDatabase)
