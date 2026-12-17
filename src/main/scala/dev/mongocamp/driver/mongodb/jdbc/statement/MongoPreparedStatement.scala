@@ -42,6 +42,7 @@ import java.util.UUID
 import org.joda.time.DateTime
 import org.joda.time.ReadableInstant
 import scala.collection.mutable
+import scala.jdk.CollectionConverters._
 import scala.util.Try
 
 case class MongoPreparedStatement(connection: MongoJdbcConnection) extends CallableStatement with MongoJdbcCloseable with LazyLogging {
@@ -275,6 +276,10 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
         parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
       case a: Iterable[Any] =>
         parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
+      case c: java.util.Collection[_] =>
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(c.asScala.toList.asInstanceOf[Iterable[Any]])))
+      case a: Array[_] =>
+        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a.toList.asInstanceOf[Iterable[Any]])))
       case n @ (_: Number | _: Boolean) =>
         parameters.put(parameterIndex, n.toString)
       case other =>
