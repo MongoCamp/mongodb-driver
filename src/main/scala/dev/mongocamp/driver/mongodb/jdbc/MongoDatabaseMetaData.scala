@@ -38,11 +38,19 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     }
 
   /** Wraps failures of the underlying MongoDB calls (server selection, timeouts, ...) in a SQLException. */
-  private def sqlErrors[A](body: => A): A =
+  private def sqlErrors[A](body: => A): A = {
+    checkConnectionOpen()
     try body
     catch {
       case e: SQLException => throw e
       case e: Exception    => throw new SQLException(e.getMessage, e)
+    }
+  }
+
+  /** Metadata of a closed connection must not run: the provider would otherwise create a new, never closed client. */
+  private def checkConnectionOpen(): Unit =
+    if (connection.isClosed) {
+      throw new SQLException("Closed MongoJdbcConnection")
     }
 
   override def allProceduresAreCallable() = false
@@ -68,6 +76,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def getDatabaseProductName: String = DatabaseNameKey
 
   override def getDatabaseProductVersion: String = {
+    checkConnectionOpen()
     connection.getDatabaseProvider
       .runCommand(Document("buildInfo" -> 1))
       .map(

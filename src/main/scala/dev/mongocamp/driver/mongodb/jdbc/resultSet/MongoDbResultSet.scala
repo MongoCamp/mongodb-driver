@@ -43,6 +43,18 @@ import scala.util.Try
 class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String] = List.empty)
     extends ResultSet
     with MongoJdbcCloseable {
+  /** Set by the statement that created the result set: a result set of a closed connection is closed as well. */
+  @volatile private[jdbc] var connectionClosed: () => Boolean = () => false
+
+  override protected def checkClosed(): Unit = {
+    super.checkClosed()
+    if (connectionClosed()) {
+      throw new SQLException("Closed MongoJdbcConnection")
+    }
+  }
+
+  override def isClosed: Boolean = super.isClosed || connectionClosed()
+
   private var currentRow: Document = _
   private var index: Int           = 0
 
