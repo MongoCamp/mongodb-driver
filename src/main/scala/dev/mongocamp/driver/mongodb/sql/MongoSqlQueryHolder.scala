@@ -417,7 +417,7 @@ class MongoSqlQueryHolder {
               case se: SelectItem[Expression] =>
                 val expressionName = se.getExpression.toString
                 val keyFromSelect  = Option(se.getAlias).map(_.getName).getOrElse(expressionName)
-                if (keyFromSelect != "*") {
+                if (keyFromSelect != "*" && !keyFromSelect.endsWith(".*")) {
                   keysFromSelect += keyFromSelect
                 }
                 if (expressionName == "*" || expressionName.endsWith(".*")) {
@@ -639,8 +639,9 @@ class MongoSqlQueryHolder {
             parseWhere(having, filterQuery, matchedJoinStatement)
             aggregatePipeline += Map("$match" -> filterQuery)
         }
+        def isAllColumns(item: Any): Boolean = item.toString.equalsIgnoreCase("*") || item.toString.endsWith(".*")
         val hasAllColumns = selectItems.exists(
-          i => i.toString.equalsIgnoreCase("*")
+          i => isAllColumns(i)
         )
         if (selectItems.nonEmpty && !hasAllColumns) {
           val addFields = selectItems.filter {
@@ -665,7 +666,7 @@ class MongoSqlQueryHolder {
           aggregatePipeline += Map(
             "$project" -> selectItems
               .filterNot(
-                s => s.toString.equalsIgnoreCase("*")
+                s => isAllColumns(s)
               )
               .map {
                 case e: SelectItem[Expression] =>
