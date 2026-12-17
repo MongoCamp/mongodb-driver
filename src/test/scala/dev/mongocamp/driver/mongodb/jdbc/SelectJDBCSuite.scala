@@ -686,12 +686,41 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("HAVING without GROUP BY over an empty input follows the MongoDB NULL semantics of WHERE") {
+    val dao = TestDatabase.provider.dao(emptyAggregates)
+    dao.drop().result()
+    try {
+      def rows(having: String): Int =
+        countRows(connection.createStatement().executeQuery(s"select count(*) as cnt, max(age) as m from $emptyAggregates having $having"))
+      // SQL would drop the group (NULL <> 5 is unknown), the $match of MongoDB keeps it: pinned, see migration-4.0.md
+      assertEquals(rows("max(age) <> 5"), 1)
+      assertEquals(rows("max(age) = 5"), 0)
+    }
+    finally dao.drop().result()
+  }
+
+  test("HAVING without GROUP BY over an empty input with DISTINCT aggregates") {
+    val dao = TestDatabase.provider.dao(emptyAggregates)
+    dao.drop().result()
+    try {
+      def rows(having: String): Int =
+        countRows(connection.createStatement().executeQuery(s"select count(distinct age) as c, sum(distinct age) as s from $emptyAggregates having $having"))
+      assertEquals(rows("count(distinct age) = 0"), 1)
+      assertEquals(rows("count(distinct age) > 0"), 0)
+      assertEquals(rows("sum(distinct age) is null"), 1)
+      assertEquals(rows("sum(distinct age) > 0"), 0)
+    }
+    finally dao.drop().result()
+  }
+
   test("ORDER BY and HAVING expressions that are no group key or aggregate are rejected with GROUP BY") {
     List(
       "select age, count(*) as cnt from people group by age order by age + 1",
       "select age, count(*) as cnt from people group by age order by sum(age) + 1",
       "select age, count(*) as cnt from people group by age order by case when age > 1 then 1 else 2 end",
-      "select age, count(*) as cnt from people group by age having sum(age) + 1 > 3"
+      "select age, count(*) as cnt from people group by age having sum(age) + 1 > 3",
+      "select age, count(*) as cnt from people group by age order by name",
+      "select age, count(*) as cnt from people group by age having name = 'x'"
     ).foreach {
       sql =>
         val error = intercept[java.sql.SQLException](connection.createStatement().executeQuery(sql))
@@ -825,6 +854,23 @@ class SelectJDBCSuite extends BaseJdbcSuite {
       assert(!stored.contains("address.city"), stored.toString)
     }
     finally dao.drop().result()
+  }
+
+  test("the ORDER BY of an aggregate query without GROUP BY is ignored") {
+    List("select count(*) as cnt from people order by id, cnt", "select count(*) as cnt from people order by lower(name)").foreach {
+      sql =>
+        val rs = connection.createStatement().executeQuery(sql)
+        assert(rs.next(), sql)
+        assert(!rs.next(), sql)
+    }
+  }
+
+  test("a plain column that is no group key in HAVING without GROUP BY is a SQLException") {
+    List("select count(*) from people having name = 'x'", "select distinct age from people having name = 'x'").foreach {
+      sql =>
+        val e = intercept[java.sql.SQLException](connection.createStatement().executeQuery(sql))
+        assert(e.getCause.isInstanceOf[IllegalArgumentException], sql)
+    }
   }
 
 }
