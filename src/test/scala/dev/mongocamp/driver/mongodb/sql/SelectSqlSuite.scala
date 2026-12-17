@@ -956,7 +956,18 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("HAVING with ORDER BY on an aggregate query without GROUP BY runs") {
-    assertEquals(rows("select count(*) as c from people having count(*) > 0 order by id").size, 1)
+    val sql = "select count(*) as c from people having count(*) > 0 order by id"
+    assertEquals(rows(sql).size, 1)
+    assert(!pipelineOf(sql).exists(_.keys.exists(_ == "$sort")), sql)
+    assert(pipelineOf(sql).exists(_.keys.exists(_ == "$facet")), sql)
+  }
+
+  test("ORDER BY a plain column of a DISTINCT aggregate query is rejected") {
+    intercept[IllegalArgumentException](MongoSqlQueryHolder("select distinct count(*) as c from people order by name"))
+  }
+
+  test("a non-aggregate function in HAVING of an aggregate query without GROUP BY is rejected") {
+    intercept[IllegalArgumentException](MongoSqlQueryHolder("select count(*) from people having lower(name) = 'x'"))
   }
 
   test("a plain column that is no group key is rejected in HAVING of an aggregate query without GROUP BY") {
