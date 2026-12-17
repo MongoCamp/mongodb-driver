@@ -9,7 +9,7 @@ import java.sql.Types
 
 class ExploreJdbcSuite extends BaseJdbcSuite {
 
-  val schemaPattern: String = "mongocamp-unit-test$"
+  val schemaPattern: String = "mongocamp-unit-test"
 
   test("Jdbc Connection should get table names") {
     val tableNames       = connection.getMetaData.getTables("%", schemaPattern, "", Array.empty)
