@@ -7,6 +7,8 @@ import dev.mongocamp.driver.mongodb._
 import munit.FunSuite
 import scala.jdk.CollectionConverters._
 import org.mongodb.scala.documentToUntypedDocument
+import org.mongodb.scala.bson.BsonInt32
+import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.Updates.set
 
@@ -74,6 +76,51 @@ class SyncSuite extends FunSuite {
     assertEquals(TestSync.mongoSyncer.target.dao(name).find(equal("_id", id)).resultList().head.getString("string"), "Changed")
     assertEquals(TestSync.targetCount(name), CountSmall.toLong)
     TestSync.resetCollection(name)
+  }
+
+  private val CustomIdCollection = "sync-test-custom-id"
+
+  private def customIdDoc(idValue: org.mongodb.scala.bson.BsonValue, value: String) =
+    org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "customId" -> idValue, "value" -> org.mongodb.scala.bson.BsonString(value))
+
+  test("custom idColumnName replaces documents whose _id differs between source and target") {
+    TestSync.resetCollection(CustomIdCollection)
+    try {
+      val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.SourceToTarget, idColumnName = "customId")
+      TestSync.mongoSyncer.source.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("c1"), "v1"), customIdDoc(BsonString("c2"), "v2"))).result()
+      // counterpart with the same id column value but another _id
+      TestSync.mongoSyncer.target.collection(CustomIdCollection).insertOne(customIdDoc(BsonString("c1"), "old")).result()
+      val first = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
+      assertEquals(first.exception, None)
+      assert(first.acknowleged)
+      assertEquals(TestSync.targetCount(CustomIdCollection), 2L)
+      def targetValue(id: String) = TestSync.mongoSyncer.target.dao(CustomIdCollection).find(equal("customId", id)).resultList().head.getString("value")
+      assertEquals(targetValue("c1"), "v1")
+      assertEquals(targetValue("c2"), "v2")
+      TestSync.mongoSyncer.source.collection(CustomIdCollection).updateOne(equal("customId", "c1"), set("value", "changed")).result()
+      val second = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
+      assertEquals(second.exception, None)
+      assert(second.acknowleged)
+      assertEquals(TestSync.targetCount(CustomIdCollection), 2L)
+      assertEquals(targetValue("c1"), "changed")
+      assertEquals(targetValue("c2"), "v2")
+    }
+    finally TestSync.resetCollection(CustomIdCollection)
+  }
+
+  test("id column with String and Int values syncs without exception") {
+    TestSync.resetCollection(CustomIdCollection)
+    try {
+      val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.SourceToTarget, idColumnName = "customId")
+      TestSync.mongoSyncer.source.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("s1"), "a"), customIdDoc(BsonInt32(7), "b"))).result()
+      val result = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
+      assertEquals(result.exception, None)
+      assertEquals(result.synced, 2)
+      assertEquals(TestSync.targetCount(CustomIdCollection), 2L)
+      assertEquals(TestSync.mongoSyncer.target.dao(CustomIdCollection).find(equal("customId", 7)).resultList().head.getString("value"), "b")
+      assertEquals(operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head.synced, 0)
+    }
+    finally TestSync.resetCollection(CustomIdCollection)
   }
 
   // characterization test: already passes before the fix

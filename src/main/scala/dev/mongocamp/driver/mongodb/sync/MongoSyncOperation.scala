@@ -7,7 +7,7 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.sync.SyncDirection.SyncDirection
 import dev.mongocamp.driver.mongodb.sync.SyncStrategy.SyncStrategy
 import java.util.Date
-import org.mongodb.scala.bson.ObjectId
+import org.mongodb.scala.bson.BsonValue
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.ReplaceOneModel
@@ -57,10 +57,14 @@ case class MongoSyncOperation(
 
   private[sync] def maxWaitDuration: Duration = Duration(MongoSyncOperation.MaxWait, SECONDS)
 
+  // with a custom id column the documents are matched by that column, so the counterpart's own _id must not make equal documents differ
+  private def comparable(documents: Seq[Document]): Seq[Document] =
+    if (DatabaseProvider.ObjectIdKey == idColumnName) documents else documents.map(_ - DatabaseProvider.ObjectIdKey)
+
   def excecute(source: DatabaseProvider, target: DatabaseProvider): List[MongoSyncResult] =
     try {
-      val sourceInfos: Seq[Document] = source.dao(collectionName).find().results(MongoSyncOperation.MaxWait)
-      val targetInfos: Seq[Document] = target.dao(collectionName).find().results(MongoSyncOperation.MaxWait)
+      val sourceInfos: Seq[Document] = comparable(source.dao(collectionName).find().results(MongoSyncOperation.MaxWait))
+      val targetInfos: Seq[Document] = comparable(target.dao(collectionName).find().results(MongoSyncOperation.MaxWait))
 
       if (SyncDirection.SourceToTarget == syncDirection) {
         val diff = sourceInfos.diff(targetInfos)
@@ -100,12 +104,24 @@ case class MongoSyncOperation(
     if (documentsToSync.nonEmpty) {
       documentsToSync.grouped(batchSize).foreach {
         batch =>
-          val idSet: Set[ObjectId] = batch.map(doc => doc.getObjectId(idColumnName)).toSet
+          val idSet: Set[BsonValue] = batch
+            .map(
+              doc =>
+                doc.get(idColumnName) match {
+                  case Some(value) => value
+                  case None        => throw new IllegalArgumentException(s"document has no value in id column '$idColumnName'")
+                }
+            )
+            .toSet
           batchListener(idSet.size)
           val filtered: Seq[Document] = left.dao(collectionName).find(valueFilter(idColumnName, idSet)).results(maxWait)
           val requests: List[WriteModel[Document]] = filtered
             .map(
-              doc => ReplaceOneModel(equal(idColumnName, doc(idColumnName)), doc, ReplaceOptions().upsert(true)): WriteModel[Document]
+              doc => {
+                // the _id of an existing counterpart is immutable: with a custom id column it stays untouched
+                val replacement = if (DatabaseProvider.ObjectIdKey == idColumnName) doc else doc - DatabaseProvider.ObjectIdKey
+                ReplaceOneModel(equal(idColumnName, doc(idColumnName)), replacement, ReplaceOptions().upsert(true)): WriteModel[Document]
+              }
             )
             .toList
           if (requests.nonEmpty) {

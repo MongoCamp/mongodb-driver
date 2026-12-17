@@ -87,5 +87,5 @@ Example `application.conf`:
 
 * After a sync the fields `_lastSync` and `_lastUpdate` (see configuration) are set in both collections when documents were synced.
 * The comparison loads the documents of both collections into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
-* The id column must contain `ObjectId` values. The default `idColumnName` is `_id`.
-* With a custom `idColumnName`, a document whose `_id` differs from the `_id` of the counterpart with the same id value fails with MongoDB's immutable `_id` error, because the counterpart is replaced including its `_id`.
+* The id column can hold values of any BSON type (`ObjectId`, `String`, numbers, ...), the default `idColumnName` is `_id`. A document without a value in the id column fails the sync.
+* With a custom `idColumnName`, documents are matched by that column and the counterpart keeps its own `_id`: the `_id` of the transferred document is not written, because it is immutable in MongoDB. A new document in the target gets a new `_id`, and the `_id` is ignored when comparing the documents.
