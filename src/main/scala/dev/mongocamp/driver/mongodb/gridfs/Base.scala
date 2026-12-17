@@ -22,7 +22,7 @@ import scala.concurrent.Await
 object Base {
   val DefaultChunkSize: Int = 1024 * 256
 
-  /** Wait time of the download overloads without `maxWait`: unlimited, as before 3.4.0. */
+  /** Wait time of the download overloads without `maxWait`: unlimited, as in 3.3.7. */
   private[mongodb] val DownloadDefaultMaxWait: Duration = Duration.Inf
 }
 

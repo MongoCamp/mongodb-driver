@@ -16,13 +16,13 @@ trait ObservableIncludes extends ConfigHelper {
   lazy val DefaultMaxWaitDuration: FiniteDuration = durationConfig("dev.mongocamp.mongodb.operation", "maxWait", FiniteDuration(10, TimeUnit.SECONDS))
 
   implicit class GenericObservable[C](val observable: Observable[C]) extends ImplicitObservable[C] {
-    @deprecated("debugString is unused and will be removed", "3.4.0")
+    @deprecated("debugString is unused and will be removed", "4.0.0")
     override val debugString: C => String = doc => doc.toString
   }
 
   trait ImplicitObservable[C] extends LazyLogging {
     val observable: Observable[C]
-    @deprecated("debugString is unused and will be removed", "3.4.0")
+    @deprecated("debugString is unused and will be removed", "4.0.0")
     val debugString: C => String
 
     def asFuture(): Future[Seq[C]] = observable.toFuture()

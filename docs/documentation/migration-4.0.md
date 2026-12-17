@@ -1,6 +1,6 @@
-# Migration to 3.4
+# Migration to 4.0
 
-This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by area. Each item says what changed and what to do. The text describes the final behaviour of 3.4.0.
+This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by area. Each item says what changed and what to do. The text describes the final behaviour of 4.0.0.
 
 ## Overview
 
@@ -98,7 +98,7 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 
 ### Deprecations
 
-* `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 3.4.0 and will be removed in a later version. It still works.
+* `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 4.0.0 and will be removed in a later version. It still works.
 
 ## SQL and JDBC
 
@@ -166,7 +166,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 
 ## Dependency changes
 
-| Dependency | 3.3.7 | 3.4.0 |
+| Dependency | 3.3.7 | 4.0.0 |
 |---|---|---|
 | Caffeine | not used | 3.3.1 (new, bounded relation cache) |
 | scala-logging | 3.9.6 | 4.0.0 (major) |
