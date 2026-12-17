@@ -9,7 +9,7 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * The JDBC driver and the SQL layer are stricter and closer to the JDBC specification (see [SQL and JDBC](#sql-and-jdbc)).
 * Relationship caching is opt-in.
 * Dependencies changed, see [Dependency changes](#dependency-changes).
-* Items marked **Breaking** change the result of code that ran without error on 3.3.7. Everything else repairs results that were wrong or failed on 3.3.7.
+* Every item under *Breaking changes by area*, *Connection and statements*, *ResultSet* and *DatabaseMetaData* can change the behaviour of code that worked on 3.3.7. In the two *SQL* sections, items marked **Breaking** change the result of queries that ran without error on 3.3.7; the unmarked SQL items repair queries that failed or returned wrong results on 3.3.7.
 
 ## Breaking changes by area
 
@@ -88,9 +88,9 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * `downloadFileResult` and `downloadStreamResult` throw stream errors (for example an unknown file id) instead of returning `-1`, and a failing `OutputStream` throws as well. Catch the exception instead of checking for `-1`.
 * **Waiting:** the overloads without `maxWait` wait without a limit, exactly like 3.3.7 (they do not time out after 10 seconds). The overloads with `maxWait` bound the wait: on timeout they throw `TimeoutException`, cancel the download and close the `OutputStream` or file, which then holds an incomplete download. An interrupted wait also cancels the download and closes the output. Cancelling does not close the output during a running write.
 * `streamObserverResult` is `private[mongodb]` (3.3.7: `protected`). Subclasses outside the package use `downloadFileResult`, `downloadStreamResult` or `observer.done`.
-* `GridFSStreamObservable`: can be subscribed more than once (the lazy variant opens a fresh stream, the eager variant signals `onError` to the second subscriber), opens its stream lazily, honours `request(n)`, closes the stream exactly once and closes a caller-supplied stream when cancelled early. `isPublishing` is `true` while a subscription is active and `false` again after completion, so it is not a completed flag. `bufferSize` must be greater than 0 (3.3.7 looped forever for `bufferSize <= 0`, now `IllegalArgumentException`). `subscribe` no longer rethrows an exception of the subscriber's `onSubscribe`, it logs it and cancels the subscription. An exception of `Subscription.unsubscribe` never escapes `onNext` or `cancel`.
+* `GridFSStreamObservable`: can be subscribed more than once (the lazy variant opens a fresh stream, the eager variant signals `onError` to the second subscriber), opens its stream lazily, honours `request(n)`, closes the stream exactly once and closes a caller-supplied stream when cancelled early. `isPublishing` is `true` while a subscription is active and `false` again after completion, so it is not a completed flag. `bufferSize` must be greater than 0 (3.3.7 looped forever for `bufferSize <= 0`, now `IllegalArgumentException`). `subscribe` no longer rethrows an exception of the subscriber's `onSubscribe`, it logs it and cancels the subscription.
 * `find(..., limit)` honours the limit. The default chunk size is 256 KiB (3.3.7: 301 KiB because of a typo). A non-positive `chunkSizeBytes` throws `IllegalArgumentException` immediately, before an `Observable` is returned; this check applies to `insertOne` (with a stream) and `uploadFile` only.
-* A download cancelled because a write failed unsubscribes after the first failing write instead of reading the remaining requested chunks. The download still fails with the write error.
+* A download cancelled because a write failed unsubscribes after the first failing write instead of reading the remaining requested chunks. The download still fails with the write error. An exception of `Subscription.unsubscribe` never escapes `onNext` or `cancel` of the download observer.
 
 ### Local server
 
@@ -98,27 +98,27 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 
 ### Deprecations
 
-* `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 3.3.6. Nothing is removed.
+* `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 3.4.0 and will be removed in a later version. It still works.
 
 ## SQL and JDBC
 
 ### SQL (also used by the JDBC driver)
 
-* `LIKE` patterns are anchored: `LIKE 'abc'` no longer matches `xabcx`, use `'%abc%'`. `%` and `_` are wildcards, regex metacharacters are literal, and values with line breaks match.
-* `LIKE ... ESCAPE` is honoured (3.3.7 ignored it, so the escape character was matched literally; double it to match it literally). An escape character followed by anything other than `%`, `_` or the escape character, or at the end of the pattern, throws. A single quote is accepted as escape character.
-* String literals `'null'` and `'NULL'` are text and no longer BSON `null` (use `IS NULL` or `setNull`). Doubled quotes in a literal are unescaped (`'O''Neil'` becomes `O'Neil`). Lexer errors in the SQL text are reported as `SQLException` through JDBC.
-* **Breaking:** `LIKE ... ESCAPE 'c'` is honoured, see above. An `ESCAPE` that is not a single character string literal throws `IllegalArgumentException`.
+* **Breaking:** `LIKE` patterns are anchored: `LIKE 'abc'` no longer matches `xabcx`, use `'%abc%'`. `%` and `_` are wildcards, regex metacharacters are literal, and values with line breaks match.
+* **Breaking:** `LIKE ... ESCAPE` is honoured (3.3.7 ignored it, so the escape character was matched literally; double it to match it literally). An escape character followed by anything other than `%`, `_` or the escape character, or at the end of the pattern, throws. A single quote is accepted as escape character. An `ESCAPE` that is not a single character string literal throws (`IllegalArgumentException` from `MongoSqlQueryHolder`, `SQLException` through JDBC).
+* **Breaking:** string literals `'null'` and `'NULL'` are text and no longer BSON `null` (use `IS NULL` or `setNull`). Doubled quotes in a literal are unescaped (`'O''Neil'` becomes `O'Neil`). Lexer errors in the SQL text are reported as `SQLException` through JDBC.
 * `MongoSqlQueryHolder` reports lexer errors in the SQL text as `SQLException` instead of the parser's `TokenMgrException`.
 
 ### SQL: column names, select lists and joins
 
 The column rule itself (which table an unqualified or qualified name belongs to, nested fields, comma joins, value comparison) is described under [Column names](sql/index.md#column-names) and is not repeated here. What changed against 3.3.7:
 
-* **Breaking:** one column rule applies in the select list, `ON`, `WHERE`, `GROUP BY`, aggregate arguments, `HAVING` and `ORDER BY`. A table name used as qualifier after the table got an alias (`FROM people p ... people.age`, `JOIN orders o ... orders.total`) is rejected with "unknown table or alias" in every clause (3.3.7 returned `NULL` or no rows). Use the alias.
+* **Breaking:** one column rule applies in the select list, `ON`, `WHERE`, `GROUP BY`, aggregate arguments, `HAVING` and `ORDER BY`. A table name used as qualifier after the table got an alias (`FROM people p ... people.age`, `JOIN orders o ... orders.total`) is rejected in every clause (`unknown table or alias`; in `ON` the name of a joined table gives the generic join error). 3.3.7 returned `NULL` or no rows. Use the alias.
+* **Breaking:** on an unaliased table a dotted name whose first part is the table name is read as a column of that table (`FROM people ... people.x` reads `x`); 3.3.7 read the nested field `people.x`. Use another path or an alias.
 * Unqualified columns on an aliased table or in a join now work in `WHERE`, `ORDER BY`, `GROUP BY`, aggregate arguments and `HAVING` (3.3.7: no rows, no ordering, one `NULL` group or a sum of 0). `WHERE people.age` on an unaliased table works. An unaliased base table of a join is addressed by its table name in `ON`, `WHERE` and the select list (3.3.7: no rows or `NullPointerException`).
 * **Breaking:** `table.*` expands to the fields of that table only (`_id` included), also in a join. 3.3.7 had no `.*` handling: the row contained none of the table's fields and the column `p.*` was `NULL`. An unknown qualifier (`x.*`) throws.
-* `*` expands every table of the `FROM` clause in order, a later table wins when names clash, and the nested alias documents (`p`, `o`) are no longer columns.
-* Aliases next to `*` or `table.*` are applied (3.3.7 ignored them next to a bare `*`). The select list is evaluated in order, a later item wins, and an alias that collides with an expanded field replaces it (one column, at the position of the star). Expressions, and dotted columns without alias, next to `*` are rejected.
+* **Breaking:** `*` expands every table of the `FROM` clause in order, a later table wins when names clash, and the nested alias documents (`p`, `o`) are no longer columns.
+* **Breaking:** aliases next to `*` or `table.*` are applied (3.3.7 ignored them next to a bare `*`). The select list is evaluated in order, a later item wins, and an alias that collides with an expanded field replaces it (one column, at the position of the star). Expressions, and dotted columns without alias, next to `*` are rejected.
 * **Breaking:** a qualified column is labelled with the plain column name: `SELECT p.name` returns the column `name` (3.3.7: label `p.name` with value `NULL`). Nested paths such as `address.city` keep the path as label. Read the columns by the new labels.
 * **Breaking:** two columns with the same label (`SELECT p.name, o.name`) are rejected with "ambiguous column, use an alias". `p.name, name` and `p.name, p.name` are one column.
 * `GROUP BY p.age` and `GROUP BY people.age` work and are labelled `age` (3.3.7: server error 16412). `GROUP BY p.age, o.age` keeps both keys, `GROUP BY address.city` and `sum(p.age)` work, and `GROUP BY _id` works.
@@ -144,7 +144,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 
 ### ResultSet
 
-* `SELECT *` and `table.*` keep the `_id` column (3.3.7 dropped it unless the SQL text contained `_id`; see also the select list rules above). Code that relies on the column count or position of `SELECT *` results must be adjusted. For an explicit select list `_id` is kept only when it is selected.
+* `SELECT *` keeps the `_id` column (3.3.7 dropped it unless the SQL text contained `_id`); `table.*` includes `_id` (see the select list rules above). Code that relies on the column count or position of `SELECT *` results must be adjusted. For an explicit select list `_id` is kept only when it is selected.
 * Every label getter throws `SQLException` for a column that is not part of the result (3.3.7 returned `null`, `0` or `false` for some). `getString` returns `null` instead of `""` for a field that is missing in the current row. `getBigDecimal` and `getBytes` return `null` for a missing value, and `wasNull()` works. `findColumn` throws instead of returning `0`. Check labels, use `wasNull()` where `null` and `0` must be told apart.
 * `getCharacterStream`, `getAsciiStream`, `getNString` and `getClob` read the value as text (3.3.7: `null` streams, or `SQLFeatureNotSupportedException`). `getBlob`, `getURL` and `getObject(label, Class)` return `null` for a null value.
 
