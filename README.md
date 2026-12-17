@@ -157,6 +157,18 @@ docker run -d --publish 27017:27017 --name mongodb  mongocamp/mongodb:latest;
 sbt +testFull
 ```
 
+The tests run against `localhost:27017` by default. Environment variables override this:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MONGODB_TEST_HOST` | `localhost` | host of the MongoDB server under test |
+| `MONGODB_TEST_PORT` | `27017` | port of the MongoDB server under test |
+| `MONGODB_VERSION` | unset | expected server version (`4.4`, `8.3` or `8.0.4`); if set, the tests assert that the JDBC server version getters report it, otherwise they compare with the server's `buildInfo`. The CI matrix sets it. |
+
+```shell
+MONGODB_TEST_PORT=27018 MONGODB_VERSION=4.4 sbt +testFull
+```
+
 ## Supporters
 
 JetBrains is supporting this open source project with:
