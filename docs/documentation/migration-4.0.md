@@ -166,6 +166,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 * **Breaking:** `getDatabaseMajorVersion` and `getDatabaseMinorVersion` return the version of the MongoDB server (from `buildInfo`, for example 8 and 2), consistent with `getDatabaseProductVersion`. 3.3.7 returned the version of this library; use `getDriverMajorVersion` and `getDriverMinorVersion` for it.
 * `getColumns` returns the standard columns `IS_GENERATEDCOLUMN` and `SCOPE_CATALOG` (misspelled `SCOPE_CATLOG` is kept as an alias).
 * The result sets of `getColumns`, `getPrimaryKeys`, `getTypeInfo` and `getIndexInfo` list their columns in the order of the JDBC specification (the legacy `SCOPE_CATLOG` of `getColumns` comes last). 3.3.7 built the rows from Scala maps, so the column order was the hash order and `getColumnLabel(i)` / `getObject(i)` returned other columns than the JDBC javadoc names. Code that reads by label is not affected, code that reads by index must be adjusted.
+* **Breaking:** `getTypeInfo` returns `PRECISION` as an integer (3.3.7: the strings `"800"` and `"16777216"`), and `ORDINAL_POSITION` of `getColumns` and `getIndexInfo` starts at 1 as the JDBC javadoc requires (3.3.7: 0). Code that read `getString("PRECISION")` still works; code that expects a 0 based position must add 1 less.
 
 ## Dependency changes
 
