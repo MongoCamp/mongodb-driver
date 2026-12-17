@@ -72,6 +72,44 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getString("date"), null)
   }
 
+  private val nullAwareGetters: List[(String, String, ResultSet => String => Any, Any)] = List(
+    ("getString", "name", rs => rs.getString, null),
+    ("getBoolean", "active", rs => rs.getBoolean, false),
+    ("getByte", "id", rs => rs.getByte, 0.toByte),
+    ("getShort", "id", rs => rs.getShort, 0.toShort),
+    ("getInt", "id", rs => rs.getInt, 0),
+    ("getLong", "id", rs => rs.getLong, 0L),
+    ("getFloat", "id", rs => rs.getFloat, 0f),
+    ("getDouble", "id", rs => rs.getDouble, 0d),
+    ("getBigDecimal", "id", rs => rs.getBigDecimal, null),
+    ("getDate", "date", rs => rs.getDate, null),
+    ("getTime", "date", rs => rs.getTime, null),
+    ("getTimestamp", "date", rs => rs.getTimestamp, null),
+    ("getBytes", "id", rs => rs.getBytes, null)
+  )
+
+  nullAwareGetters.foreach {
+    case (name, presentColumn, getter, missingDefault) =>
+      test(s"$name by label: unknown label throws, missing value sets wasNull, present value clears it") {
+        val resultSet = initializeResultSet()
+        resultSet.next()
+        intercept[SQLException](getter(resultSet)("does_not_exist"))
+        getter(resultSet)(presentColumn)
+        assert(!resultSet.wasNull(), "wasNull after a present value")
+        resultSet.next()
+        // the second document has no `date`, and `name`/`active`/`id` are present in it
+        val missingColumn = "date"
+        val value         = getter(resultSet)(missingColumn)
+        assert(resultSet.wasNull(), "wasNull after a missing value")
+        assertEquals(value, missingDefault)
+        getter(resultSet)(presentColumn match {
+          case "date" => "id"
+          case other  => other
+        })
+        if (presentColumn != "date") assert(!resultSet.wasNull(), "wasNull is reset by the next getter")
+      }
+  }
+
   test("getBoolean() should return the correct value") {
     val resultSet = initializeResultSet()
     resultSet.next()

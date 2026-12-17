@@ -80,19 +80,21 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     }
   }
 
+  private var lastWasNull: Boolean = false
+
   override def wasNull(): Boolean = {
     checkClosed()
-    false
+    lastWasNull
   }
 
   override def getString(columnIndex: Int): String = {
     checkClosed()
-    currentRow.getString(metaData.getColumnName(columnIndex))
+    getString(metaData.getColumnName(columnIndex))
   }
 
   override def getBoolean(columnIndex: Int): Boolean = {
     checkClosed()
-    currentRow.getBoolean(metaData.getColumnName(columnIndex))
+    getBoolean(metaData.getColumnName(columnIndex))
   }
 
   override def getByte(columnIndex: Int): Byte = {
@@ -122,35 +124,17 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getDouble(columnIndex: Int): Double = {
     checkClosed()
-    val value = currentRow.getValue(metaData.getColumnName(columnIndex))
-    value match {
-      case b: BsonInt32  => b.doubleValue()
-      case b: BsonInt64  => b.doubleValue()
-      case b: BsonDouble => b.doubleValue()
-      case _ =>
-        Option(value)
-          .flatMap(
-            v => Try(v.toString.toDouble).toOption
-          )
-          .getOrElse(0)
-    }
+    getDouble(metaData.getColumnName(columnIndex))
   }
 
   override def getBigDecimal(columnIndex: Int, scale: Int): java.math.BigDecimal = {
     checkClosed()
-    new java.math.BigDecimal(getDouble(columnIndex)).setScale(scale)
+    getBigDecimal(metaData.getColumnName(columnIndex), scale)
   }
 
   override def getBytes(columnIndex: Int): Array[Byte] = {
     checkClosed()
-    getString(columnIndex)
-      .replace("[", "")
-      .replace("]", "")
-      .split(",")
-      .filterNot(
-        s => s.trim.isEmpty
-      )
-      .map(_.trim.toByte)
+    getBytes(metaData.getColumnName(columnIndex))
   }
 
   override def getDate(columnIndex: Int): Date = getDate(metaData.getColumnName(columnIndex))
@@ -173,6 +157,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getString(columnLabel: String): String = {
     checkClosed()
+    markNullState(columnLabel)
     currentRow.get(columnLabel) match {
       case Some(value) =>
         value match {
@@ -192,9 +177,15 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     }
   }
 
+  // every label getter checks the column and records whether the value is SQL NULL (missing or null) for wasNull()
+  private def markNullState(columnLabel: String): Unit = {
+    requireColumn(columnLabel)
+    lastWasNull = currentRow.get(columnLabel).forall(_.isNull)
+  }
+
   override def getBoolean(columnLabel: String): Boolean = {
     checkClosed()
-    requireColumn(columnLabel)
+    markNullState(columnLabel)
     currentRow.getBoolean(columnLabel)
   }
 
@@ -225,7 +216,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getDouble(columnLabel: String): Double = {
     checkClosed()
-    requireColumn(columnLabel)
+    markNullState(columnLabel)
     val value = currentRow.getValue(columnLabel)
     value match {
       case b: BsonInt32  => b.doubleValue()
@@ -242,19 +233,26 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getBigDecimal(columnLabel: String, scale: Int): java.math.BigDecimal = {
     checkClosed()
-    new java.math.BigDecimal(getDouble(columnLabel)).setScale(scale)
+    val value = getDouble(columnLabel)
+    if (lastWasNull) null else new java.math.BigDecimal(value).setScale(scale)
   }
 
   override def getBytes(columnLabel: String): Array[Byte] = {
     checkClosed()
-    getString(columnLabel)
-      .replace("[", "")
-      .replace("]", "")
-      .split(",")
-      .filterNot(
-        s => s.trim.isEmpty
-      )
-      .map(_.trim.toByte)
+    val text = getString(columnLabel)
+    if (text == null) {
+      null
+    }
+    else {
+      text
+        .replace("[", "")
+        .replace("]", "")
+        .split(",")
+        .filterNot(
+          s => s.trim.isEmpty
+        )
+        .map(_.trim.toByte)
+    }
   }
 
   override def getDate(columnLabel: String): Date = getDate(columnLabel, null.asInstanceOf[Calendar])
@@ -302,15 +300,12 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getObject(columnIndex: Int): AnyRef = {
     checkClosed()
-    currentRow.get(metaData.getColumnName(columnIndex)) match {
-      case Some(value) => BsonConverter.fromBson(value).asInstanceOf[AnyRef]
-      case None        => null
-    }
+    getObject(metaData.getColumnName(columnIndex))
   }
 
   override def getObject(columnLabel: String): AnyRef = {
     checkClosed()
-    requireColumn(columnLabel)
+    markNullState(columnLabel)
     currentRow.get(columnLabel) match {
       case Some(value) => BsonConverter.fromBson(value).asInstanceOf[AnyRef]
       case None        => null
@@ -341,12 +336,13 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   override def getBigDecimal(columnIndex: Int): java.math.BigDecimal = {
     checkClosed()
-    new java.math.BigDecimal(getDouble(columnIndex))
+    getBigDecimal(metaData.getColumnName(columnIndex))
   }
 
   override def getBigDecimal(columnLabel: String): java.math.BigDecimal = {
     checkClosed()
-    new java.math.BigDecimal(getDouble(columnLabel))
+    val value = getDouble(columnLabel)
+    if (lastWasNull) null else new java.math.BigDecimal(value)
   }
 
   override def isBeforeFirst: Boolean = {
@@ -691,7 +687,7 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   override def getTimestamp(columnLabel: String, cal: Calendar): Timestamp = getTimestamp(columnLabel)
 
   private def instantOption(columnLabel: String): Option[Instant] = {
-    requireColumn(columnLabel)
+    markNullState(columnLabel)
     Option(currentRow.getDateValue(columnLabel)).map(_.toInstant)
   }
 
