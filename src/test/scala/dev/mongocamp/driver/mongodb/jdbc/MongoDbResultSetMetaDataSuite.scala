@@ -185,8 +185,12 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
         ).toList
         val expected = referenceUnion(rows)
         val actual   = new MongoDbResultSetMetaData(null, rows)
-        assertEquals((1 to actual.getColumnCount).map(actual.getColumnLabel).toList, expected.keys.toList)
-        assertEquals((1 to actual.getColumnCount).map(actual.getColumnType).toList, expected.keys.toList.map(k => referenceType(expected.get(k))))
+        // the same columns and types as the old union; the order is the order of first appearance in the rows
+        // (the old code followed `Document.keys`, a Set without order for more than four fields)
+        val labels = (1 to actual.getColumnCount).map(actual.getColumnLabel).toList
+        assertEquals(labels, rows.flatMap(_.iterator.map(_._1)).distinct)
+        assertEquals(labels.toSet, expected.keys.toSet)
+        assertEquals(labels.map(l => l -> actual.getColumnType(labels.indexOf(l) + 1)).toMap, expected.keys.map(k => k -> referenceType(expected.get(k))).toMap)
       }
     )
   }
@@ -195,10 +199,11 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     val doc = bsonDocument((1 to 2000).map(i => "c" + i -> (BsonInt32(i): BsonValue)))
     val md  = new MongoDbResultSetMetaData(null, doc)
     assertEquals(md.getColumnCount, 2000)
-    assertEquals(md.getColumnIndex(md.getColumnLabel(1)), 1)
-    assertEquals(md.getColumnIndex(md.getColumnLabel(2000)), 2000)
+    assertEquals(md.getColumnIndex("c1"), 1)
+    assertEquals(md.getColumnIndex("c2000"), 2000)
     assertEquals(md.getColumnIndex("nope"), 0)
-    assertEquals((1 to 2000).map(md.getColumnLabel).toSet, (1 to 2000).map("c" + _).toSet)
+    assertEquals(md.getColumnLabel(1), "c1")
+    assertEquals(md.getColumnLabel(2000), "c2000")
   }
 
   test("a duplicated label in the select list resolves to its first occurrence") {

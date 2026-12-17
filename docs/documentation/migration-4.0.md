@@ -149,6 +149,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 
 ### ResultSet
 
+* The columns of `SELECT *` (and the fields that `*` or `t.*` expand to) are listed in the order of the fields in the documents, the first row first, followed by fields that appear only in later rows. 3.3.7 listed them in the hash order of a set, so the order looked random for more than four fields and `getColumnLabel(i)` / `getObject(i)` returned other columns.
 * `SELECT *` keeps the `_id` column (3.3.7 dropped it unless the SQL text contained `_id`); `table.*` includes `_id` (see the select list rules above). Code that relies on the column count or position of `SELECT *` results must be adjusted. For an explicit select list `_id` is kept only when it is selected.
 * Every label getter throws `SQLException` for a column that is not part of the result (3.3.7 returned `null`, `0` or `false` for some). `getString` returns `null` instead of `""` for a field that is missing in the current row. `getBigDecimal` and `getBytes` return `null` for a missing value, and `wasNull()` works. `findColumn` throws instead of returning `0`. Check labels, use `wasNull()` where `null` and `0` must be told apart.
 * `getCharacterStream`, `getAsciiStream`, `getNString` and `getClob` read the value as text (3.3.7: `null` streams, or `SQLFeatureNotSupportedException`). `getBlob`, `getURL` and `getObject(label, Class)` return `null` for a null value.
