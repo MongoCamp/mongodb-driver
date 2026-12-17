@@ -86,6 +86,18 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     assert(!observable.isPublishing.get())
   }
 
+  test("a non-positive chunkSizeBytes throws before an observable is returned") {
+    intercept[IllegalArgumentException](
+      dev.mongocamp.driver.mongodb.test.TestDatabase.ImageFilesDAO.insertOne("chunk-test", new ByteArrayInputStream(bytes(8)), chunkSizeBytes = 0)
+    )
+    val file = better.files.File.newTemporaryFile("chunk-test", ".bin")
+    try
+      intercept[IllegalArgumentException](
+        dev.mongocamp.driver.mongodb.test.TestDatabase.ImageFilesDAO.uploadFile("chunk-test", file, chunkSizeBytes = -1)
+      )
+    finally file.delete(true)
+  }
+
   test("stream is not opened before subscribe") {
     var opened = false
     val open: () => InputStream = () => {
