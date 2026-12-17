@@ -90,7 +90,7 @@ This page lists every change in 3.4.0 that a caller of 3.3.7 can see, grouped by
 * `streamObserverResult` is `private[mongodb]` (3.3.7: `protected`). Subclasses outside the package use `downloadFileResult`, `downloadStreamResult` or `observer.done`.
 * `GridFSStreamObservable`: can be subscribed more than once (the lazy variant opens a fresh stream, the eager variant signals `onError` to the second subscriber), opens its stream lazily, honours `request(n)`, closes the stream exactly once and closes a caller-supplied stream when cancelled early. `isPublishing` is `true` while a subscription is active and `false` again after completion, so it is not a completed flag. `bufferSize` must be greater than 0 (3.3.7 looped forever for `bufferSize <= 0`, now `IllegalArgumentException`). `subscribe` no longer rethrows an exception of the subscriber's `onSubscribe`, it logs it and cancels the subscription.
 * `find(..., limit)` honours the limit. The default chunk size is 256 KiB (3.3.7: 301 KiB because of a typo). A non-positive `chunkSizeBytes` throws `IllegalArgumentException` immediately, before an `Observable` is returned; this check applies to `insertOne` (with a stream) and `uploadFile` only.
-* A download cancelled because a write failed unsubscribes after the first failing write instead of reading the remaining requested chunks. The download still fails with the write error. An exception of `Subscription.unsubscribe` never escapes `onNext` or `cancel` of the download observer.
+* After the first failing write the download stops and fails with the write error (3.3.7 hung without completing). An exception of `Subscription.unsubscribe` never escapes `onNext` or `cancel` of the download observer.
 
 ### Local server
 
