@@ -49,6 +49,9 @@ The URL (without the `jdbc:` prefix) is parsed as a MongoDB connection string, s
 ### Reading columns
 The label based getters of `ResultSet` (`getString`, `getInt`, `getBoolean`, `getObject`, `getTimestamp`, `getNString`, `getClob`, `getCharacterStream`, `getAsciiStream`, ...) throw a `java.sql.SQLException` for a column that is not part of the result. A column that exists in the result but is missing in the current row (documents of a collection do not all have the same fields) returns `null`. `getNString`, `getClob`, `getCharacterStream` and `getAsciiStream` read the value as text (`getAsciiStream` as US-ASCII); the `getNCharacterStream`, `getNClob`, `getBinaryStream` and `getUnicodeStream` getters are not supported (the last two return `null`). `findColumn` throws a `java.sql.SQLException` for an unknown label as well, instead of returning `0`.
 
+### The `_id` column
+`SELECT *` (also `SELECT p.*`) returns the `_id` column, so `SELECT * FROM people WHERE _id = ?` can be read back by `_id`. A selection of single columns returns only those columns: `SELECT name` hides `_id`, `SELECT _id, name` keeps it, and `SELECT _id AS docId` returns the document id as the column `docId`.
+
 ### Unsupported parameter and batch methods
 `setNString`, `setCharacterStream`, `setNCharacterStream`, `setClob` and `setNClob` bind the text like `setString` (readers are read completely, or up to the given length). Parameter types without a SQL representation (`setBlob`, `setBinaryStream`, `setAsciiStream`, `setUnicodeStream`, `setRef`, `setRowId`, `setSQLXML`, `setArray`) and the batch methods `addBatch` and `executeBatch` throw a `java.sql.SQLFeatureNotSupportedException` instead of silently doing nothing. `execute(sql)` makes its result available through `getResultSet`.
 
