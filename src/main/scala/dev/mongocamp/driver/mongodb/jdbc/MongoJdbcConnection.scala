@@ -227,10 +227,7 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     throw sqlFeatureNotSupported()
   }
 
-  override def isValid(timeout: Int): Boolean = {
-    checkClosed()
-    true
-  }
+  override def isValid(timeout: Int): Boolean = !isClosed
 
   override def setClientInfo(name: String, value: String): Unit = {
     checkClosed()

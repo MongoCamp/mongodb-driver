@@ -302,6 +302,13 @@ class ConnectionSuite extends BaseJdbcSuite {
     assert(statement.isClosed)
   }
 
+  test("isValid returns false on a closed connection and true on an open one") {
+    val c = new MongoJdbcConnection(countingProvider(new java.util.concurrent.atomic.AtomicInteger(0)))
+    assert(c.isValid(1))
+    c.close()
+    assert(!c.isValid(1))
+  }
+
   test("closing a statement twice is a no-op") {
     val c = new MongoJdbcDriver().connect(
       "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
