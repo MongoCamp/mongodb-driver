@@ -46,11 +46,13 @@ import org.bson.conversions.Bson
 import org.mongodb.scala.model.IndexOptions
 import org.mongodb.scala.model.Sorts.ascending
 import org.mongodb.scala.Document
+import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 import org.mongodb.scala.SingleObservable
 import scala.collection.immutable.ListMap
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
+import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
@@ -160,11 +162,24 @@ class MongoSqlQueryHolder {
     Option(sqlTable).map(_.getFullyQualifiedName.replace(".", CollectionSeparator).replace("'", "").replace("\"", "").replace("`", "")).orNull
   }
 
-  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] = {
+  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] =
+    runWithTimeout(provider, allowDiskUsage, maxRows, None)
+
+  /**
+    * Like `run`, but every server operation gets `maxTime` as operation timeout: the driver sends it as `maxTimeMS`, so the server stops the operation
+    * after that time (error `MaxTimeMSExpired`, a `MongoOperationTimeoutException` in the driver). `Duration.Inf` or zero means no limit.
+    */
+  def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration): Observable[Document] =
+    runWithTimeout(provider, allowDiskUsage, maxRows, Some(maxTime).filter(t => t.isFinite && t > Duration.Zero))
+
+  private def runWithTimeout(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Option[Duration]): Observable[Document] = {
+    def collection(name: String): MongoCollection[Document] = {
+      val plain = provider.collection(name)
+      maxTime.fold(plain)(plain.withTimeout(_))
+    }
     sqlCommandType match {
       case SQLCommandType.Insert =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .insertMany(documentsToInsert.toList)
           .map(
             e => {
@@ -181,7 +196,7 @@ class MongoSqlQueryHolder {
       case SQLCommandType.Select =>
         // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
         val pipeline           = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
-        val originalObservable = provider.dao(getCollection).findAggregated(pipeline, allowDiskUsage)
+        val originalObservable = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
         if (renamedFields.isEmpty) originalObservable
         else
           originalObservable.map(
@@ -193,8 +208,7 @@ class MongoSqlQueryHolder {
 
       case SQLCommandType.Update =>
         val updateSet = setElement.getOrElse(throw new IllegalArgumentException("update set element must be defined"))
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .updateMany(getUpdateOrDeleteFilter, Map("$set" -> updateSet))
           .map(
             e =>
@@ -202,16 +216,14 @@ class MongoSqlQueryHolder {
           )
 
       case SQLCommandType.Delete =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .deleteMany(getUpdateOrDeleteFilter)
           .map(
             e => org.mongodb.scala.Document("deletedCount" -> e.getDeletedCount, "wasAcknowledged" -> e.wasAcknowledged())
           )
 
       case SQLCommandType.CreateIndex =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .createIndex(setElement.get, indexOptions.get)
           .map(
             e => org.mongodb.scala.Document("indexName" -> e)
@@ -220,9 +232,11 @@ class MongoSqlQueryHolder {
       case SQLCommandType.DropIndex =>
         val collectionName = sqlTable.getSchemaName
         val indexName      = sqlTable.getName
-        provider
-          .dao(collectionName)
-          .dropIndexForName(indexName, new DropIndexOptions().maxTime(1, TimeUnit.MINUTES))
+        // without a statement timeout the index drop waits at most one minute on the server
+        val dropped =
+          if (maxTime.isDefined) collection(collectionName).dropIndex(indexName)
+          else collection(collectionName).dropIndex(indexName, new DropIndexOptions().maxTime(1, TimeUnit.MINUTES))
+        dropped
           .map(
             _ => org.mongodb.scala.Document("indexName" -> indexName)
           )
@@ -234,16 +248,14 @@ class MongoSqlQueryHolder {
         provider.databases
 
       case SQLCommandType.DropTable =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .drop()
           .map(
             _ => org.mongodb.scala.Document("wasAcknowledged" -> true)
           )
 
       case SQLCommandType.CreateTable =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .createIndex(Map("_id" -> 1))
           .map(
             _ => org.mongodb.scala.Document("created" -> true)

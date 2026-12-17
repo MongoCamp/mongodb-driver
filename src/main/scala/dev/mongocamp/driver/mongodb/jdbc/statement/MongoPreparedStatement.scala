@@ -41,9 +41,29 @@ import java.util.Calendar
 import java.util.UUID
 import org.joda.time.DateTime
 import org.joda.time.ReadableInstant
+import java.sql.SQLTimeoutException
+import java.util.concurrent.TimeUnit
 import scala.collection.mutable
+import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
 import scala.util.Try
+
+object MongoPreparedStatement {
+
+  /** A server `MaxTimeMSExpired` (code 50), a driver operation timeout or the client wait for the result timed out. */
+  private[jdbc] def isTimeout(e: Throwable): Boolean =
+    Iterator
+      .iterate(e)(_.getCause)
+      .takeWhile(_ != null)
+      .take(10)
+      .exists {
+        case _: com.mongodb.MongoOperationTimeoutException => true
+        case _: com.mongodb.MongoExecutionTimeoutException => true
+        case m: com.mongodb.MongoException                 => m.getCode == 50
+        case _: java.util.concurrent.TimeoutException      => true
+        case _                                             => false
+      }
+}
 
 case class MongoPreparedStatement(connection: MongoJdbcConnection) extends CallableStatement with MongoJdbcCloseable with LazyLogging {
 
@@ -86,7 +106,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     }
     try {
       val queryHolder = MongoSqlQueryHolder(sql)
-      var response    = queryHolder.run(connection.getDatabaseProvider, maxRows = _maxRows).results(getQueryTimeout)
+      var response    = queryHolder.run(connection.getDatabaseProvider, allowDiskUsage = true, _maxRows, serverTimeout).results(clientWait)
       // an aggregate without GROUP BY over no rows is one row (count 0, every other aggregate NULL); with GROUP BY or DISTINCT there is no row
       if (response.isEmpty && queryHolder.hasFunctionCallInSelect && !queryHolder.hasGroupingColumns) {
         val emptyDocument = mutable.Map[String, Any]()
@@ -113,10 +133,17 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       resultSet
     }
     catch {
-      case e: SQLException => throw e
-      case e: Exception    => throw new SQLException(e.getMessage, e)
+      case e: SQLException                                 => throw e
+      case e: Exception if MongoPreparedStatement.isTimeout(e) => throw new SQLTimeoutException(e.getMessage, e)
+      case e: Exception                                    => throw new SQLException(e.getMessage, e)
     }
   }
+
+  // the query timeout in seconds is the server operation timeout (maxTimeMS); 0 is no limit
+  private def serverTimeout: Duration = if (_queryTimeout > 0) Duration(_queryTimeout.toLong, TimeUnit.SECONDS) else Duration.Inf
+
+  // the client waits a little longer than the server limit, so the server's timeout error is the one reported
+  private def clientWait: Duration = if (_queryTimeout > 0) Duration(_queryTimeout.toLong + 5, TimeUnit.SECONDS) else Duration.Inf
 
   def setSql(sql: String): Unit = {
     _sql = sql
@@ -532,7 +559,12 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def getQueryTimeout: Int = _queryTimeout
 
-  override def setQueryTimeout(seconds: Int): Unit = _queryTimeout = seconds
+  override def setQueryTimeout(seconds: Int): Unit = {
+    if (seconds < 0) {
+      throw new SQLException("query timeout must not be negative")
+    }
+    _queryTimeout = seconds
+  }
 
   override def cancel(): Unit = {
     sqlFeatureNotSupported("cancel not supported at MongoDb Driver")

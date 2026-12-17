@@ -29,15 +29,20 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.util
 import java.util.Calendar
+import java.util.concurrent.TimeUnit
 import javax.sql.rowset.serial.SerialBlob
 import javax.sql.rowset.serial.SerialClob
+import org.bson.conversions.Bson
 import org.mongodb.scala.bson.collection.immutable.Document
+import org.mongodb.scala.model.Filters
+import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonInt64
 import org.mongodb.scala.bson.BsonObjectId
 import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.documentToUntypedDocument
+import scala.concurrent.duration.Duration
 import scala.util.Try
 
 class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String] = List.empty)
@@ -619,26 +624,42 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     data.updated(index, currentRow)
   }
 
+  // the statement's query timeout (seconds, 0 is no limit) is the server operation timeout of the row operations; the client waits a little longer
+  private def timedCollection: MongoCollection[Document] =
+    if (queryTimeOut > 0) collectionDao.collection.withTimeout(Duration(queryTimeOut.toLong, TimeUnit.SECONDS)) else collectionDao.collection
+  private def clientWait: Duration = if (queryTimeOut > 0) Duration(queryTimeOut.toLong + 5, TimeUnit.SECONDS) else Duration.Inf
+  private def idFilter(row: Document): Bson =
+    Filters.equal("_id", row.get("_id").getOrElse(throw new SQLException("No _id field in current row")))
+  private def timed[T](block: => T): T =
+    try block
+    catch {
+      case e: SQLException                                                                => throw e
+      case e: Exception if dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement.isTimeout(e) => throw new java.sql.SQLTimeoutException(e.getMessage, e)
+    }
+
   override def insertRow(): Unit = {
     checkClosed()
-    collectionDao.insertOne(writableRow).resultOption(queryTimeOut)
+    val row = writableRow
+    timed(timedCollection.insertOne(row).resultOption(clientWait))
   }
 
   override def updateRow(): Unit = {
     checkClosed()
-    collectionDao.replaceOne(writableRow).resultOption(queryTimeOut)
+    val row = writableRow
+    timed(timedCollection.replaceOne(idFilter(row), row).resultOption(clientWait))
   }
 
   override def deleteRow(): Unit = {
     checkClosed()
-    collectionDao.deleteOne(writableRow).resultOption(queryTimeOut)
+    val row = writableRow
+    timed(timedCollection.deleteOne(idFilter(row)).resultOption(clientWait))
   }
 
   override def refreshRow(): Unit = {
     checkClosed()
     currentRow.get("_id") match {
       case Some(id) =>
-        collectionDao.find(Map("_id" -> id)).resultOption(queryTimeOut) match {
+        timed(timedCollection.find(Filters.equal("_id", id)).resultOption(clientWait)) match {
           case Some(document) =>
             currentRow = document
             rawRow = document
