@@ -10,11 +10,14 @@ class JdbcPropertiesSuite extends BasePersonSuite {
   test("connect with driver properties") {
     DriverManager.registerDriver(new MongoJdbcDriver())
     // #region jdbc-properties
+    val url   = "jdbc:mongodb://localhost:27017/mongocamp-unit-test"
     val props = new Properties()
     props.setProperty("auth_database", "admin") // user and password are passed as properties "user" / "password"
     props.setProperty("appName", "my-application")
-    val connection = DriverManager.getConnection(s"jdbc:mongodb://${TestServer.hostAndPort}/mongocamp-unit-test", props)
+    // val connection = DriverManager.getConnection(url, props)
     // #endregion jdbc-properties
+    // the test server is not necessarily on localhost:27017
+    val connection = DriverManager.getConnection(url.replace("localhost:27017", TestServer.hostAndPort), props)
     val resultSet = connection.createStatement().executeQuery("select count(*) as cnt from people")
     assert(resultSet.next())
     assertEquals(resultSet.getLong("cnt"), 200L)
