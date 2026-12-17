@@ -43,6 +43,8 @@ The CI runs the full test suite against each of these versions. We also keep tes
 
 Documentation can be found [here](https://mongodb-driver.mongocamp.dev/).
 
+Upgrading from 3.3.x? Read the [Migration Guide for 3.4](https://mongodb-driver.mongocamp.dev/documentation/migration-3.4.html).
+
 ## Version
 
 Scala 3 artifacts are built against the current Scala 3 LTS (3.9.x), Scala 2.13 is cross-published.
