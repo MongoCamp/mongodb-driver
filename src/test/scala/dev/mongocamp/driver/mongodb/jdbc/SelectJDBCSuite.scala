@@ -455,4 +455,49 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     }
   }
 
+
+  // --- fix round 2 ---
+
+  test("join with unaliased tables: results and metadata") {
+    withOrders {
+      List(
+        ("select * from people join t11_orders on people.id = t11_orders.pid where people.id = 1", personFieldCount + 4),
+        ("select people.* from people join t11_orders on people.id = t11_orders.pid where people.id = 1", personFieldCount),
+        ("select t11_orders.* from people join t11_orders on people.id = t11_orders.pid where people.id = 1", 5),
+        ("select people.name, t11_orders.total from people join t11_orders on people.id = t11_orders.pid where people.id = 1", 2),
+        ("select people.name, t11_orders.total from people, t11_orders where people.id = t11_orders.pid and people.id = 1", 2)
+      ).foreach {
+        case (sql, count) =>
+          val rs = connection.createStatement().executeQuery(sql)
+          assert(rs.next(), sql)
+          val labels = assertConsistent(rs)
+          assertEquals(labels.size, count, sql)
+          assertRowAgrees(rs, labels)
+          assert(!rs.next(), sql)
+      }
+    }
+  }
+
+  test("GROUP BY a qualified key: label is the plain name and the invariant holds") {
+    List(
+      "select p.age, count(*) as cnt from people p group by p.age",
+      "select p.age, count(*) from people p group by p.age",
+      "select people.age, count(*) as cnt from people group by people.age"
+    ).foreach {
+      sql =>
+        val rs = connection.createStatement().executeQuery(sql)
+        assert(rs.next(), sql)
+        val labels = assertConsistent(rs)
+        assertEquals(labels.head, "age", sql)
+        assertEquals(labels.size, 2, sql)
+        labels.foreach(
+          label => assert(rs.getObject(label) != null, s"$sql: $label")
+        )
+        assertRowAgrees(rs, labels)
+        var count = 1
+        while (rs.next()) count += 1
+        assertEquals(count, 21, sql)
+    }
+  }
+
 }
