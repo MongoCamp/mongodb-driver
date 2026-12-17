@@ -67,6 +67,10 @@ class MongoSqlQueryHolder {
   private val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
   private val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
   private var selectsAllColumns: Boolean                      = false
+  // internal fields of a SELECT pipeline: the merged row of a join, group keys and aggregates that need a generated name
+  private val MergedRowField = "_mongocamp_row"
+  private val GroupKeyPrefix = "_mongocamp_group_"
+  private val AggregatePrefix = "_mongocamp_aggregate_"
 
   def this(statement: net.sf.jsqlparser.statement.Statement) = {
     this()
@@ -326,21 +330,27 @@ class MongoSqlQueryHolder {
     Date.from(instant)
   }
 
-  private def parseWhere(ex: Expression, queryMap: mutable.Map[String, Any], statementToIgnore: List[Expression]): Unit = {
+  // `path` maps the left-hand side to the document path (the column resolver of a SELECT); UPDATE and DELETE use the plain text
+  private def parseWhere(
+    ex: Expression,
+    queryMap: mutable.Map[String, Any],
+    statementToIgnore: List[Expression],
+    path: Expression => String = _.toString
+  ): Unit = {
     if (statementToIgnore.isEmpty || statementToIgnore.filter(_ != ex).nonEmpty) {
       ex match {
         case e: EqualsTo =>
-          queryMap.put(e.getLeftExpression.toString, Map("$eq" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$eq" -> convertValue(e.getRightExpression)))
         case e: NotEqualsTo =>
-          queryMap.put(e.getLeftExpression.toString, Map("$ne" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$ne" -> convertValue(e.getRightExpression)))
         case e: GreaterThan =>
-          queryMap.put(e.getLeftExpression.toString, Map("$gt" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$gt" -> convertValue(e.getRightExpression)))
         case e: GreaterThanEquals =>
-          queryMap.put(e.getLeftExpression.toString, Map("$gte" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$gte" -> convertValue(e.getRightExpression)))
         case e: MinorThan =>
-          queryMap.put(e.getLeftExpression.toString, Map("$lt" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$lt" -> convertValue(e.getRightExpression)))
         case e: Between =>
-          val fieldName = e.getLeftExpression.toString
+          val fieldName = path(e.getLeftExpression)
           if (e.isNot) {
             queryMap.put(
               "$or",
@@ -360,28 +370,28 @@ class MongoSqlQueryHolder {
             )
           }
         case e: MinorThanEquals =>
-          queryMap.put(e.getLeftExpression.toString, Map("$lte" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$lte" -> convertValue(e.getRightExpression)))
         case e: OrExpression =>
           val left  = mutable.Map[String, Any]()
           val right = mutable.Map[String, Any]()
-          parseWhere(e.getLeftExpression, left, statementToIgnore)
-          parseWhere(e.getRightExpression, right, statementToIgnore)
+          parseWhere(e.getLeftExpression, left, statementToIgnore, path)
+          parseWhere(e.getRightExpression, right, statementToIgnore, path)
           queryMap.put("$or", List(left, right))
         case e: NotExpression =>
           val right = mutable.Map[String, Any]()
-          parseWhere(e.getExpression, right, statementToIgnore)
+          parseWhere(e.getExpression, right, statementToIgnore, path)
           right.keys.foreach(
             k => queryMap.put(k, Map("$not" -> right(k)))
           )
         case e: AndExpression =>
           val left  = mutable.Map[String, Any]()
           val right = mutable.Map[String, Any]()
-          parseWhere(e.getLeftExpression, left, statementToIgnore)
-          parseWhere(e.getRightExpression, right, statementToIgnore)
+          parseWhere(e.getLeftExpression, left, statementToIgnore, path)
+          parseWhere(e.getRightExpression, right, statementToIgnore, path)
           queryMap.put("$and", List(left, right))
         case e: ParenthesedExpressionList[Expression] =>
           e.asScala.foreach(
-            ex => parseWhere(ex, queryMap, statementToIgnore)
+            ex => parseWhere(ex, queryMap, statementToIgnore, path)
           )
         case e: InExpression =>
           val value = e.getRightExpression match {
@@ -389,7 +399,7 @@ class MongoSqlQueryHolder {
             case i: Any                                   => throw new IllegalArgumentException(s"${i.getClass.getSimpleName} not supported")
           }
           val functionName = if (e.isNot) "$nin" else "$in"
-          queryMap.put(e.getLeftExpression.toString, Map(functionName -> value))
+          queryMap.put(path(e.getLeftExpression), Map(functionName -> value))
         case e: LikeExpression =>
           val pattern = e.getRightExpression match {
             case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
@@ -404,17 +414,17 @@ class MongoSqlQueryHolder {
           }
           val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern, escape), "$options" -> "is")
           if (e.isNot) {
-            queryMap.put(e.getLeftExpression.toString, Map("$not" -> value))
+            queryMap.put(path(e.getLeftExpression), Map("$not" -> value))
           }
           else {
-            queryMap.put(e.getLeftExpression.toString, value)
+            queryMap.put(path(e.getLeftExpression), value)
           }
         case e: IsNullExpression =>
           if (e.isNot) {
-            queryMap.put(e.getLeftExpression.toString, Map("$ne" -> null))
+            queryMap.put(path(e.getLeftExpression), Map("$ne" -> null))
           }
           else {
-            queryMap.put(e.getLeftExpression.toString, Map("$eq" -> null))
+            queryMap.put(path(e.getLeftExpression), Map("$eq" -> null))
           }
         case _ =>
           throw new IllegalArgumentException("not supported where expression")
@@ -476,6 +486,40 @@ class MongoSqlQueryHolder {
         }
         var matchedJoinStatement: List[Expression] = List.empty
         val joinNames                              = ArrayBuffer[String]()
+        val baseTableName                          = sqlTable.getName.trim
+        // table names that have an alias are no qualifiers any more
+        val aliasedTableNames = ArrayBuffer[String]()
+        if (baseAliased) aliasedTableNames += baseTableName
+        var usesMergedRow = false
+        // The column resolver of every clause (select list, ON, WHERE, GROUP BY, aggregate arguments, HAVING, ORDER BY).
+        // Returns the document path before any $group and whether the column was qualified by a table or alias.
+        // - single table without alias: the row is the document, `people.col` and `col` are `col`
+        // - alias or join: every table is nested under its alias (or table name); `t.col` is `t.col`,
+        //   an unqualified `col` is `alias.col` for a single table and the merged row of all tables in FROM order
+        //   (a later table wins on the same field name, like `*`) for a join
+        // - a dotted name whose prefix is no table or alias is a nested field (`address.city`)
+        // - a table name used after it got an alias is an error
+        def resolveColumn(name: String, tables: Seq[String]): (String, Boolean) = {
+          val dot       = name.indexOf('.')
+          val qualifier = if (dot > 0) name.substring(0, dot) else ""
+          tables.find(_.equalsIgnoreCase(qualifier)) match {
+            case Some(table) => (table + name.substring(dot), true)
+            case None =>
+              if (dot > 0 && alias.isEmpty && qualifier.equalsIgnoreCase(baseTableName)) (name.substring(dot + 1), true)
+              else if (dot > 0 && aliasedTableNames.exists(_.equalsIgnoreCase(qualifier))) throw new IllegalArgumentException(s"unknown table or alias $qualifier")
+              else if (alias.isEmpty) (name, false)
+              else if (joinNames.isEmpty) (alias.get + "." + name, false)
+              else {
+                usesMergedRow = true
+                (MergedRowField + "." + name, false)
+              }
+          }
+        }
+        def columnPath(expression: Expression): String =
+          expression match {
+            case c: Column => resolveColumn(c.toString, alias.toList ++ joinNames)._1
+            case other     => other.toString
+          }
         Option(plainSelect.getJoins)
           .map(_.asScala)
           .getOrElse(List.empty)
@@ -489,33 +533,36 @@ class MongoSqlQueryHolder {
                 case _ =>
                   lookupMap += "from" -> join.getRightItem.toString.replace(join.getRightItem.getAlias.toString, "")
                   lookupMap += "as"   -> join.getRightItem.getAlias.getName
+                  aliasedTableNames += (join.getFromItem match {
+                    case t: Table => t.getName.trim
+                    case _        => lookupMap("from").toString.trim
+                  })
               }
-              joinNames += lookupMap("as").toString
-              val joinCollectionPrefix = s"${lookupMap("as")}."
+              val joinName             = lookupMap("as").toString
+              val earlierTables        = alias.toList ++ joinNames
+              joinNames += joinName
+              val joinCollectionPrefix = s"$joinName."
 
               if (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) {
                 join.getOnExpressions.asScala.foreach(
                   e => {
                     val equalsTo = e.asInstanceOf[EqualsTo]
-                    aliasList += lookupMap("as").toString
-                    val primaryCollectionPrefix = s"${alias.getOrElse(sqlTable)}."
-                    val expressionList = List(equalsTo.getLeftExpression.toString, equalsTo.getRightExpression.toString)
-                      .filter(
-                        e => e.contains(joinCollectionPrefix) || e.contains(primaryCollectionPrefix)
-                      )
-                    if (expressionList.size == 2) {
-                      expressionList.foreach {
-                        exp =>
-                          if (exp.contains(primaryCollectionPrefix)) {
-                            lookupMap += "localField" -> exp
-                          }
-                          if (exp.contains(joinCollectionPrefix)) {
-                            lookupMap += "foreignField" -> exp.replace(joinCollectionPrefix, "")
-                          }
-                      }
+                    aliasList += joinName
+                    // one side is a column of the joined table, the other a qualified column of an earlier table
+                    val (joinSide, otherSide) = List(equalsTo.getLeftExpression, equalsTo.getRightExpression).partition {
+                      case c: Column => c.toString.regionMatches(true, 0, joinCollectionPrefix, 0, joinCollectionPrefix.length)
+                      case _         => false
                     }
-                    else {
-                      throw new IllegalArgumentException("join on expression must contain collection and lookup collection")
+                    val localField = otherSide match {
+                      case List(c: Column) => Some(resolveColumn(c.toString, earlierTables)).filter(_._2).map(_._1)
+                      case _               => None
+                    }
+                    (joinSide, localField) match {
+                      case (List(foreign), Some(local)) =>
+                        lookupMap += "localField"   -> local
+                        lookupMap += "foreignField" -> foreign.toString.substring(joinCollectionPrefix.length)
+                      case _ =>
+                        throw new IllegalArgumentException("join on expression must contain collection and lookup collection")
                     }
                   }
                 )
@@ -578,10 +625,12 @@ class MongoSqlQueryHolder {
               aggregatePipeline += Map("$unwind" -> Map("path" -> s"$$${lookupMap("as")}", "preserveNullAndEmptyArrays" -> false))
             }
           )
+        // a merged row of all tables is added here when an unqualified column of a join is used (see resolveColumn)
+        val rowStageIndex = aggregatePipeline.size
         Option(plainSelect.getWhere).foreach {
           where =>
             val filterQuery = mutable.Map[String, Any]()
-            parseWhere(where, filterQuery, matchedJoinStatement)
+            parseWhere(where, filterQuery, matchedJoinStatement, columnPath)
             aggregatePipeline += Map("$match" -> filterQuery)
         }
         val maybeGroupByElement = Option(plainSelect.getGroupBy)
@@ -589,16 +638,16 @@ class MongoSqlQueryHolder {
         val hasAllColumns = selectItems.exists(
           i => isAllColumns(i)
         )
-        val baseTableName = sqlTable.getName.trim
-        val qualifiers    = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
+        val qualifiers     = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
         val stripQualifier = maybeDistinct.isEmpty && (maybeGroupByElement.nonEmpty || !keepOneDocument)
         def isStar(se: SelectItem[?]): Boolean = isAllColumns(se)
-        // the path of a column in the document: a column of the base collection without alias is not nested under its table name
+        // the document path of a selected column (see resolveColumn)
         def sourcePathOf(expression: Expression): String =
-          if (stripQualifier && alias.isEmpty && expression.isInstanceOf[Column]) selectLabel(expression.toString, List(baseTableName)) else expression.toString
+          if (stripQualifier) columnPath(expression) else expression.toString
         def sourcePath(se: SelectItem[?]): String = sourcePathOf(se.getExpression.asInstanceOf[Expression])
         def labelOf(expression: Expression): String =
           if (stripQualifier && expression.isInstanceOf[Column]) selectLabel(expression.toString, qualifiers) else expression.toString
+        def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(_.getName).getOrElse(labelOf(se.getExpression.asInstanceOf[Expression]))
         // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
         def expandTable(qualifier: String): Any = {
           val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(qualifier))
@@ -609,58 +658,80 @@ class MongoSqlQueryHolder {
               else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
           }
         }
-        def qualifierOf(expression: Expression): String = expression.toString.takeWhile(_ != '.')
-        // with an alias or a join the rows are still nested per table: a column that names no table is read from the merged row of all tables
+        // with an alias or a join a column that names no table is read from its resolved path and copied to its label
         def rowResolved(expression: Expression): Boolean =
-          alias.nonEmpty && stripQualifier && maybeGroupByElement.isEmpty && expression.isInstanceOf[Column] &&
-            !qualifiers.exists(_.equalsIgnoreCase(qualifierOf(expression))) && !expression.toString.endsWith("*")
-        def mergedRowPath(path: String): Any =
-          Map(
-            "$let" -> Map(
-              "vars" -> Map("row" -> Map("$mergeObjects" -> (alias.toList ++ joinNames).map(expandTable))),
-              "in"   -> ("$$row." + path)
-            )
-          )
-        val groupByStrings = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.map(_.toString).toList).getOrElse(List.empty)
-        // after $group a column of the group key is found under its plain name
-        def outputPath(se: SelectItem[?]): String =
-          if (se.getExpression.isInstanceOf[Column] && groupByStrings.contains(se.getExpression.toString)) labelOf(se.getExpression.asInstanceOf[Expression]) else sourcePath(se)
+          alias.nonEmpty && stripQualifier && maybeGroupByElement.isEmpty && (expression match {
+            case c: Column => !resolveColumn(c.toString, alias.toList ++ joinNames)._2
+            case _         => false
+          })
+        // group key field after $group -> resolved path before $group; a key keeps its plain name unless that name
+        // is used by another key or contains a dot, then it gets a generated field name
+        val groupKeys: List[(String, String)] = maybeGroupByElement.toList.flatMap {
+          gbEl =>
+            val expressions = gbEl.getGroupByExpressionList.getExpressions.asScala.toList
+            val labels      = expressions.map(labelOf)
+            expressions.zip(labels).zipWithIndex.map {
+              case ((g, label), i) =>
+                val unique = !label.contains('.') && labels.count(_.equalsIgnoreCase(label)) == 1
+                (if (unique) label else s"$GroupKeyPrefix$i") -> columnPath(g)
+            }
+        }
+        // the field of a group key after $group: a column is matched by its resolved path
+        def groupKeyOf(expression: Expression): Option[String] =
+          expression match {
+            case c: Column if groupKeys.nonEmpty =>
+              val path = columnPath(c)
+              groupKeys.find(_._2 == path).map(_._1)
+            case _ => None
+          }
+        // the field of an aggregate after $group: its text, or a generated name when the text contains a dot (not allowed in a field name)
+        val aggregateFields: Map[String, String] = selectItems.zipWithIndex.collect {
+          case (se: SelectItem[?], i)
+              if (maybeGroupByElement.nonEmpty || keepOneDocument) && !isStar(se) && !se.getExpression.isInstanceOf[Column] && se.getExpression.toString.contains(".") =>
+            se.getExpression.toString -> s"$AggregatePrefix$i"
+        }.toMap
+        def aggregateField(expressionName: String): String = aggregateFields.getOrElse(expressionName, expressionName)
+        // the field of a group key or an aggregate after $group
+        def groupedField(expression: Expression): Option[String] = groupKeyOf(expression).orElse(aggregateFields.get(expression.toString))
+        def outputPath(se: SelectItem[?]): String = groupedField(se.getExpression.asInstanceOf[Expression]).getOrElse(sourcePath(se))
+        // the argument of an aggregate function: a column is resolved like in every other clause
+        def aggregateArgument(expression: Expression, fallback: String): String =
+          expression match {
+            case f: net.sf.jsqlparser.expression.Function if f.getParameters != null && f.getParameters.size == 1 =>
+              f.getParameters.get(0) match {
+                case c: Column => "$" + columnPath(c)
+                case _         => fallback
+              }
+            case _ => fallback
+          }
         maybeGroupByElement.foreach(
-          gbEl => {
-            val groupByExpressions = gbEl.getGroupByExpressionList.getExpressions.asScala.toList
-            val groupBy            = groupByExpressions.map(_.toString)
-            val groupId            = mutable.Map[String, Any]()
-            val group              = mutable.Map[String, Any]()
-            // the key of a qualified column is its plain name, the path is read from the (nested) document
-            groupByExpressions.foreach(
-              g => groupId += labelOf(g) -> ("$" + sourcePathOf(g))
-            )
+          _ => {
+            val groupId = mutable.Map[String, Any]()
+            val group   = mutable.Map[String, Any]()
+            groupKeys.foreach {
+              case (field, path) => groupId += field -> ("$" + path)
+            }
             selectItems.foreach {
               case e: SelectItem[Expression] =>
                 val expressionName = e.getExpression.toString
                 if (expressionName.toLowerCase().contains("count")) {
-                  group += expressionName -> Map("$sum" -> 1)
+                  group += aggregateField(expressionName) -> Map("$sum" -> 1)
                 }
                 else {
-                  if (!groupBy.contains(expressionName)) {
+                  if (groupKeyOf(e.getExpression).isEmpty) {
                     val espr = expressionName
                       .split('(')
                       .map(_.trim.replace(")", ""))
                       .map(
                         s => ("$" + s)
                       )
-                    if (espr.head.equalsIgnoreCase("max")) {
-                      group += expressionName -> Map(espr.head -> espr.last)
-                    }
-                    else {
-                      group += expressionName -> Map(espr.head -> espr.last)
-                    }
+                    group += aggregateField(expressionName) -> Map(espr.head -> aggregateArgument(e.getExpression, espr.last))
                   }
                 }
             }
             val groupMap = Map("_id" -> groupId) ++ group.toMap ++ groupId
               .map {
-                case (label, path) => label -> Map("$first" -> path)
+                case (field, path) => field -> Map("$first" -> path)
               }
               .toMap
             aggregatePipeline += Map("$group" -> groupMap)
@@ -673,7 +744,7 @@ class MongoSqlQueryHolder {
             case se: SelectItem[Expression] =>
               val expressionName = se.getExpression.toString
               if (expressionName.toLowerCase().contains("count")) {
-                group += expressionName -> Map("$sum" -> 1)
+                group += aggregateField(expressionName) -> Map("$sum" -> 1)
               }
               else {
                 val espr = expressionName
@@ -687,20 +758,24 @@ class MongoSqlQueryHolder {
                   case "$min" => "$first"
                   case _      => espr.head
                 }
-                val expression = if (functionName.equalsIgnoreCase(espr.last)) Map("$first" -> espr.last) else Map(functionName -> espr.last)
-                group += expressionName -> expression
+                val expression =
+                  if (functionName.equalsIgnoreCase(espr.last)) Map("$first" -> espr.last) else Map(functionName -> aggregateArgument(se.getExpression, espr.last))
+                group += aggregateField(expressionName) -> expression
               }
           }
 
           val groupMap = Map("_id" -> idGroupMap) ++ group.toMap
           aggregatePipeline += Map("$group" -> groupMap)
         }
+        val grouped = maybeGroupByElement.nonEmpty || keepOneDocument
+        // before $group a column is read from its resolved path, after $group from the field of its group key or aggregate
+        def groupedPath(expression: Expression): String = groupedField(expression).getOrElse(expression.toString)
         Option(plainSelect.getOrderByElements).foreach {
           orderBy =>
             aggregatePipeline += Map(
               "$sort" -> orderBy.asScala
                 .map(
-                  e => e.getExpression.toString -> (if (e.isAsc) 1 else -1)
+                  e => (if (grouped) groupedPath(e.getExpression) else columnPath(e.getExpression)) -> (if (e.isAsc) 1 else -1)
                 )
                 .toMap
             )
@@ -708,7 +783,7 @@ class MongoSqlQueryHolder {
         Option(plainSelect.getHaving()).foreach {
           having =>
             val filterQuery = mutable.Map[String, Any]()
-            parseWhere(having, filterQuery, matchedJoinStatement)
+            parseWhere(having, filterQuery, matchedJoinStatement, groupedPath)
             aggregatePipeline += Map("$match" -> filterQuery)
         }
         val seenLabels = mutable.Map[String, String]()
@@ -719,19 +794,13 @@ class MongoSqlQueryHolder {
               selectColumns += expression
             }
             else {
-              val label = Option(se.getAlias)
-                .map(_.getName)
-                .getOrElse(
-                  if (stripQualifier && se.getExpression.isInstanceOf[Column]) selectLabel(expression, qualifiers) else expression
-                )
+              val label = labelOfItem(se)
               if (stripQualifier) {
-                val column = se.getExpression.isInstanceOf[Column]
-                val qualifier = qualifierOf(se.getExpression.asInstanceOf[Expression])
-                if (column && baseAliased && qualifier.equalsIgnoreCase(baseTableName) && !qualifiers.filterNot(_.equalsIgnoreCase(baseTableName)).exists(_.equalsIgnoreCase(qualifier))) {
-                  throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
+                // the same resolved column twice is one column, different columns with the same label are ambiguous
+                val source = se.getExpression match {
+                  case c: Column => columnPath(c).toLowerCase
+                  case _         => expression.toLowerCase
                 }
-                // the same column with and without qualifier is one column
-                val source = if (column && se.getAlias == null && joinNames.isEmpty) label.toLowerCase else expression.toLowerCase
                 seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
                   _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
                 }
@@ -756,22 +825,20 @@ class MongoSqlQueryHolder {
                 if (label.contains(".")) {
                   throw new IllegalArgumentException(s"column '$label' next to * needs an alias (the label must not contain a dot)")
                 }
-                val column = se.getExpression.asInstanceOf[Expression]
-                List(Map(label -> (if (rowResolved(column)) mergedRowPath(column.toString) else "$" + sourcePath(se))))
+                List(Map(label -> ("$" + sourcePath(se))))
               }
           }
           aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
         }
         if (selectItems.nonEmpty && !hasAllColumns) {
-          val addFields = selectItems.filter {
-            case e: SelectItem[Expression] => e.getAlias != null || rowResolved(e.getExpression)
-          }
-          val fields: Map[String, Any] = addFields
+          // a column whose output field is not its label (alias, unqualified column of a nested row, renamed group key) is copied to the label
+          def copied(e: SelectItem[Expression]): Boolean =
+            e.getAlias != null || rowResolved(e.getExpression) || groupedField(e.getExpression).exists(_ != labelOfItem(e))
+          val fields: Map[String, Any] = selectItems
             .map(_.asInstanceOf[SelectItem[Expression]])
+            .filter(copied)
             .map(
-              e =>
-                Option(e.getAlias).map(_.getName).getOrElse(e.getExpression.toString) ->
-                  (if (rowResolved(e.getExpression)) mergedRowPath(e.getExpression.toString) else "$" + outputPath(e))
+              e => labelOfItem(e) -> ("$" + outputPath(e))
             )
             .toMap
 
@@ -785,21 +852,21 @@ class MongoSqlQueryHolder {
               )
               .map {
                 case e: SelectItem[Expression] =>
-                  e.getAlias match {
-                    case null =>
-                      var expressionName = outputPath(e)
-                      var removedPrefix  = false
-                      if (expressionName.startsWith("(")) {
-                        expressionName = expressionName.substring(1)
-                        removedPrefix = true
-                      }
-                      if (removedPrefix && expressionName.endsWith(")")) {
-                        expressionName = expressionName.substring(0, expressionName.length - 1)
-                      }
-                      expressionName = expressionName.trim
-                      expressionName -> 1
-                    case _ =>
-                      e.getAlias.getName -> 1
+                  if (copied(e)) {
+                    labelOfItem(e) -> 1
+                  }
+                  else {
+                    var expressionName = outputPath(e)
+                    var removedPrefix  = false
+                    if (expressionName.startsWith("(")) {
+                      expressionName = expressionName.substring(1)
+                      removedPrefix = true
+                    }
+                    if (removedPrefix && expressionName.endsWith(")")) {
+                      expressionName = expressionName.substring(0, expressionName.length - 1)
+                    }
+                    expressionName = expressionName.trim
+                    expressionName -> 1
                   }
                 case _ => throw new IllegalArgumentException("not supported sql command type")
               }
@@ -870,6 +937,12 @@ class MongoSqlQueryHolder {
                   .toMap
               )
             }
+        }
+        if (usesMergedRow) {
+          aggregatePipeline.insert(
+            rowStageIndex,
+            Map("$addFields" -> Map(MergedRowField -> Map("$mergeObjects" -> (alias.toList ++ joinNames).map("$" + _))))
+          )
         }
         Option(plainSelect.getOffset).foreach {
           offset =>

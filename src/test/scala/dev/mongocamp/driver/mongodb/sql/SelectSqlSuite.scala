@@ -590,4 +590,117 @@ class SelectSqlSuite extends BasePersonSuite {
     assert(e.getMessage.contains("unknown table or alias people"), e.getMessage)
   }
 
+
+  // --- fix round 4: one column resolver for every clause ---
+
+  private val r4Orders = "t11r4_orders"
+  private val r4Join   = s"from people p join $r4Orders o on p.id = o.pid"
+
+  // people 1 (age 25) has two orders, people 2 (age 40) and 3 (age 24) one each; orders also have an `age` field
+  private def withR4Orders[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao(r4Orders)
+    dao.drop().result()
+    List((1, 1, 10, 5), (2, 1, 20, 5), (3, 2, 30, 6), (4, 3, 40, 6)).foreach {
+      case (oid, pid, total, age) =>
+        dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("oid" -> oid, "pid" -> pid, "total" -> total, "age" -> age)).result()
+    }
+    try body
+    finally dao.drop().result()
+  }
+
+  private def num(doc: org.mongodb.scala.Document, key: String): Long = doc(key).asNumber().longValue()
+
+  private def values(sql: String, keys: String*): List[List[Long]] = rows(sql).map(doc => keys.toList.map(num(doc, _)))
+
+  test("WHERE and ORDER BY with an unqualified column on an aliased table") {
+    val expected = values("select id from people where age > 30 order by id", "id")
+    assertEquals(expected.size, 84)
+    assertEquals(values("select id from people p where age > 30 order by id", "id"), expected)
+    assertEquals(values("select p.id from people p where age > 30 order by p.id", "id"), expected)
+    assertEquals(rows("select name from people p order by name").map(_.getString("name")), rows("select name from people order by name").map(_.getString("name")))
+  }
+
+  test("WHERE with the table name as qualifier of an unaliased table") {
+    assertEquals(values("select id from people where people.age > 30 order by people.id", "id"), values("select id from people where age > 30 order by id", "id"))
+  }
+
+  test("WHERE and ORDER BY with unqualified columns in a join read the merged row") {
+    withR4Orders {
+      assertEquals(values(s"select o.oid $r4Join where total > 15 order by total desc", "oid"), List(List(4L), List(3L), List(2L)))
+      assertEquals(values(s"select o.oid $r4Join where name = 'Bowen Leon' order by oid", "oid"), List(List(1L), List(2L)))
+      // the later table wins: `age` of the orders
+      assertEquals(values(s"select o.oid $r4Join where age = 5 order by oid", "oid"), List(List(1L), List(2L)))
+      assertEquals(values(s"select o.oid $r4Join where p.age = 25 order by o.oid", "oid"), List(List(1L), List(2L)))
+    }
+  }
+
+  test("GROUP BY with an unqualified key and aggregate argument on an aliased table") {
+    val expected = values("select age, count(*) as cnt, sum(age) as s from people group by age order by age", "age", "cnt", "s")
+    assertEquals(expected.size, 21)
+    assertEquals(values("select age, count(*) as cnt, sum(age) as s from people p group by age order by age", "age", "cnt", "s"), expected)
+    assertEquals(values("select p.age, count(*) as cnt, sum(p.age) as s from people p group by p.age order by p.age", "age", "cnt", "s"), expected)
+    assertEquals(values("select age, count(*) as cnt, sum(age) as s from people p group by p.age order by age", "age", "cnt", "s"), expected)
+  }
+
+  test("GROUP BY a qualified key sorts by the qualified ORDER BY key") {
+    val ascending = values("select age, count(*) as cnt from people group by age order by age", "age", "cnt")
+    assertEquals(values("select p.age, count(*) as cnt from people p group by p.age order by p.age", "age", "cnt"), ascending)
+    assertEquals(values("select p.age, count(*) as cnt from people p group by p.age order by p.age desc", "age", "cnt"), ascending.reverse)
+    assertEquals(values("select people.age, count(*) as cnt from people group by people.age order by people.age desc", "age", "cnt"), ascending.reverse)
+  }
+
+  test("HAVING with a qualified or unqualified group key") {
+    val expected = values("select age, count(*) as cnt from people group by age having age > 30 order by age", "age", "cnt")
+    assert(expected.nonEmpty && expected.forall(_.head > 30), expected.toString)
+    assertEquals(values("select p.age, count(*) as cnt from people p group by p.age having p.age > 30 order by p.age", "age", "cnt"), expected)
+    assertEquals(values("select age, count(*) as cnt from people p group by age having age > 30 order by age", "age", "cnt"), expected)
+  }
+
+  test("GROUP BY with unqualified keys and aggregate arguments in a join") {
+    withR4Orders {
+      val expected = List(List(1L, 2L, 30L), List(2L, 1L, 30L), List(3L, 1L, 40L))
+      assertEquals(values(s"select pid, count(*) as cnt, sum(total) as s $r4Join group by pid order by pid", "pid", "cnt", "s"), expected)
+      assertEquals(values(s"select o.pid, count(*) as cnt, sum(o.total) as s $r4Join group by o.pid order by o.pid", "pid", "cnt", "s"), expected)
+    }
+  }
+
+  test("GROUP BY keys with the same plain name from different tables stay distinct") {
+    withR4Orders {
+      assertEquals(
+        values(s"select p.age as pa, o.age as oa, count(*) as cnt $r4Join group by p.age, o.age order by p.age", "pa", "oa", "cnt"),
+        List(List(24L, 6L, 1L), List(25L, 5L, 2L), List(40L, 6L, 1L))
+      )
+      assertEquals(rows(s"select count(*) as cnt $r4Join group by p.age, o.age").map(num(_, "cnt")).sorted, List(1L, 1L, 2L))
+      val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(s"select p.age, o.age, count(*) $r4Join group by p.age, o.age"))
+      assert(e.getMessage.contains("ambiguous column 'age', use an alias"), e.getMessage)
+    }
+  }
+
+  test("a joined table name is rejected as qualifier once it has an alias, in every clause") {
+    List(
+      s"select orders.total from people p join orders o on p.id = o.pid",
+      s"select o.total from people p join orders o on p.id = o.pid where orders.total > 1",
+      s"select o.total from people p join orders o on p.id = o.pid order by orders.total",
+      s"select count(*) from people p join orders o on p.id = o.pid group by orders.total",
+      "select name from people p where people.age > 1"
+    ).foreach {
+      sql =>
+        val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("unknown table or alias"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("characterization: with a join p.name and name are two columns with the same label") {
+    withR4Orders {
+      val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(s"select p.name, name $r4Join"))
+      assert(e.getMessage.contains("ambiguous column 'name', use an alias"), e.getMessage)
+    }
+  }
+
+  test("characterization: ON with reversed operands and nested paths keep working") {
+    withR4Orders {
+      assertEquals(values(s"select o.oid from people p join $r4Orders o on o.pid = p.id order by o.oid", "oid"), List(1L, 2L, 3L, 4L).map(List(_)))
+    }
+  }
+
 }
