@@ -765,14 +765,14 @@ object MongoDatabaseMetaData {
     out.toString()
   }
 
-  /**
-    * Rebuilds the connection URL from the parsed [[com.mongodb.ConnectionString]] (scheme, hosts, database) and the query options without credential bearing options
-    * (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. The URL is parsed with a no-op DNS client, so getURL never performs a DNS lookup. If the URL cannot be parsed only the scheme is returned.
-    */
   private object NoDnsClient extends DnsClient {
     override def getResourceRecordData(name: String, recordType: String): java.util.List[String] = java.util.Collections.emptyList[String]()
   }
 
+  /**
+    * Rebuilds the connection URL from the parsed [[com.mongodb.ConnectionString]] (scheme, hosts, database) and the query options without credential bearing options
+    * (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. The URL is parsed with a no-op DNS client, so getURL never performs a DNS lookup. If the URL cannot be parsed only the scheme is returned.
+    */
   private[jdbc] def withoutCredentials(url: String): String = {
     val scheme = if (url != null && url.startsWith("mongodb+srv://")) "mongodb+srv://" else "mongodb://"
     Try(new ConnectionString(url, NoDnsClient)).toOption match {
