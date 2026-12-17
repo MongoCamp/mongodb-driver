@@ -221,6 +221,50 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(releases.get(), 1, "a second close must not release the client again")
   }
 
+  private def countingProvider(created: java.util.concurrent.atomic.AtomicInteger): DatabaseProvider =
+    new DatabaseProvider(MongoConfig.fromPath("unit.test.mongo")) {
+      override protected def createClient(): org.mongodb.scala.MongoClient = {
+        created.incrementAndGet()
+        super.createClient()
+      }
+    }
+
+  test("a closed connection rejects every createStatement and prepareStatement overload and creates no new client") {
+    val created = new java.util.concurrent.atomic.AtomicInteger(0)
+    val c       = new MongoJdbcConnection(countingProvider(created))
+    c.createStatement().executeQuery("select * from people limit 1").close()
+    assertEquals(created.get(), 1)
+    c.close()
+    assert(c.isClosed)
+    val sql = "SELECT * FROM people"
+    intercept[java.sql.SQLException](c.createStatement())
+    intercept[java.sql.SQLException](c.createStatement(0, 0))
+    intercept[java.sql.SQLException](c.createStatement(0, 0, 0))
+    intercept[java.sql.SQLException](c.prepareStatement(sql))
+    intercept[java.sql.SQLException](c.prepareStatement(sql, 0))
+    intercept[java.sql.SQLException](c.prepareStatement(sql, 0, 0))
+    intercept[java.sql.SQLException](c.prepareStatement(sql, 0, 0, 0))
+    intercept[java.sql.SQLException](c.prepareStatement(sql, Array[Int]()))
+    intercept[java.sql.SQLException](c.prepareStatement(sql, Array[String]()))
+    assertEquals(created.get(), 1, "no new MongoClient may be created after close")
+    assert(c.getDatabaseProvider.isClosed, "the provider client must stay closed")
+  }
+
+  test("a statement created before close throws SQLException afterwards and creates no new client") {
+    val created   = new java.util.concurrent.atomic.AtomicInteger(0)
+    val c         = new MongoJdbcConnection(countingProvider(created))
+    val statement = c.createStatement()
+    val prepared  = c.prepareStatement("SELECT * FROM people")
+    statement.executeQuery("select * from people limit 1").close()
+    c.close()
+    intercept[java.sql.SQLException](statement.executeQuery("select * from people limit 1"))
+    intercept[java.sql.SQLException](statement.execute("select * from people limit 1"))
+    intercept[java.sql.SQLException](prepared.executeQuery())
+    intercept[java.sql.SQLException](prepared.execute())
+    assertEquals(created.get(), 1, "no new MongoClient may be created after close")
+    assert(c.getDatabaseProvider.isClosed)
+  }
+
   test("closing a statement twice is a no-op") {
     val c = new MongoJdbcDriver().connect(
       "jdbc:mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
