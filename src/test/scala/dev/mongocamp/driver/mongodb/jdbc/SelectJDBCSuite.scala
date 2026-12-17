@@ -211,4 +211,15 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assert(e2.getMessage.contains("LIKE") && e2.getMessage.contains("string literal"), e2.getMessage)
   }
 
+  test("characterization: LIKE with a bound string containing regex metacharacters matches literally") {
+    val ps = connection.prepareStatement("select name from people where name like ?")
+    List(".*", "(a|b)%", "^M", "M.ssey%", "[M]assey%").foreach {
+      pattern =>
+        ps.setString(1, pattern)
+        assertEquals(countRows(ps.executeQuery()), 0, pattern)
+    }
+    ps.setString(1, "Mass_y%")
+    assertEquals(countRows(ps.executeQuery()), 1)
+  }
+
 }

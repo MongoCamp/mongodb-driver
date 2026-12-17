@@ -94,6 +94,44 @@ class SqlStringLiteralSuite extends BasePersonSuite {
     }
   }
 
+  test("characterization: a backslash directly in front of a closing quote is a plain literal ending in a backslash") {
+    assertEquals(MongoSqlQueryHolder("select t from p where t = 'a\\'").getCollection, "p")
+    assertEquals(MongoSqlQueryHolder("select t from p where t = 'a\\' or t = 'b'").getCollection, "p")
+  }
+
+  test("characterization: a backslash in front of a quote that continues the literal cannot be parsed") {
+    // 'a\'b' reads as the literal 'a\' followed by b'
+    intercept[java.sql.SQLException](MongoSqlQueryHolder("select t from p where t = 'a\\'b'").getCollection)
+    intercept[java.sql.SQLException](MongoSqlQueryHolder("select t from p where t = 'a\\'''").getCollection)
+    // 'a\'' reads as the literal 'a\' followed by an unterminated one: the lexer error is not wrapped
+    val e = intercept[Throwable](MongoSqlQueryHolder("select t from p where t = 'a\\''").getCollection)
+    assert(e.isInstanceOf[net.sf.jsqlparser.parser.TokenMgrException], e.toString)
+  }
+
+  test("characterization: metacharacters in a LIKE pattern are literal (a.c does not match abc)") {
+    withCollection("literal-like-meta", Document("t" -> "a.c"), Document("t" -> "abc"), Document("t" -> "a+c"), Document("t" -> "aac"), Document("t" -> "(x)")) {
+      assertEquals(texts("select t from `literal-like-meta` where t like 'a.c'"), Set("a.c"))
+      assertEquals(texts("select t from `literal-like-meta` where t like 'a+c'"), Set("a+c"))
+      assertEquals(texts("select t from `literal-like-meta` where t like '(x)'"), Set("(x)"))
+    }
+  }
+
+  test("characterization: doubled quote decodes in UPDATE and in a LIKE pattern") {
+    withCollection("literal-quote-update", Document("t" -> "x", "k" -> 1), Document("t" -> "it's here", "k" -> 2)) {
+      run("update `literal-quote-update` set t = 'o''k' where k = 1")
+      assertEquals(texts("select t from `literal-quote-update` where k = 1"), Set("o'k"))
+      assertEquals(texts("select t from `literal-quote-update` where t like 'it''s%'"), Set("it's here"))
+    }
+  }
+
+  test("characterization: invalid ESCAPE clauses are rejected with an IllegalArgumentException") {
+    List("escape ''", "escape 5", "escape '!!'", "escape name").foreach {
+      clause =>
+        val m = intercept[IllegalArgumentException](run(s"select * from people where name like 'a%' $clause")).getMessage
+        assert(m.contains("ESCAPE") && m.contains("single character"), m)
+    }
+  }
+
   test("characterization: a backslash is an ordinary character in a plain literal") {
     withCollection("literal-backslash", Document("t" -> "a\\b"), Document("t" -> "a\\"), Document("t" -> "anb")) {
       assertEquals(texts("select t from `literal-backslash` where t = 'a\\b'"), Set("a\\b"))
