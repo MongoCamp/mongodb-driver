@@ -4,13 +4,17 @@ package dev.mongocamp.driver.mongodb.test
   *   - MONGODB_TEST_HOST (default localhost)
   *   - MONGODB_TEST_PORT (default 27017)
   *   - MONGODB_VERSION (optional, expected server version like 4.4, 8.3 or 8.0.4)
-  * application.conf reads MONGODB_TEST_HOST and MONGODB_TEST_PORT as well.
+  * application.conf reads MONGODB_TEST_HOST and MONGODB_TEST_PORT as well; an empty or blank value counts as unset here, HOCON cannot
+  * ignore an empty value, so leave a variable unset instead of setting it to an empty string.
   */
 object TestServer {
   private def env(name: String): Option[String] = sys.env.get(name).map(_.trim).filter(_.nonEmpty)
 
   val host: String = env("MONGODB_TEST_HOST").getOrElse("localhost")
-  val port: Int    = env("MONGODB_TEST_PORT").map(_.toInt).getOrElse(27017)
+  val port: Int = env("MONGODB_TEST_PORT").map {
+    value =>
+      value.toIntOption.filter(p => p >= 1 && p <= 65535).getOrElse(throw new IllegalArgumentException(s"MONGODB_TEST_PORT must be a port number from 1 to 65535 but is '$value'"))
+  }.getOrElse(27017)
 
   def hostAndPort: String = s"$host:$port"
 
