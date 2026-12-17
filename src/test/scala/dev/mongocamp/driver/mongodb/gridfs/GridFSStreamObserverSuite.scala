@@ -36,6 +36,30 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     }
   }
 
+  test("a failing write unsubscribes the subscription exactly once and done fails with the write error") {
+    val unsubscribes = new AtomicInteger(0)
+    val closes       = new AtomicInteger(0)
+    val out = new OutputStream {
+      override def write(b: Int): Unit = throw new java.io.IOException("disk full")
+      override def close(): Unit       = closes.incrementAndGet()
+    }
+    val subscription = new org.mongodb.scala.Subscription {
+      override def request(n: Long): Unit = ()
+      override def unsubscribe(): Unit    = unsubscribes.incrementAndGet()
+      override def isUnsubscribed: Boolean = unsubscribes.get() > 0
+    }
+    val observer = GridFSStreamObserver(out)
+    observer.onSubscribe(subscription)
+    observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
+    observer.onNext(ByteBuffer.wrap(Array[Byte](2)))
+    assertEquals(unsubscribes.get(), 1)
+    assertEquals(closes.get(), 1)
+    val e = intercept[java.io.IOException](Await.result(observer.done, 1.second))
+    assertEquals(e.getMessage, "disk full")
+    observer.cancel()
+    assertEquals(unsubscribes.get(), 1)
+  }
+
   test("cancel during a write neither blocks nor closes the stream while the write runs, and closes it once") {
     val out      = new BlockingOutputStream
     val observer = GridFSStreamObserver(out)
