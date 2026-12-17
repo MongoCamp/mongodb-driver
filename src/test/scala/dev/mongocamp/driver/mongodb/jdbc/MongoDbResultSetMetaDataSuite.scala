@@ -5,6 +5,14 @@ import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import dev.mongocamp.driver.mongodb.MongoDAO
 import java.sql.ResultSetMetaData
 import munit.FunSuite
+import org.mongodb.scala.bson.BsonBoolean
+import org.mongodb.scala.bson.BsonDouble
+import org.mongodb.scala.bson.BsonInt32
+import org.mongodb.scala.bson.BsonInt64
+import org.mongodb.scala.bson.BsonNull
+import org.mongodb.scala.bson.BsonNumber
+import org.mongodb.scala.bson.BsonString
+import org.mongodb.scala.bson.BsonValue
 import org.mongodb.scala.Document
 
 class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
@@ -125,5 +133,78 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     assertEquals(metaData2.getColumnIndex("intField"), 1)
     assertEquals(metaData2.getColumnIndex("booleanField"), 2)
     assertEquals(metaData2.getColumnIndex("stringField"), 3)
+  }
+
+  // builds a Document from pairs in order (the varargs Document.apply does not accept a pair sequence on Scala 3)
+  private def bsonDocument(pairs: Seq[(String, BsonValue)]): Document = {
+    val bson = new org.bson.BsonDocument()
+    pairs.foreach { case (key, value) => bson.put(key, value) }
+    Document(bson)
+  }
+
+  private def referenceUnion(data: List[Document]): Document = {
+    var row          = data.headOption.getOrElse(throw new java.sql.SQLException("No data in ResultSet")).copy()
+    val distinctKeys = data.flatMap(_.keys).distinct
+    val missingKeys  = distinctKeys.diff(row.keys.toSeq)
+    missingKeys.foreach(
+      key => {
+        data
+          .find(_.get(key).nonEmpty)
+          .map(
+            doc => row = row.updated(key, doc.get(key).get)
+          )
+      }
+    )
+    row
+  }
+
+  private def referenceType(value: Option[BsonValue]): Int = value.orNull match {
+    case _: BsonInt32   => java.sql.Types.INTEGER
+    case _: BsonInt64   => java.sql.Types.BIGINT
+    case _: BsonNumber  => java.sql.Types.DOUBLE
+    case _: BsonString  => java.sql.Types.VARCHAR
+    case _: BsonBoolean => java.sql.Types.BOOLEAN
+    case _              => java.sql.Types.NULL
+  }
+
+  test("metadata of random row lists equals the reference union") {
+    val random = new scala.util.Random(42)
+    val names  = (1 to 15).map(i => "key" + i).toList
+    def randomValue(): BsonValue = random.nextInt(6) match {
+      case 0 => BsonInt32(random.nextInt())
+      case 1 => BsonInt64(random.nextLong())
+      case 2 => BsonDouble(random.nextDouble())
+      case 3 => BsonString("v" + random.nextInt(100))
+      case 4 => BsonBoolean(random.nextBoolean())
+      case _ => BsonNull()
+    }
+    (1 to 200).foreach(
+      _ => {
+        val rows = (1 to (1 + random.nextInt(30))).map(
+          _ => bsonDocument(random.shuffle(names).take(1 + random.nextInt(15)).map(n => n -> randomValue()))
+        ).toList
+        val expected = referenceUnion(rows)
+        val actual   = new MongoDbResultSetMetaData(null, rows)
+        assertEquals((1 to actual.getColumnCount).map(actual.getColumnLabel).toList, expected.keys.toList)
+        assertEquals((1 to actual.getColumnCount).map(actual.getColumnType).toList, expected.keys.toList.map(k => referenceType(expected.get(k))))
+      }
+    )
+  }
+
+  test("a metadata with 2000 columns resolves labels and indexes") {
+    val doc = bsonDocument((1 to 2000).map(i => "c" + i -> (BsonInt32(i): BsonValue)))
+    val md  = new MongoDbResultSetMetaData(null, doc)
+    assertEquals(md.getColumnCount, 2000)
+    assertEquals(md.getColumnIndex(md.getColumnLabel(1)), 1)
+    assertEquals(md.getColumnIndex(md.getColumnLabel(2000)), 2000)
+    assertEquals(md.getColumnIndex("nope"), 0)
+    assertEquals((1 to 2000).map(md.getColumnLabel).toSet, (1 to 2000).map("c" + _).toSet)
+  }
+
+  test("a duplicated label in the select list resolves to its first occurrence") {
+    val md = new MongoDbResultSetMetaData(null, List(Document("a" -> 1, "b" -> 2)), List("a", "b", "a"))
+    assertEquals(md.getColumnIndex("a"), 1)
+    assertEquals(md.getColumnIndex("b"), 2)
+    assertEquals(md.getColumnLabel(1), "a")
   }
 }

@@ -15,6 +15,9 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
   private var collectionDao: MongoDAO[Document] = _
   private var keySet: List[String]              = List.empty
 
+  // test seam: the row copies (NestedPath.copyWith) made while the metadata was built, must stay 0
+  private[jdbc] var rowCopies: Int = 0
+
   def this(dao: MongoDAO[Document]) = {
     this()
     val row: Document = extractDocumentFromDataList(dao.findAggregated(List(Map("$sample" -> Map("size" -> 500)))).resultList())
@@ -35,37 +38,49 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
     this.collectionDao = dao
   }
 
-  def this(dao: MongoDAO[Document], data: List[Document], keySet: List[String]) = {
+  // `nested` are the nested path labels of the select list: their type comes from the first row that has the value, the rows are not copied
+  private[jdbc] def this(dao: MongoDAO[Document], data: Iterable[Document], keySet: List[String], nested: Array[(String, Array[String])]) = {
     this()
     // without rows the columns come from the select list (unless a `*` needs the fields of a row)
-    val row: Document = if (data.isEmpty && keySet.nonEmpty && !keySet.exists(isStarMarker)) Document() else extractDocumentFromDataList(data)
+    val copiesBefore  = NestedPath.copiesOnThisThread
+    val row: Document = if (data.isEmpty && keySet.nonEmpty && !keySet.exists(isStarMarker)) Document() else extractDocumentFromDataList(data, nested)
+    this.rowCopies = (NestedPath.copiesOnThisThread - copiesBefore).toInt
     this.document = row
     this.collectionDao = dao
     this.keySet = keySet
   }
 
-  private def extractDocumentFromDataList(data: List[Document]) = {
-    var row          = data.headOption.getOrElse(throw new SQLException("No data in ResultSet")).copy()
-    val distinctKeys = data.flatMap(_.keys).distinct
-    val missingKeys  = distinctKeys.diff(row.keys.toSeq)
-    missingKeys.foreach(
-      key => {
-        data
-          .find(_.get(key).nonEmpty)
-          .map(
-            doc => row = row.updated(key, doc.get(key).get)
-          )
-      }
+  private[jdbc] def this(dao: MongoDAO[Document], data: Vector[Document], keySet: List[String]) = {
+    this(dao, data: Iterable[Document], keySet, Array.empty[(String, Array[String])])
+  }
+
+  def this(dao: MongoDAO[Document], data: List[Document], keySet: List[String]) = {
+    this(dao, data.toVector, keySet)
+  }
+
+  private def extractDocumentFromDataList(data: Iterable[Document], nested: Array[(String, Array[String])] = Array.empty): Document = {
+    if (data.isEmpty) throw new SQLException("No data in ResultSet")
+    // one pass: the first present value of a key decides, the order is the order of first appearance
+    val union = scala.collection.mutable.LinkedHashMap.empty[String, org.mongodb.scala.bson.BsonValue]
+    data.foreach(
+      doc => doc.iterator.foreach { case (key, value) => if (!union.contains(key)) union.put(key, value) }
     )
-    row
+    val bson = new org.bson.BsonDocument()
+    union.foreach { case (key, value) => bson.put(key, value) }
+    // a nested path label takes the first hit in row order (the literal key or the nested value), written directly into the union
+    nested.foreach {
+      case (label, path) =>
+        data.iterator.map(doc => doc.get(label).orElse(NestedPath.resolve(doc, path))).collectFirst { case Some(v) => v }.foreach(v => bson.put(label, v))
+    }
+    Document(bson)
   }
 
   private def isStarMarker(key: String): Boolean = key == "*" || key.endsWith(".*")
 
   // the columns in select order: aliases and columns by label, `*` and `t.*` expand to the remaining fields of the rows
-  private lazy val columns: List[String] = {
+  private lazy val columns: Vector[String] = {
     if (keySet.isEmpty) {
-      document.keys.toList
+      document.keys.toVector
     }
     else {
       val cleaned = keySet.map(
@@ -81,10 +96,10 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
         }
       )
       val explicit = cleaned.filterNot(isStarMarker).toSet
-      val expanded = document.keys.filterNot(explicit.contains).toList
+      val expanded = document.keys.filterNot(explicit.contains).toVector
       cleaned.flatMap(
-        key => if (isStarMarker(key)) expanded else List(key)
-      ).distinct
+        key => if (isStarMarker(key)) expanded else Vector(key)
+      ).distinct.toVector
     }
   }
 
@@ -169,5 +184,31 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   override def isWrapperFor(iface: Class[_]): Boolean = false
 
-  def getColumnIndex(columnLabel: String): Int = columns.indexOf(columnLabel) + 1
+  private lazy val labelIndex: Map[String, Int] = columns.zipWithIndex.map { case (label, position) => label -> (position + 1) }.toMap
+
+  def getColumnIndex(columnLabel: String): Int = labelIndex.getOrElse(columnLabel, 0)
+}
+
+private[jdbc] object NestedPath {
+
+  // row copies per thread, read by the metadata as a test seam (one increment per copied row)
+  private val copies = new ThreadLocal[Array[Long]] {
+    override def initialValue(): Array[Long] = Array(0L)
+  }
+
+  private[jdbc] def copiesOnThisThread: Long = copies.get()(0)
+
+  /** The row with the values of nested path labels added: a shallow copy. Every row copy of the result set and its metadata goes through here, so it is
+    * counted.
+    */
+  def copyWith(row: Document, additions: Seq[(String, org.mongodb.scala.bson.BsonValue)]): Document = {
+    copies.get()(0) += 1
+    row ++ additions
+  }
+
+  /** The value at the path (`address.city` as `Array("address", "city")`) in the row, if every step is a document. */
+  def resolve(row: Document, path: Array[String]): Option[org.mongodb.scala.bson.BsonValue] =
+    path.foldLeft(Option(row.toBsonDocument: org.mongodb.scala.bson.BsonValue))(
+      (node, key) => node.filter(_.isDocument).flatMap(n => Option(n.asDocument().get(key)))
+    )
 }
