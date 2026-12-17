@@ -43,7 +43,7 @@ The CI runs the full test suite against each of these versions. We also keep tes
 
 Documentation can be found [here](https://mongodb-driver.mongocamp.dev/).
 
-Upgrading from 3.3.x? Read the [Migration Guide for 3.4](https://mongodb-driver.mongocamp.dev/documentation/migration-3.4.html).
+Upgrading from 3.3.x? Read the [Migration Guide for 4.0](https://mongodb-driver.mongocamp.dev/documentation/migration-4.0.html).
 
 ## Version
 
