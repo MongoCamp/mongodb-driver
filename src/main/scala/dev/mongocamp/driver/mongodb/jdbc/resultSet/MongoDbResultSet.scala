@@ -56,13 +56,15 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   override def isClosed: Boolean = super.isClosed || connectionClosed()
 
   private var currentRow: Document = _
+  private var rawRow: Document     = null
   private var index: Int           = 0
 
   // a selected nested path (`SELECT address.city`) is stored nested in the document but labelled with the path: make it readable by its label
+  private lazy val nestedLabels: List[String] = keySet.filter(
+    label => label.contains(".") && !label.endsWith(".*") && !label.startsWith("(")
+  )
+
   private lazy val rows: List[Document] = {
-    val nestedLabels = keySet.filter(
-      label => label.contains(".") && !label.endsWith(".*") && !label.startsWith("(")
-    )
     if (data == null || nestedLabels.isEmpty) data
     else {
       data.map(
@@ -85,7 +87,11 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
 
   private lazy val metaData = new MongoDbResultSetMetaData(collectionDao, rows, keySet)
 
-  def getDocument: Document = currentRow
+  /** The row as selected (without the values resolved for the labels of nested paths). */
+  def getDocument: Document = rawRow
+
+  // the resolved nested path labels exist only for reading, they are not part of the row that is written back
+  private def writableRow: Document = nestedLabels.filterNot(rawRow.contains).foldLeft(currentRow)((row, label) => row - label)
 
   override def next(): Boolean = {
     checkClosed()
@@ -95,11 +101,13 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     else {
       if (index == 0 || (currentRow != null && index < rows.size)) {
         currentRow = rows(index)
+        rawRow = data(index)
         index += 1
         true
       }
       else {
         currentRow = null
+        rawRow = null
         false
       }
     }
@@ -603,22 +611,23 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
   override def updateObject(columnLabel: String, x: Any): Unit = {
     checkClosed()
     currentRow = currentRow.updated(columnLabel, BsonConverter.toBson(x))
+    rawRow = rawRow.updated(columnLabel, BsonConverter.toBson(x))
     data.updated(index, currentRow)
   }
 
   override def insertRow(): Unit = {
     checkClosed()
-    collectionDao.insertOne(currentRow).resultOption(queryTimeOut)
+    collectionDao.insertOne(writableRow).resultOption(queryTimeOut)
   }
 
   override def updateRow(): Unit = {
     checkClosed()
-    collectionDao.replaceOne(currentRow).resultOption(queryTimeOut)
+    collectionDao.replaceOne(writableRow).resultOption(queryTimeOut)
   }
 
   override def deleteRow(): Unit = {
     checkClosed()
-    collectionDao.deleteOne(currentRow).resultOption(queryTimeOut)
+    collectionDao.deleteOne(writableRow).resultOption(queryTimeOut)
   }
 
   override def refreshRow(): Unit = {
@@ -626,7 +635,9 @@ class MongoDbResultSet(collectionDao: MongoDAO[Document], data: List[Document], 
     currentRow.get("_id") match {
       case Some(id) =>
         collectionDao.find(Map("_id" -> id)).resultOption(queryTimeOut) match {
-          case Some(document) => currentRow = document
+          case Some(document) =>
+            currentRow = document
+            rawRow = document
           case None           => throw new SQLException("Row not found")
         }
       case None => throw new SQLException("No _id field in current row")

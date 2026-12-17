@@ -466,6 +466,7 @@ class MongoSqlQueryHolder {
             aliasName
           }
         )
+        val baseAliased = alias.nonEmpty
         // an unaliased base table of a join is addressed by its table name like an alias
         if (alias.isEmpty && Option(plainSelect.getJoins).exists(!_.isEmpty)) {
           val tableAlias = sqlTable.getName.trim
@@ -591,16 +592,38 @@ class MongoSqlQueryHolder {
         val baseTableName = sqlTable.getName.trim
         val qualifiers    = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
         val stripQualifier = maybeDistinct.isEmpty && (maybeGroupByElement.nonEmpty || !keepOneDocument)
-        def isStar(se: SelectItem[_]): Boolean = isAllColumns(se)
+        def isStar(se: SelectItem[?]): Boolean = isAllColumns(se)
         // the path of a column in the document: a column of the base collection without alias is not nested under its table name
         def sourcePathOf(expression: Expression): String =
           if (stripQualifier && alias.isEmpty && expression.isInstanceOf[Column]) selectLabel(expression.toString, List(baseTableName)) else expression.toString
-        def sourcePath(se: SelectItem[_]): String = sourcePathOf(se.getExpression.asInstanceOf[Expression])
+        def sourcePath(se: SelectItem[?]): String = sourcePathOf(se.getExpression.asInstanceOf[Expression])
         def labelOf(expression: Expression): String =
           if (stripQualifier && expression.isInstanceOf[Column]) selectLabel(expression.toString, qualifiers) else expression.toString
+        // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
+        def expandTable(qualifier: String): Any = {
+          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(qualifier))
+          joined match {
+            case Some(name) => "$" + name
+            case None =>
+              if (qualifier.equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
+              else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
+          }
+        }
+        def qualifierOf(expression: Expression): String = expression.toString.takeWhile(_ != '.')
+        // with an alias or a join the rows are still nested per table: a column that names no table is read from the merged row of all tables
+        def rowResolved(expression: Expression): Boolean =
+          alias.nonEmpty && stripQualifier && maybeGroupByElement.isEmpty && expression.isInstanceOf[Column] &&
+            !qualifiers.exists(_.equalsIgnoreCase(qualifierOf(expression))) && !expression.toString.endsWith("*")
+        def mergedRowPath(path: String): Any =
+          Map(
+            "$let" -> Map(
+              "vars" -> Map("row" -> Map("$mergeObjects" -> (alias.toList ++ joinNames).map(expandTable))),
+              "in"   -> ("$$row." + path)
+            )
+          )
         val groupByStrings = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.map(_.toString).toList).getOrElse(List.empty)
         // after $group a column of the group key is found under its plain name
-        def outputPath(se: SelectItem[_]): String =
+        def outputPath(se: SelectItem[?]): String =
           if (se.getExpression.isInstanceOf[Column] && groupByStrings.contains(se.getExpression.toString)) labelOf(se.getExpression.asInstanceOf[Expression]) else sourcePath(se)
         maybeGroupByElement.foreach(
           gbEl => {
@@ -690,7 +713,7 @@ class MongoSqlQueryHolder {
         }
         val seenLabels = mutable.Map[String, String]()
         selectItems.foreach {
-          case se: SelectItem[_] =>
+          case se: SelectItem[?] =>
             val expression = se.getExpression.toString
             if (isStar(se)) {
               selectColumns += expression
@@ -702,30 +725,26 @@ class MongoSqlQueryHolder {
                   if (stripQualifier && se.getExpression.isInstanceOf[Column]) selectLabel(expression, qualifiers) else expression
                 )
               if (stripQualifier) {
-                seenLabels.get(label.toLowerCase).filterNot(_ == expression.toLowerCase).foreach {
+                val column = se.getExpression.isInstanceOf[Column]
+                val qualifier = qualifierOf(se.getExpression.asInstanceOf[Expression])
+                if (column && baseAliased && qualifier.equalsIgnoreCase(baseTableName) && !qualifiers.filterNot(_.equalsIgnoreCase(baseTableName)).exists(_.equalsIgnoreCase(qualifier))) {
+                  throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
+                }
+                // the same column with and without qualifier is one column
+                val source = if (column && se.getAlias == null && joinNames.isEmpty) label.toLowerCase else expression.toLowerCase
+                seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
                   _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
                 }
-                seenLabels += label.toLowerCase -> expression.toLowerCase
+                seenLabels += label.toLowerCase -> source
               }
               selectColumns += label
             }
-          case _ =>
-        }
-        // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
-        def expandTable(qualifier: String): Any = {
-          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(qualifier))
-          joined match {
-            case Some(name) => "$" + name
-            case None =>
-              if (qualifier.equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
-              else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
-          }
         }
         // a select list with `*` or `t.*` is built in select order, a later item wins over an earlier field of the same name;
         // `*` expands every table of the FROM clause in order
         if (hasAllColumns) {
           val parts = selectItems.zipWithIndex.flatMap {
-            case (se: SelectItem[_], index) =>
+            case (se: SelectItem[?], index) =>
               val expression = se.getExpression.toString
               if (expression == "*") (alias.getOrElse(baseTableName) :: joinNames.toList).map(expandTable)
               else if (expression.endsWith(".*")) List(expandTable(expression.substring(0, expression.length - 2)))
@@ -737,26 +756,22 @@ class MongoSqlQueryHolder {
                 if (label.contains(".")) {
                   throw new IllegalArgumentException(s"column '$label' next to * needs an alias (the label must not contain a dot)")
                 }
-                List(Map(label -> ("$" + sourcePath(se))))
+                val column = se.getExpression.asInstanceOf[Expression]
+                List(Map(label -> (if (rowResolved(column)) mergedRowPath(column.toString) else "$" + sourcePath(se))))
               }
-            case _ => throw new IllegalArgumentException("not supported sql command type")
           }
           aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
         }
         if (selectItems.nonEmpty && !hasAllColumns) {
           val addFields = selectItems.filter {
-            case e: SelectItem[Expression] =>
-              e.getAlias match {
-                case null => false
-                case _ =>
-                  true
-              }
-            case _ => false
+            case e: SelectItem[Expression] => e.getAlias != null || rowResolved(e.getExpression)
           }
           val fields: Map[String, Any] = addFields
             .map(_.asInstanceOf[SelectItem[Expression]])
             .map(
-              e => e.getAlias.getName -> ("$" + outputPath(e))
+              e =>
+                Option(e.getAlias).map(_.getName).getOrElse(e.getExpression.toString) ->
+                  (if (rowResolved(e.getExpression)) mergedRowPath(e.getExpression.toString) else "$" + outputPath(e))
             )
             .toMap
 
