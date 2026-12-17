@@ -103,18 +103,25 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def getDatabaseProductName: String = DatabaseNameKey
 
   // the server's buildInfo: `version` and `versionArray` (major, minor, patch, ...)
+  // read once per connection and cached there
   private def serverBuildInfo: Document = {
     checkConnectionOpen()
-    sqlErrors(connection.getDatabaseProvider.runCommand(Document("buildInfo" -> 1)).result(10))
+    connection.serverBuildInfo.getOrElse {
+      val info = sqlErrors(connection.getDatabaseProvider.runCommand(Document("buildInfo" -> 1)).result(10))
+      connection.serverBuildInfo = Some(info)
+      info
+    }
   }
 
-  override def getDatabaseProductVersion: String = serverBuildInfo.getString("version")
+  override def getDatabaseProductVersion: String = sqlErrors(serverBuildInfo.getString("version"))
 
   private def serverVersionPart(index: Int): Int =
-    serverBuildInfo
-      .get("versionArray")
-      .map(_.asArray().get(index).asNumber().intValue())
-      .getOrElse(throw new SQLException("buildInfo has no versionArray"))
+    sqlErrors(
+      serverBuildInfo
+        .get("versionArray")
+        .map(_.asArray().get(index).asNumber().intValue())
+        .getOrElse(throw new SQLException("buildInfo has no versionArray"))
+    )
 
   override def getDriverName: String = BuildInfo.name
 
