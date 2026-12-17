@@ -103,9 +103,9 @@ class SqlStringLiteralSuite extends BasePersonSuite {
     // 'a\'b' reads as the literal 'a\' followed by b'
     intercept[java.sql.SQLException](MongoSqlQueryHolder("select t from p where t = 'a\\'b'").getCollection)
     intercept[java.sql.SQLException](MongoSqlQueryHolder("select t from p where t = 'a\\'''").getCollection)
-    // 'a\'' reads as the literal 'a\' followed by an unterminated one: the lexer error is not wrapped
-    val e = intercept[Throwable](MongoSqlQueryHolder("select t from p where t = 'a\\''").getCollection)
-    assert(e.isInstanceOf[net.sf.jsqlparser.parser.TokenMgrException], e.toString)
+    // 'a\'' reads as the literal 'a\' followed by an unterminated one: the lexer error is reported as SQLException with the lexer error as cause
+    val e = intercept[java.sql.SQLException](MongoSqlQueryHolder("select t from p where t = 'a\\''").getCollection)
+    assert(e.getCause.isInstanceOf[net.sf.jsqlparser.parser.TokenMgrException], e.toString)
   }
 
   test("characterization: metacharacters in a LIKE pattern are literal (a.c does not match abc)") {

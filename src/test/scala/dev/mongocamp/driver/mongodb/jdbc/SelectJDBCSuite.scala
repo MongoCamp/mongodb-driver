@@ -222,4 +222,14 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(countRows(ps.executeQuery()), 1)
   }
 
+  test("a lexer error in the SQL (unterminated literal after a backslash) is reported as SQLException") {
+    val sql = "select name from people where name = 'a\\''"
+    intercept[java.sql.SQLException](connection.createStatement().executeQuery(sql))
+    intercept[java.sql.SQLException](connection.createStatement().executeUpdate(sql))
+    intercept[java.sql.SQLException](connection.createStatement().execute(sql))
+    val ps = connection.prepareStatement("select name from people where name = ?")
+    ps.setString(1, "a\\'")
+    intercept[java.sql.SQLException](ps.executeQuery())
+  }
+
 }
