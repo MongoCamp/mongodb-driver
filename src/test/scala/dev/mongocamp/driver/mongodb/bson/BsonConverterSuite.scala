@@ -198,6 +198,32 @@ class BsonConverterSuite extends munit.FunSuite {
     assert(!doc.toBsonDocument.getDocument("a").containsKey("c"))
   }
 
+  test("updateDocumentValue treats a null parent like a missing key") {
+    val r = BsonConverter.updateDocumentValue(Document("address" -> BsonNull()), "address.city", "Berlin")
+    assertEquals(r.toBsonDocument.getDocument("address").getString("city").getValue, "Berlin")
+    val nested = BsonConverter.updateDocumentValue(Document("a" -> Document("b" -> BsonNull(), "keep" -> 1)), "a.b.c", 7)
+    val a      = nested.toBsonDocument.getDocument("a")
+    assertEquals(a.getDocument("b").getInt32("c").getValue, 7)
+    assertEquals(a.getInt32("keep").getValue, 1)
+  }
+
+  test("updateDocumentValue still throws for a non-null, non-document parent") {
+    List[BsonValue](BsonString("text"), BsonInt32(5), BsonArray(1, 2)).foreach {
+      parent =>
+        intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(Document("a" -> parent), "a.b", 1))
+    }
+  }
+
+  // characterization
+  test("updateDocumentValue leaves an existing document parent and a missing key as before") {
+    val existing = BsonConverter.updateDocumentValue(Document("a" -> Document("x" -> 1)), "a.y", 2).toBsonDocument.getDocument("a")
+    assertEquals(existing.getInt32("x").getValue, 1)
+    assertEquals(existing.getInt32("y").getValue, 2)
+    val missing = BsonConverter.updateDocumentValue(Document("z" -> 1), "a.b", 3).toBsonDocument
+    assertEquals(missing.getDocument("a").getInt32("b").getValue, 3)
+    assertEquals(missing.getInt32("z").getValue, 1)
+  }
+
   test("updateDocumentValue throws when a parent is not a document") {
     val doc = Document("a" -> "text")
     intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b.c", 1))
@@ -226,10 +252,10 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(stored.get(1).asDocument().getInt32("k").getValue, 1)
   }
 
-  test("updateDocumentValue throws when the parent is BsonNull") {
+  test("updateDocumentValue does not modify the input when the parent is BsonNull") {
     val doc = Document("a" -> org.bson.BsonNull.VALUE)
-    val ex  = intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b", 1))
-    assert(ex.getMessage.contains("not a document"), ex.getMessage)
+    val r   = BsonConverter.updateDocumentValue(doc, "a.b", 1)
+    assertEquals(r.toBsonDocument.getDocument("a").getInt32("b").getValue, 1)
     assert(doc.toBsonDocument.get("a").isNull)
   }
 
