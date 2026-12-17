@@ -103,7 +103,8 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
         }
       }
       catch {
-        case t: Throwable => onError(t)
+        // a write error ends the download: stop the driver from streaming further chunks that would be discarded
+        case t: Throwable => if (terminate(t)) Option(subscription.get()).foreach(_.unsubscribe())
       }
       finally end()
     }
