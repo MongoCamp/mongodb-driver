@@ -59,7 +59,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
       _ => true
     }
     else {
-      val regex = Pattern.compile(MongoSqlQueryHolder.likeToRegex(pattern, Some(getSearchStringEscape.charAt(0))), Pattern.DOTALL)
+      val regex = Pattern.compile(MongoSqlQueryHolder.likeToRegex(pattern, Some(getSearchStringEscape.charAt(0)), lenientEscape = true), Pattern.DOTALL)
       name => regex.matcher(name).matches()
     }
   }

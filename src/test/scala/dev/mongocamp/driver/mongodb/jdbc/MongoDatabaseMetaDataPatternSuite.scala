@@ -3,7 +3,6 @@ package dev.mongocamp.driver.mongodb.jdbc
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.sql.ResultSet
-import java.sql.SQLException
 import org.mongodb.scala.Document
 
 class MongoDatabaseMetaDataPatternSuite extends BaseJdbcSuite {
@@ -86,8 +85,11 @@ class MongoDatabaseMetaDataPatternSuite extends BaseJdbcSuite {
     assertEquals(values(metaData.getSchemas(null, "mongocamp-unit-test"), "TABLE_SCHEM"), List(schema))
   }
 
-  test("an invalid escape sequence throws a SQLException") {
-    intercept[SQLException](metaData.getTables(null, schema, "metapat\\x", null))
+  test("an escape character before any other character is a literal backslash") {
+    assertEquals(tables("metapat\\x"), Nil)
+    assertEquals(tables("metapat\\"), Nil)
+    assertEquals(tables("metapat\\x%"), Nil)
+    assertEquals(tables("metapat\\%pct"), List("metapat%pct"))
   }
 
   test("getColumns applies the patterns to schema, table and column name") {
