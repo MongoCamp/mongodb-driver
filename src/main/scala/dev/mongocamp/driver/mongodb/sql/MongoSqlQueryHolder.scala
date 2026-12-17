@@ -1009,9 +1009,11 @@ class MongoSqlQueryHolder {
 
 object MongoSqlQueryHolder {
 
-  // SQL LIKE: consecutive % collapse to one .* (avoids catastrophic backtracking), _ matches one char, everything else is literal
-  // With an escape character, the escape followed by %, _ or the escape itself stands for that literal character; any other use is rejected.
-  private[mongodb] def likeToRegex(pattern: String, escape: Option[Char] = None): String = {
+  // SQL LIKE: consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
+  // `%a%a%a%b`, still backtrack polynomially in the server regex: limit % in untrusted input, see docs sql/index.md), _ matches one
+  // char, everything else is literal. With an escape character, the escape followed by %, _ or the escape itself stands for that
+  // literal character; any other use is rejected, or with `lenientEscape` (JDBC metadata patterns) the escape character is literal.
+  private[mongodb] def likeToRegex(pattern: String, escape: Option[Char] = None, lenientEscape: Boolean = false): String = {
     val builder            = new StringBuilder("^")
     var previousWasPercent = false
     var i                  = 0
@@ -1021,7 +1023,10 @@ object MongoSqlQueryHolder {
     }
     while (i < pattern.length) {
       val c = pattern.charAt(i)
-      if (escape.contains(c)) {
+      if (escape.contains(c) && lenientEscape && (i + 1 >= pattern.length || !"%_".contains(pattern.charAt(i + 1)) && !escape.contains(pattern.charAt(i + 1)))) {
+        literal(c)
+      }
+      else if (escape.contains(c)) {
         if (i + 1 >= pattern.length) {
           throw new IllegalArgumentException("LIKE pattern must not end with the escape character")
         }
