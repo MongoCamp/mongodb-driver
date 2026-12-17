@@ -891,7 +891,7 @@ object MongoSqlQueryHolder {
 
   // SQL LIKE: consecutive % collapse to one .* (avoids catastrophic backtracking), _ matches one char, everything else is literal
   // With an escape character, the escape followed by %, _ or the escape itself stands for that literal character; any other use is rejected.
-  private[sql] def likeToRegex(pattern: String, escape: Option[Char] = None): String = {
+  private[mongodb] def likeToRegex(pattern: String, escape: Option[Char] = None): String = {
     val builder            = new StringBuilder("^")
     var previousWasPercent = false
     var i                  = 0
