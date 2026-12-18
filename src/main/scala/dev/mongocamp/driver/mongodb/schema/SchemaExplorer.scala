@@ -386,7 +386,7 @@ class SchemaExplorer {
       .map(_.getLongValue("c"))
     val sampledDataCount = sampledDataCountOption.getOrElse(-1L)
     val fieldsMap        = mutable.Map[String, SchemaAnalysisField]()
-    fieldsMap.put(emptyField.name, emptyField.copy(count = sampledDataCount))
+    fieldsMap.put(emptyField.name, emptyField.copy(count = sampledDataCount, subFields = ArrayBuffer()))
     dbResponse.foreach(
       document => {
         val documentMap        = mapFromDocument(document)
@@ -408,7 +408,7 @@ class SchemaExplorer {
 
         val parent = fieldsMap.getOrElse(
           parentName, {
-            val newF = emptyField.copy(name = parentName)
+            val newF = emptyField.copy(name = parentName, subFields = ArrayBuffer())
             fieldsMap.put(parentName, newF)
             newF
           }
