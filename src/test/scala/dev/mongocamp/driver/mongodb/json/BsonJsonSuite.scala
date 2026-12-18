@@ -1,11 +1,15 @@
 package dev.mongocamp.driver.mongodb.json
 
+import io.circe.Json
+import org.bson.BsonArray
 import org.bson.BsonDocument
+import org.bson.BsonInt32
+import org.bson.BsonNull
 import org.bson.BsonValue
 import scala.jdk.CollectionConverters._
 
-/** Task 10b (RED until `BsonJson` exists): the direct BSON to JSON conversion equals the old `asMap` + `encodeMapStringAny` path. Needs the seam
-  * `private[mongodb] object BsonJson { def toJson(value: org.bson.BsonValue): io.circe.Json }` in package `dev.mongocamp.driver.mongodb.json`.
+/** The direct BSON to JSON conversion equals the old `asMap` + `encodeMapStringAny` path (documents in nested arrays and non-finite `Decimal128` values
+  * are the intended differences).
   */
 class BsonJsonSuite extends munit.FunSuite {
   import BsonJsonFixtures._
@@ -64,28 +68,110 @@ class BsonJsonSuite extends munit.FunSuite {
     assertEquals(canonical(BsonJson.toJson(scalars)), canonical(oldValueToJson(scalars)))
   }
 
-  test("decimal128 NaN, Infinity and negative zero throw like the old path (ArithmeticException)") {
+  test("the old path throws an ArithmeticException for decimal128 NaN, Infinity and negative zero") {
     unconvertibleDecimals.foreach {
       case (name, value) =>
-        intercept[ArithmeticException](BsonJson.toJson(value))
         intercept[ArithmeticException](oldDocumentToJson(new BsonDocument("v", value)))
-        intercept[ArithmeticException](BsonJson.toJson(new BsonDocument("v", value)))
         assert(name.nonEmpty)
     }
   }
 
-  test("quirk, kept bug-compatible: a document inside an array inside an array converts like the old path (an object with the field underlying holding BsonDocument.toString)") {
-    assertEquals(canonical(BsonJson.toJson(quirkDocument)), canonical(oldDocumentToJson(quirkDocument)))
+  private val nonFiniteDecimals: List[(String, org.bson.BsonDecimal128, String)] =
+    unconvertibleDecimals.collect {
+      case (name, value) if name != "negative zero" => (name, value, value.getValue.toString)
+    }
+
+  private def bsonArrayOf(values: BsonValue*): BsonArray = new BsonArray(values.asJava)
+
+  test("decimal128 NaN and the infinities are JSON strings") {
+    assertEquals(nonFiniteDecimals.map(_._3), List("NaN", "Infinity", "-Infinity"))
+    nonFiniteDecimals.foreach {
+      case (_, value, text) =>
+        assertEquals(BsonJson.toJson(value), Json.fromString(text))
+        assertEquals(BsonJson.toJson(new BsonDocument("v", value)), Json.obj("v" -> Json.fromString(text)))
+    }
   }
 
-  quirkDocuments.foreach {
-    case (name, document) =>
-      test(s"quirk, kept bug-compatible: $name converts like the old path") {
-        assertEquals(canonical(BsonJson.toJson(document)), canonical(oldDocumentToJson(document)))
-      }
+  test("decimal128 NaN and the infinities are JSON strings in an array and in a nested array") {
+    nonFiniteDecimals.foreach {
+      case (_, value, text) =>
+        val s = Json.fromString(text)
+        assertEquals(BsonJson.toJson(bsonArrayOf(new BsonInt32(1), value)), Json.arr(Json.fromInt(1), s))
+        assertEquals(BsonJson.toJson(new BsonDocument("a", bsonArrayOf(bsonArrayOf(value, new BsonDocument("d", value))))), Json.obj("a" -> Json.arr(Json.arr(s, Json.obj("d" -> s)))))
+    }
   }
 
-  test("a top level array with a document inside converts like the old path") {
-    assertEquals(canonical(BsonJson.toJson(quirkArray)), canonical(oldValueToJson(quirkArray)))
+  test("decimal128 NaN and the infinities in a Document are JSON strings for encodeAnyToJson and the Document codec") {
+    nonFiniteDecimals.foreach {
+      case (_, value, text) =>
+        val document = org.mongodb.scala.Document(new BsonDocument("v", value))
+        val expected = Json.obj("v" -> Json.fromString(text))
+        assertEquals(CirceConverter.encodeAnyToJson(document), expected)
+        assertEquals(CirceConverter.encodeAnyToJson(Map[String, Any]("d" -> document)), Json.obj("d" -> expected))
+        assertEquals(new JsonConverter().toJson(document), expected.noSpaces)
+    }
+  }
+
+  test("a decimal128 negative zero still throws an ArithmeticException") {
+    intercept[ArithmeticException](BsonJson.toJson(new BsonDocument("v", unconvertibleDecimals.last._2)))
+  }
+
+  // a document inside a nested array is a JSON object (the old path encoded it as {"underlying": "<BsonDocument.toString>"})
+  private val xy    = Json.obj("x" -> Json.fromInt(1), "y" -> Json.fromString("s"))
+  private val xOnly = Json.obj("x" -> Json.fromInt(1))
+  private val quirkDocumentsByName: Map[String, BsonDocument] = quirkDocuments.toMap
+
+  test("a document inside an array inside an array is a JSON object") {
+    assertEquals(BsonJson.toJson(quirkDocument), Json.obj("a" -> Json.arr(Json.arr(xy))))
+  }
+
+  test("a document in three nested arrays is a JSON object") {
+    assertEquals(BsonJson.toJson(quirkDocumentsByName("a document in three nested arrays")), Json.obj("a" -> Json.arr(Json.arr(Json.arr(xOnly)))))
+  }
+
+  test("a document with an array in an array of a document converts the nested document to a JSON object") {
+    val expected = Json.obj("a" -> Json.arr(Json.obj("k" -> Json.arr(Json.arr(xy)))))
+    assertEquals(BsonJson.toJson(quirkDocumentsByName("a document with an array in an array of a document")), expected)
+  }
+
+  test("a top level array with a document inside converts the documents in nested arrays to JSON objects") {
+    assertEquals(BsonJson.toJson(quirkArray), Json.arr(xOnly, Json.arr(Json.obj("y" -> Json.fromString("s")))))
+  }
+
+  test("object keys are in document order for the documents inside nested arrays") {
+    jsonShapeEqualsBsonShape(quirkDocument)
+    quirkDocuments.foreach(d => jsonShapeEqualsBsonShape(d._2))
+    jsonShapeEqualsBsonShape(quirkArray)
+    jsonShapeEqualsBsonShape(unorderedNested)
+  }
+
+  private def unordered: BsonDocument =
+    new BsonDocument("zeta", new BsonInt32(1))
+      .append("alpha", new BsonInt32(2))
+      .append("mid", new BsonInt32(3))
+      .append("beta", new BsonInt32(4))
+      .append("omega", new BsonInt32(5))
+
+  private def unorderedNested: BsonDocument = new BsonDocument("a", bsonArrayOf(bsonArrayOf(unordered)))
+
+  private def jsonShapeEqualsBsonShape(value: BsonValue): Unit = assertEquals(jsonShape(BsonJson.toJson(value)), bsonShape(value))
+
+  test("the keys of a document with five keys inside a nested array keep their order") {
+    val keys = BsonJson.toJson(unorderedNested).hcursor.downField("a").downN(0).downN(0).keys.map(_.toList)
+    assertEquals(keys, Some(List("zeta", "alpha", "mid", "beta", "omega")))
+  }
+
+  test("encodeAnyToJson of a Document keeps the order of five keys") {
+    val keys = CirceConverter.encodeAnyToJson(org.mongodb.scala.Document(unordered)).asObject.map(_.keys.toList)
+    assertEquals(keys, Some(List("zeta", "alpha", "mid", "beta", "omega")))
+    val inMap = CirceConverter.encodeAnyToJson(Map[String, Any]("d" -> org.mongodb.scala.Document(unordered))).hcursor.downField("d").keys.map(_.toList)
+    assertEquals(inMap, Some(List("zeta", "alpha", "mid", "beta", "omega")))
+  }
+
+  test("mixed nested arrays keep their scalars next to the converted documents") {
+    val inner    = new BsonArray(java.util.Arrays.asList[BsonValue](new BsonInt32(1), new BsonDocument("x", new BsonInt32(2)), BsonNull.VALUE))
+    val document = new BsonDocument("a", new BsonArray(java.util.Arrays.asList[BsonValue](inner)))
+    val expected = Json.obj("a" -> Json.arr(Json.arr(Json.fromInt(1), Json.obj("x" -> Json.fromInt(2)), Json.Null)))
+    assertEquals(BsonJson.toJson(document), expected)
   }
 }

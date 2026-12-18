@@ -18,10 +18,13 @@ For scala 3 you can ignore this issue.
 ## Key order
 From 4.0.0 `encodeAnyToJson` lists the keys of a case class in declaration order and the keys of a `Map` in the iteration order of the map (a `ListMap` keeps its insertion order, a plain `Map` of more than four entries has no defined order). This applies to `toJson` of `Any` and `Map[String, Any]` values (and case classes inside them), to `AnyCodec`, `MapStringAnyCodec` and to the parameters of `MongoPreparedStatement`. Up to 3.3.7 the keys were listed in hash order. The JSON content is the same, JSON object key order is not semantic, but the text differs, so do not compare JSON strings of these values.
 
-`toJson[A](a)` of a typed case class uses the derived circe encoder and listed the fields in declaration order in 3.3.7 already. `toJson(document)` converts the document through a `mutable.HashMap`, so the key order of a `Document` is still not defined.
+`toJson[A](a)` of a typed case class uses the derived circe encoder and listed the fields in declaration order in 3.3.7 already. A `Document` keeps the key order of the document, also inside arrays and when it is a value of an `Any` or `Map[String, Any]`. Up to 3.3.7 `toJson(document)` listed the keys in hash order.
 
-## Document in `encodeAnyToJson`
-Every `org.mongodb.scala.Document` passed to `encodeAnyToJson` is encoded as `{"underlying": "<toString>"}`, because the `Document` case is unreachable behind the `Product` case (kept as in 3.3.7, not fixed in 4.0). For typed reads this means that a document inside an array inside an array (a field like `List[List[Inner]]`) cannot be decoded and fails with `MongoCampDecodingException`.
+## Decimal128 NaN and infinity
+A `Decimal128` of `NaN`, `Infinity` or `-Infinity` has no `BigDecimal`. `toJson` and `encodeAnyToJson` write it as the string `"NaN"`, `"Infinity"` or `"-Infinity"` (up to 3.3.7 they threw an `ArithmeticException`). A typed read of such a field into a number fails with a decoding error, use a `String` field for it. `BsonConverter.fromBson` and `BsonConverter.asMap` still throw an `ArithmeticException` for these values, and so does a negative zero `Decimal128` everywhere.
+
+## Document fields in typed reads
+A field of type `Document` or `List[Document]` in a case class cannot be read by a typed read (e.g. in a `MongoDAO`). The JSON of the stored document is an object, but `DocumentOneCodec` (and `DocumentOneFormat`) decodes a `Document` from a JSON string, so decoding fails. This is not new in 4.0.0 (before, such a field failed the same way). Use a `Map[String, Any]` field (decoded with `MapStringAnyCodec`) or a circe `Json` field instead.
 
 ## Implicit AnyCodec
 `CirceCodecs` has an implicit `Codec[Any]` (`AnyCodec`). Under Scala 3 it can be chosen instead of the encoder of a field type, e.g. for a `Status.Value` field in a sttp request body. To use only your own encoders, override it with a non implicit value in your schema:
