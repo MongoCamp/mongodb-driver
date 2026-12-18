@@ -268,6 +268,26 @@ class MongoDbResultSetNumericSuite extends FunSuite {
     assertEquals(single(dec("-0")).getBigDecimal("v").signum(), 0)
   }
 
+  test("getBigDecimal of a Decimal128 negative zero keeps the scale of the value like getObject and getString") {
+    assertEquals(single(dec("-0.000")).getBigDecimal("v").scale(), 3)
+    assertEquals(single(dec("-0.000")).getBigDecimal(1).signum(), 0)
+    assertEquals(single(dec("-0E+3")).getBigDecimal("v").scale(), -3)
+    assertEquals(single(dec("-0")).getBigDecimal("v").scale(), 0)
+    assertEquals(single(dec("-0.000")).getLong("v"), 0L)
+    List("-0", "-0.000", "-0E+3").foreach {
+      text =>
+        val rs = single(dec(text))
+        assert(rs.getObject("v") != null)
+        assert(rs.getString("v") != null)
+    }
+  }
+
+  test("getBigDecimal of a tiny negative Decimal128 is exact and not zero") {
+    assertEquals(single(dec("-1E-6176")).getBigDecimal("v"), new java.math.BigDecimal("-1E-6176"))
+    assertEquals(single(dec("-1E-400")).getBigDecimal("v"), new java.math.BigDecimal("-1E-400"))
+    assertEquals(single(dec("-1E-400")).getLong("v"), 0L)
+  }
+
   test("numberFormatFallbacks counts getDouble(\"abc\") and getLong(\"NaN\")") {
     val rs     = single(new BsonString("abc"))
     val before = rs.numberFormatFallbacks
