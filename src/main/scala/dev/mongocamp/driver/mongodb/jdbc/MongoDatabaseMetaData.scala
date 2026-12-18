@@ -4,6 +4,7 @@ import com.mongodb.ConnectionString
 import com.mongodb.spi.dns.DnsClient
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.CollectionInfo
+import dev.mongocamp.driver.mongodb.database.ConfigHelper
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
@@ -418,6 +419,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     new MongoDbResultSet(null, documents, 10)
   }
 
+  /** Sample size for the column analysis of `getColumns` (config `dev.mongocamp.mongodb.jdbc.schemaSampleSize`); `None` analyses every document. */
+  private[jdbc] def schemaSampleSize: Option[Int] = MongoDatabaseMetaData.configuredSchemaSampleSize
+
   override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = sqlErrors {
     val schemaMatches     = patternMatcher(schemaPattern)
     val tableNameMatches  = patternMatcher(tableNamePattern)
@@ -425,6 +429,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     val databaseNames     = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
     val documents      = ArrayBuffer[Document]()
     val schemaExplorer = new SchemaExplorer()
+    val sampleSize     = schemaSampleSize
     databaseNames.map(
       dbName => {
         // views are listed (JDBC lists view columns), system.* namespaces are not
@@ -432,9 +437,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
         filtered.map(
           table => {
             val dao            = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
-            val schemaAnalysis = schemaExplorer.analyzeSchema(dao)
+            val (_, analysedFields) = schemaExplorer.analyzeFields(dao, sample = sampleSize)
             // the position is the position of the field in the table, the pattern only selects the rows
-            val relevantColumns = schemaAnalysis.fields.zipWithIndex.filter {
+            val relevantColumns = analysedFields.zipWithIndex.filter {
               case (field, _) => columnNameMatches(field.name)
             }
             relevantColumns.foreach {
@@ -774,6 +779,24 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 }
 
 object MongoDatabaseMetaData {
+
+  private val SchemaSampleConfigPath  = "dev.mongocamp.mongodb.jdbc"
+  private val SchemaSampleDefaultSize = 1000
+
+  private object SchemaSampleConfig extends ConfigHelper
+
+  private def configuredSchemaSampleSize: Option[Int] =
+    sampleSizeFrom(SchemaSampleConfig.intConfig(SchemaSampleConfigPath, "schemaSampleSize", SchemaSampleDefaultSize))
+
+  // zero or a negative value analyses every document, an invalid value (not a number) falls back to the default
+  private[jdbc] def sampleSizeFrom(raw: => Int): Option[Int] = {
+    val size =
+      try raw
+      catch {
+        case _: com.typesafe.config.ConfigException => SchemaSampleDefaultSize
+      }
+    if (size > 0) Some(size) else None
+  }
 
   // the columns of the result sets in the order of the JDBC javadoc, reported also by result sets without rows
   private val TablesColumns = List(

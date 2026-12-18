@@ -5,6 +5,7 @@ import dev.mongocamp.driver.mongodb.json.JsonConverter
 import org.bson.conversions.Bson
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.Document
+import java.util.concurrent.atomic.AtomicLong
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 import scala.concurrent.duration.DurationInt
@@ -376,9 +377,14 @@ class SchemaExplorer {
     response
   }
 
-  def analyzeSchema(dao: MongoDAO[Document], deepth: Int = 10, sample: Option[Int] = None): SchemaAnalysis = {
-    val dbResponse    = dao.findAggregated(convertToBsonPipeline(schemaAggregation(deepth, sample)), allowDiskUse = true).resultList(3.minutes.toSeconds.toInt)
-    val countResponse = dao.count().result()
+  /** The aggregation pipeline the field analysis sends to the server (test seam, also reported to `SchemaExplorer.pipelineListener`). */
+  private[mongodb] def fieldsPipeline(deepth: Int, sample: Option[Int]): Seq[Bson] = convertToBsonPipeline(schemaAggregation(deepth, sample))
+
+  /** Sampled document count and top level fields. Runs no count query, the ratio of analysed documents is computed by `analyzeSchema`. */
+  private[mongodb] def analyzeFields(dao: MongoDAO[Document], deepth: Int = 10, sample: Option[Int] = None): (Long, ArrayBuffer[SchemaAnalysisField]) = {
+    val pipeline = fieldsPipeline(deepth, sample)
+    SchemaExplorer.pipelineListener(pipeline)
+    val dbResponse = dao.findAggregated(pipeline, allowDiskUse = true).resultList(3.minutes.toSeconds.toInt)
     val sampledDataCountOption: Option[Long] = dbResponse
       .find(
         document => document.getString("n").equalsIgnoreCase("_id")
@@ -437,8 +443,15 @@ class SchemaExplorer {
       }
     )
 
+    (sampledDataCount, fieldsMap.get("ROOT").map(_.subFields).getOrElse(ArrayBuffer()))
+  }
+
+  def analyzeSchema(dao: MongoDAO[Document], deepth: Int = 10, sample: Option[Int] = None): SchemaAnalysis = {
+    val (sampledDataCount, fields) = analyzeFields(dao, deepth, sample)
+    SchemaExplorer.countQueries.incrementAndGet()
+    val countResponse = dao.count().result()
     val fieldPercentage: Double = if (countResponse != 0) sampledDataCount.toDouble / countResponse.toDouble else 0
-    SchemaAnalysis(countResponse, sampledDataCount, fieldPercentage, fieldsMap.get("ROOT").map(_.subFields).getOrElse(ArrayBuffer()))
+    SchemaAnalysis(countResponse, sampledDataCount, fieldPercentage, fields)
   }
 
   def detectSchema(dao: MongoDAO[Document], deepth: Int = 10, sample: Option[Int] = None): JsonSchema = {
@@ -449,4 +462,13 @@ class SchemaExplorer {
     JsonSchema(objectName, map.toMap)
   }
 
+}
+
+object SchemaExplorer {
+
+  /** Number of `count` queries run by schema analyses (test seam, global: assert deltas). */
+  private[mongodb] val countQueries: AtomicLong = new AtomicLong(0)
+
+  /** Called with every field analysis pipeline before it is sent (test seam). */
+  @volatile private[mongodb] var pipelineListener: Seq[Bson] => Unit = _ => ()
 }
