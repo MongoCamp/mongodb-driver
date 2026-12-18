@@ -99,6 +99,14 @@ Read from `application.conf` (defaults in the library's `reference.conf`).
 | dev.mongocamp.mongodb.sql.parseCacheSize | number of parsed SQL statements kept in the parse cache of `MongoSqlQueryHolder` (key: the SQL text), `0` or a negative value turns the cache off, an invalid value falls back to the default; texts over 16 KB are not cached | 256           |
 | dev.mongocamp.mongodb.jdbc.schemaSampleSize | number of documents per collection that the JDBC `getColumns` analyses (a random sample), `0` or a negative value analyses every document, an invalid value falls back to the default | 1000          |
 
+### DAO keys
+
+Read from `application.conf` (defaults in the library's `reference.conf`).
+
+| Key                                | Description                                                                                                                                                  | Default value |
+|:-----------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------|
+| dev.mongocamp.mongodb.dao.cacheSize | maximum number of collection DAOs kept in the DAO cache of a `DatabaseProvider`, rarely used entries are evicted (Caffeine's size-based policy), `0` or a negative value keeps none, an invalid value falls back to the default | 10000         |
+
 ### Constructor-only parameters
 
 These parameters can only be set when creating `MongoConfig` in code.

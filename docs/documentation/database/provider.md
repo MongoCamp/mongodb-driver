@@ -16,6 +16,10 @@ From an DocumentDAO you can perform DocumentDAO initialization and caching. On t
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/database/DatabaseProviderSuite.scala#document-dao
 
+The DAO cache is bounded (`dev.mongocamp.mongodb.dao.cacheSize`, default 10 000 DAOs; rarely used entries are evicted, Caffeine's size-based policy). An evicted DAO is only a stateless wrapper and is created again on the next `dao(name)`. `cachedCollectionNames()` returns the names that are currently cached.
+
+A DAO keeps its `MongoCollection` and renews it when the client was recreated (for example after `closeClient()`), so a DAO that you hold across `closeClient()` keeps working with the new client.
+
 ## Transactions
 
 `withTransaction` executes a block inside a client session with automatic commit and rollback:
