@@ -93,8 +93,11 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     try { body; None }
     catch { case e: LinkageError => Some(e) }
 
-  private def awaitLatch(latch: CountDownLatch, clue: String): Unit =
-    assert(latch.await(timeoutSeconds, TimeUnit.SECONDS), clue)
+  private def awaitLatch(latch: CountDownLatch, clue: String): Unit = {
+    // the wait must not run inside `assert`: munit synchronizes its assert on the suite, so a thread that asserts meanwhile would block until the wait ends
+    val reached = latch.await(timeoutSeconds, TimeUnit.SECONDS)
+    assert(reached, clue)
+  }
 
   test("request(1) reads and emits on an I/O pool thread, not on the calling thread") {
     val readThreads = new LinkedBlockingQueue[String]()
@@ -104,7 +107,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     observable.subscribe(observer)
     val callerName = Thread.currentThread().getName
     observer.subscription.request(1)
-    assert(observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS) != null, "onNext was not delivered")
+    val polled1 = observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(polled1 != null, "onNext was not delivered")
     val onNextThread = observer.threadNames.poll()
     val readThread   = readThreads.poll()
     assert(onNextThread.startsWith("mongocamp-gridfs-io-"), "onNext ran on " + onNextThread)
@@ -122,7 +126,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
       awaitLatch(returned, "request(1) did not return while the read was blocked")
     }
     finally release.countDown()
-    assert(observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS) != null, "onNext was not delivered after the read was released")
+    val polled2 = observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(polled2 != null, "onNext was not delivered after the read was released")
   }
 
   private def cancelWhileReadIsBlocked(configure: GridFSStreamObservable => Unit): Unit = {
@@ -153,7 +158,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     }
     finally release.countDown()
     awaitLatch(readEnded, "read did not end")
-    assertEquals(observer.buffers.poll(500, TimeUnit.MILLISECONDS), null, "onNext after cancel")
+    val polled6 = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
+    assertEquals(polled6, null, "onNext after cancel")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
     assert(observer.errors.isEmpty, "onError after cancel")
   }
@@ -182,7 +188,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     }
     assertEquals(received.toList, (0 until 100).toList)
     assert(!observer.concurrentOnNext.get(), "two onNext calls ran at the same time")
-    assertEquals(observer.buffers.poll(500, TimeUnit.MILLISECONDS), null, "more than 100 chunks delivered")
+    val polled7 = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
+    assertEquals(polled7, null, "more than 100 chunks delivered")
   }
 
   test("a fatal error thrown by the subscriber on the pool closes the stream, is not signalled as onError and reaches the pool thread") {
@@ -213,10 +220,14 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val observer   = new OrderObserver(hold)
     val observable = GridFSStreamObservable(new CountingStream(Array[Byte](1, 2, 3, 4)), 4)
     val subscribed = runInThread(observable.subscribe(observer))
-    try assertEquals(observer.buffers.poll(300, TimeUnit.MILLISECONDS), null, "onNext arrived while onSubscribe was running")
+    try {
+      val early = observer.buffers.poll(300, TimeUnit.MILLISECONDS)
+      assertEquals(early, null, "onNext arrived while onSubscribe was running")
+    }
     finally hold.countDown()
     awaitLatch(subscribed, "subscribe did not return")
-    assert(observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS) != null, "onNext was not delivered after onSubscribe")
+    val polled3 = observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(polled3 != null, "onNext was not delivered after onSubscribe")
     assert(!observer.overtaken.get(), "onNext ran inside onSubscribe")
   }
 
@@ -232,7 +243,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     observer.subscription.request(1)
     val error = observer.errors.poll(timeoutSeconds, TimeUnit.SECONDS)
     assert(error.isInstanceOf[LinkageError], "onError got " + error)
-    assert(fatals.poll(timeoutSeconds, TimeUnit.SECONDS) != null, "the fatal error was swallowed")
+    val polled4 = fatals.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(polled4 != null, "the fatal error was swallowed")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
     assert(!observable.isPublishing.get())
   }
@@ -267,7 +279,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     observable.subscribe(observer)
     observer.subscription.request(1)
     awaitLatch(failed, "onError was not called")
-    assertEquals(thrown.poll(300, TimeUnit.MILLISECONDS), null, "the exception of onError escaped")
+    val polled8 = thrown.poll(300, TimeUnit.MILLISECONDS)
+    assertEquals(polled8, null, "the exception of onError escaped")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
   }
 
@@ -346,7 +359,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
 
   // the observer cancels or fails inside onSubscribe after having requested: no read, no signal, the stream is closed once
   private def assertEndedInOnSubscribe(observer: QueueObserver, stream: CountingStream, reads: AtomicInteger, observable: GridFSStreamObservable): Unit = {
-    assertEquals(observer.buffers.poll(300, TimeUnit.MILLISECONDS), null, "onNext after cancel in onSubscribe")
+    val polled9 = observer.buffers.poll(300, TimeUnit.MILLISECONDS)
+    assertEquals(polled9, null, "onNext after cancel in onSubscribe")
     assertEquals(reads.get(), 0, "read after cancel in onSubscribe")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
     assert(observer.errors.isEmpty && observer.completes.get() == 0, "signal after cancel in onSubscribe")
@@ -425,8 +439,10 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val observable = GridFSStreamObservable(stream, 4)
     observable.executor = (_: Runnable) => throw new RejectedExecutionException("full")
     observable.subscribe(observer)
-    assert(observer.errors.poll(timeoutSeconds, TimeUnit.SECONDS).isInstanceOf[RejectedExecutionException])
-    assertEquals(observer.errors.poll(300, TimeUnit.MILLISECONDS), null, "onError more than once")
+    val rejected = observer.errors.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(rejected.isInstanceOf[RejectedExecutionException])
+    val polled10 = observer.errors.poll(300, TimeUnit.MILLISECONDS)
+    assertEquals(polled10, null, "onError more than once")
     assert(!early.get(), "onError ran inside onSubscribe")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
   }
@@ -442,9 +458,11 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
       4
     )
     observable.subscribe(observer)
-    assertEquals(openThreads.poll(300, TimeUnit.MILLISECONDS), null, "open() ran before the first request")
+    val polled11 = openThreads.poll(300, TimeUnit.MILLISECONDS)
+    assertEquals(polled11, null, "open() ran before the first request")
     observer.subscription.request(1)
-    assert(observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS) != null, "onNext was not delivered")
+    val polled5 = observer.buffers.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(polled5 != null, "onNext was not delivered")
     val openThread = openThreads.poll()
     assert(openThread != null && openThread.startsWith("mongocamp-gridfs-io-"), "open() ran on " + openThread)
   }
