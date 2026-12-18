@@ -39,17 +39,7 @@ trait CirceSchema extends CirceProductSchema {
   implicit lazy val DocumentTowFormat: Encoder[org.bson.Document] & io.circe.Decoder[org.bson.Document] = new io.circe.Encoder[org.bson.Document]
     with io.circe.Decoder[org.bson.Document] {
     override def apply(a: org.bson.Document): Json = {
-      val map = a
-        .keySet()
-        .asScala
-        .map(
-          key => {
-            val value = a.get(key)
-            (key, encodeAnyToJson(value))
-          }
-        )
-        .toMap
-      encodeMapStringAny(map)
+      encodeAnyToJson(a)
     }
 
     override def apply(c: HCursor): Result[org.bson.Document] = {

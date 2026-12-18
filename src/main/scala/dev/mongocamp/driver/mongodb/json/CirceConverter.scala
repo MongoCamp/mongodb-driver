@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.json
 
+import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import io.circe.Encoder
 import io.circe.Json
 import java.time.Instant
@@ -10,6 +11,7 @@ import org.bson.types.ObjectId
 import org.joda.time.DateTime
 import org.mongodb.scala.Document
 import scala.concurrent.duration.Duration
+import scala.jdk.CollectionConverters._
 
 trait CirceConverter {
 
@@ -64,7 +66,26 @@ trait CirceConverter {
     }
   }
 
-  def encodeAnyToJson(a: Any, depth: Int = 0): Json = {
+  // `depth` is not used (kept for binary compatibility); the guard for self-containing Java collections is the identity path
+  def encodeAnyToJson(a: Any, depth: Int = 0): Json = encodeWithPath(a, depth, null)
+
+  private type Path = java.util.IdentityHashMap[AnyRef, AnyRef]
+
+  // only the mutable Java containers and arrays can contain themselves; the path is created on the first of them, so plain values cost nothing
+  private def guarded(value: AnyRef, path: Path)(f: Path => Json): Json = {
+    val current = if (path == null) new java.util.IdentityHashMap[AnyRef, AnyRef]() else path
+    if (current.containsKey(value)) {
+      throw new IllegalArgumentException("Values must not contain themselves")
+    }
+    current.put(value, value)
+    try f(current)
+    finally current.remove(value)
+  }
+
+  // without a path the public methods are used, so an override in a subclass is called for nested values; the path starts at the first Java container
+  private def recurse(e: Any, depth: Int, path: Path): Json = if (path == null) encodeAnyToJson(e, depth) else encodeWithPath(e, depth, path)
+
+  private def encodeWithPath(a: Any, depth: Int, path: Path): Json = {
     a match {
       case s: String                => Json.fromString(s)
       case b: Boolean               => Json.fromBoolean(b)
@@ -81,7 +102,7 @@ trait CirceConverter {
       case option: Option[_] =>
         option
           .map(
-            e => encodeAnyToJson(e, depth)
+            e => recurse(e, depth, path)
           )
           .getOrElse(Json.Null)
       case d: Date     => Encoder.encodeString.apply(Instant.ofEpochMilli(d.getTime).toString)
@@ -93,22 +114,72 @@ trait CirceConverter {
       case j @ (_: org.joda.time.ReadableInstant | _: org.joda.time.ReadablePartial | _: org.joda.time.ReadablePeriod | _: org.joda.time.ReadableDuration |
           _: org.joda.time.DateTimeZone) =>
         Json.fromString(j.toString)
-      case m: Map[String, _] => encodeMapStringAny(m)
+      case m: Map[String, _] =>
+        if (path == null) encodeMapStringAny(m.asInstanceOf[Map[String, Any]])
+        else
+          Json.fromFields(
+            m.view.map(
+              entry => (entry._1, encodeWithPath(entry._2, depth, path))
+            )
+          )
       case seq: Seq[_] =>
         Json.arr(
           seq.map(
-            e => encodeAnyToJson(e, depth)
+            e => recurse(e, depth, path)
           ): _*
         )
       case set: Set[_] =>
         Json.arr(
           set
             .map(
-              e => encodeAnyToJson(e, depth)
+              e => recurse(e, depth, path)
             )
             .toList: _*
         )
       case r: Document                                          => BsonJson.toJson(r.toBsonDocument)
+      // raw BSON values: BsonDocument and BsonArray are Java Map/List too, so they must come before the Java cases
+      case d: org.bson.BsonDocument                             => BsonJson.toJson(d)
+      case a: org.bson.BsonArray                                => BsonJson.toJson(a)
+      case d: org.bson.BsonDecimal128                           => BsonJson.decimalToJson(d.getValue)
+      case v: org.bson.BsonValue                                => bsonScalar(v, depth, path)
+      case d: org.mongodb.scala.bson.collection.mutable.Document => BsonJson.toJson(d.toBsonDocument)
+      case d: org.bson.types.Decimal128                         => BsonJson.decimalToJson(d)
+      case m: java.util.Map[_, _] =>
+        guarded(m, path) {
+          p =>
+            Json.fromFields(
+              m.entrySet()
+                .iterator()
+                .asScala
+                .map(
+                  entry => (String.valueOf(entry.getKey), encodeWithPath(entry.getValue, depth, p))
+                )
+                .toList
+            )
+        }
+      case c: java.util.Collection[_] =>
+        guarded(c, path) {
+          p =>
+            Json.fromValues(
+              c.iterator()
+                .asScala
+                .map(
+                  e => encodeWithPath(e, depth, p)
+                )
+                .toVector
+            )
+        }
+      case a: Array[_] if !a.isInstanceOf[Array[Byte]] =>
+        guarded(a.asInstanceOf[AnyRef], path) {
+          p =>
+            Json.fromValues(
+              a.iterator
+                .map(
+                  e => encodeWithPath(e, depth, p)
+                )
+                .toVector
+            )
+        }
       case e: Enumeration#Value                                 => Json.fromString(e.toString)
       case e: Product if EnumValues.isValueWithoutParameters(e) => Json.fromString(e.toString)
       case product: Product =>
@@ -121,7 +192,7 @@ trait CirceConverter {
               case (key, _) => seen.add(key)
             }
             .map {
-              case (key, value) => (key, encodeAnyToJson(value))
+              case (key, value) => (key, recurse(value, depth, path))
             }
             .toList
         )
@@ -131,6 +202,24 @@ trait CirceConverter {
     }
   }
 
+
+  // fromBson returns an unknown BsonValue unchanged (toString fallback, no recursion: a converted value is never a BsonValue). BsonTimestamp and
+  // BsonRegularExpression would lose information (seconds as milliseconds, the options), a UUID binary of the wrong length throws: all three keep toString.
+  private def bsonScalar(v: org.bson.BsonValue, depth: Int, path: Path): Json = {
+    val converted: Any = v match {
+      case _: org.bson.BsonTimestamp | _: org.bson.BsonRegularExpression => v
+      case _ =>
+        try BsonConverter.fromBson(v)
+        catch {
+          case _: org.bson.BSONException => v
+        }
+    }
+    converted match {
+      case same: org.bson.BsonValue if same eq v => Json.fromString(v.toString)
+      case _: Array[Byte]                        => Json.fromString(v.toString)
+      case other                                 => encodeWithPath(other, depth, path)
+    }
+  }
 }
 
 object CirceConverter extends CirceConverter

@@ -108,7 +108,10 @@ private[mongodb] object BsonJsonFixtures {
           .toMap
         refEncodeAnyToJson(fieldMap)
       case r: Document => refEncodeAnyToJson(r.toMap)
-      case other       => CirceConverter.encodeAnyToJson(other)
+      // the old code had no case for raw BSON values, java collections, arrays and Decimal128: they fell back to toString (the production code converts them since 4.0.0)
+      case old @ (_: org.bson.BsonValue | _: java.util.Map[?, ?] | _: java.util.Collection[?] | _: Array[?] | _: Decimal128) =>
+        Json.fromString(old.toString)
+      case other => CirceConverter.encodeAnyToJson(other)
     }
   }
 
