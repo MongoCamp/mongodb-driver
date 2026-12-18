@@ -61,6 +61,17 @@ val updated = BsonConverter.updateDocumentValue(document, "address.zip", 12345)
 
 Documents created from case classes and other objects list their fields in the order the JVM reports the declared fields (declaration order on HotSpot/OpenJDK). The fields of a class are reflected once and cached. Maps keep their iteration order.
 
+## Converted fields of reflected objects
+
+Only the data fields of an object are converted. These fields are skipped:
+
+* static fields of classes that are no Scala `object` (constants of Java classes); the vals of a Scala `object` are static fields and are converted, only `MODULE$` is skipped,
+* compiler-generated (synthetic) fields,
+* lazy vals, including the helper fields the compiler adds for them (Scala 2.13 `bitmap$0`, `bitmap$trans$0`, Scala 3 `name$lzy1` and its handles), whether or not the lazy val has been evaluated,
+* the outer reference `$outer` of inner classes.
+
+Other names that contain a `$`, e.g. a field named `` `$date` ``, are normal fields and are converted. The exceptions are user fields whose name contains `bitmap$` or `$lzy` or is `$outer`: they are not stored.
+
 ## Document extensions
 
 The package import `dev.mongocamp.driver.mongodb._` adds helper methods to `Document`, for example

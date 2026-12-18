@@ -10,12 +10,6 @@ class BsonConverterReferenceSuite extends munit.FunSuite {
   import BsonConverterPerformanceFixtures._
   import BsonConverterReference._
 
-  private val evaluatedLazy = {
-    val value = WithLazy(4)
-    value.computed
-    value
-  }
-
   private val mapCorpus: List[(String, AnyRef)] = List(
     "java.util.LinkedHashMap" -> new java.util.LinkedHashMap[String, Any](Map[String, Any]("z" -> 1, "a" -> 2).asJava),
     "scala Map with two entries" -> Map("b" -> 1, "a" -> 2),
@@ -26,8 +20,6 @@ class BsonConverterReferenceSuite extends munit.FunSuite {
   private val corpus: List[(String, AnyRef)] = mapCorpus ++ List(
     "object with module" -> ObjectWithModule,
     "self referencing class" -> new SelfRef,
-    "case class with lazy val not evaluated" -> WithLazy(4),
-    "case class with lazy val evaluated" -> evaluatedLazy,
     "inner class with outer reference" -> {
       val outer = new Outer
       new outer.Inner
@@ -56,6 +48,7 @@ class BsonConverterReferenceSuite extends munit.FunSuite {
     "twelve fields" -> Twelve(1, "2", 3L, 4.0, true, "6", 7, 8L, "9", 10, 11.0, "12")
   )
 
+  // classes with a lazy val are not part of the corpus: since Task 17 lazy vals and static fields are skipped on purpose, see BsonLazyValSuite
   corpus.foreach {
     case (name, value) =>
       test(s"characterization toBson equals the old reference for: $name") {
