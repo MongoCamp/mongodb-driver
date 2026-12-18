@@ -2,10 +2,9 @@ package dev.mongocamp.driver.mongodb.operation
 
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.exception.MongoCampDecodingException
-import io.circe.syntax._
+import dev.mongocamp.driver.mongodb.json.BsonJson
 import io.circe.Decoder
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.model.CountOptions
@@ -34,8 +33,7 @@ abstract class Base[A](implicit classTag: ClassTag[A]) extends LazyLogging {
       document
     }
     else {
-      val helperMap = BsonConverter.asMap(document)
-      decoder.decodeJson(helperMap.asJson) match {
+      decoder.decodeJson(BsonJson.toJson(document.toBsonDocument)) match {
         case Right(value) => value
         case Left(failure) =>
           throw new MongoCampDecodingException(
