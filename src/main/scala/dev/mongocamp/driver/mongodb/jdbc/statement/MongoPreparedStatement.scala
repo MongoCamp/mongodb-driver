@@ -19,6 +19,7 @@ import java.io.InputStream
 import java.io.Reader
 import java.net.URL
 import java.sql
+import java.sql.BatchUpdateException
 import java.sql.Blob
 import java.sql.CallableStatement
 import java.sql.Clob
@@ -113,10 +114,15 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     if (sql == null) {
       throw new SQLException("sql must not be null")
     }
+    executeQueryOf(MongoSqlQueryHolder(sql))
+  }
+
+  // the parse happens inside the by-name argument: a parse error is mapped like every other error, after a streaming result set was closed
+  private def executeQueryOf(parsed: => MongoSqlQueryHolder): ResultSet = {
     try {
       // a streaming result set of this statement is cancelled by the next query, also by one that does not parse
       closeStreamingResultSet()
-      val queryHolder = MongoSqlQueryHolder(sql)
+      val queryHolder = parsed
       // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
       val streaming = _fetchSize > 0 && queryHolder.isSelect
       // the _id of an unselected column is removed inside the pipeline
@@ -444,8 +450,13 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     execute(replaceParameters(_sql))
   }
 
+  // the statement with its current parameters is rendered now; the parameters stay set for the next entry
   override def addBatch(): Unit = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    if (_sql == null) {
+      throw new SQLException("no sql set")
+    }
+    addBatch(replaceParameters(_sql))
   }
 
   override def setCharacterStream(parameterIndex: Int, reader: Reader, length: Int): Unit = {
@@ -587,7 +598,13 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def executeUpdate(sql: String): Int = {
     checkClosed()
-    val updateResponse = executeQuery(sql)
+    if (sql == null) {
+      throw new SQLException("sql must not be null")
+    }
+    updateCountOf(executeQueryOf(MongoSqlQueryHolder(sql)))
+  }
+
+  private def updateCountOf(updateResponse: ResultSet): Int = {
     updateResponse.next()
     val hasColumn: String => Boolean = updateResponse match {
       case r: MongoDbResultSet => label => r.columnIndexOrZero(label) > 0
@@ -697,16 +714,114 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     ResultSet.TYPE_FORWARD_ONLY
   }
 
+  // the rendered SQL texts of the added batch entries
+  private val _batch = mutable.ArrayBuffer[String]()
+
+  private var _batchRoundTrips: Int = 0
+
+  // test seam: server commands of the last executeBatch (a merged group of inserts is one command)
+  private[jdbc] def batchRoundTrips: Int = _batchRoundTrips
+
   override def addBatch(sql: String): Unit = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    if (sql == null) {
+      throw new SQLException("sql must not be null")
+    }
+    _batch += sql
   }
 
   override def clearBatch(): Unit = {
     checkClosed()
+    _batch.clear()
   }
 
+  /**
+    * Executes the added entries in order. Consecutive INSERTs into the same collection are sent as one ordered `insertMany`, every other entry runs as
+    * `executeUpdate` would. A SELECT (or an unparsable entry) is rejected before anything runs. The batch is cleared afterwards, also on failure.
+    */
   override def executeBatch(): Array[Int] = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    // like every query of the statement, a batch ends an open streaming result set
+    closeStreamingResultSet()
+    val entries = _batch.toList
+    _batch.clear()
+    _batchRoundTrips = 0
+    // batch entries are one-off texts: parsed without the parse cache
+    val holders =
+      try entries.map(MongoSqlQueryHolder.parseUncached)
+      catch {
+        case e: Exception => throw new BatchUpdateException(e.getMessage, Array.empty[Int], e)
+      }
+    if (holders.exists(_.isSelect)) {
+      throw new BatchUpdateException("A SELECT can not be part of a batch", Array.empty[Int])
+    }
+    val counts = mutable.ArrayBuffer[Int]()
+    def fail(cause: Throwable, extra: Seq[Int] = Seq.empty): Nothing = {
+      cause match {
+        case _: InterruptedException => Thread.currentThread().interrupt()
+        case _                       =>
+      }
+      throw new BatchUpdateException(cause.getMessage, (counts ++ extra).toArray, cause)
+    }
+    var rest = holders
+    while (rest.nonEmpty) {
+      val head = rest.head
+      if (head.isInsert) {
+        val group = rest.takeWhile(h => h.isInsert && h.getCollection == head.getCollection)
+        rest = rest.drop(group.size)
+        _batchRoundTrips += 1
+        try {
+          insertGroup(head.getCollection, group.flatMap(_.insertDocuments))
+          counts ++= group.map(_.insertDocuments.size)
+        }
+        catch {
+          case e: Exception =>
+            val inserted = findBulkWriteException(e).map(_.getWriteResult.getInsertedCount).getOrElse(0)
+            var done     = 0
+            val completed = mutable.ArrayBuffer[Int]()
+            var partial   = false
+            group.foreach {
+              h =>
+                val size = h.insertDocuments.size
+                if (!partial && done + size <= inserted) completed += size
+                else if (!partial && inserted > done) completed += java.sql.Statement.EXECUTE_FAILED
+                if (done + size > inserted) partial = true
+                done += size
+            }
+            // the entries after the failed one did not run; a failed entry without any inserted row is not reported
+            fail(e, completed.toSeq)
+        }
+      }
+      else {
+        rest = rest.tail
+        _batchRoundTrips += 1
+        try counts += updateCountOf(executeQueryOf(head))
+        catch {
+          case e: Exception => fail(e)
+        }
+      }
+    }
+    counts.toArray
+  }
+
+  private def findBulkWriteException(e: Throwable): Option[com.mongodb.MongoBulkWriteException] = {
+    var current = e
+    var depth   = 0
+    while (current != null && depth < 10) {
+      current match {
+        case b: com.mongodb.MongoBulkWriteException => return Some(b)
+        case _                                      => current = current.getCause
+      }
+      depth += 1
+    }
+    None
+  }
+
+  private def insertGroup(collectionName: String, documents: List[Document]): Unit = {
+    val plain      = connection.getDatabaseProvider.collection(collectionName)
+    val collection = if (serverTimeout.isFinite) plain.withTimeout(serverTimeout) else plain
+    collection.insertMany(documents).results(clientWait)
+    ()
   }
 
   override def getConnection: Connection = {
