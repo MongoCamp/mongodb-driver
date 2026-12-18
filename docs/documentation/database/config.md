@@ -106,6 +106,7 @@ Read from `application.conf` (defaults in the library's `reference.conf`).
 | Key                                | Description                                                                                                                                                  | Default value |
 |:-----------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------|
 | dev.mongocamp.mongodb.dao.cacheSize | maximum number of collection DAOs kept in the DAO cache of a `DatabaseProvider`, rarely used entries are evicted (Caffeine's size-based policy), `0` or a negative value keeps none, an invalid value falls back to the default | 10000         |
+| dev.mongocamp.mongodb.import.batchSize | number of documents `importJsonFile` writes with one bulk write, a value `<= 0` or an invalid value falls back to the default | 1000          |
 
 ### Constructor-only parameters
 
