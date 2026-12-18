@@ -954,4 +954,19 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     intercept[SQLException](ps.setObject(1, m))
     intercept[SQLException](ps.setObject(1, jList(m)))
   }
+
+  test("characterization: Iterable parameters accept an even and reject an odd number of backslashes before a double quote") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    // JSON of "a\\" is "a\\\\": the closing quote follows two backslashes (even): accepted
+    ps.setObject(1, List("a\\"))
+    assertEquals(ps.getString(1), "[\"a\\\\\"]")
+    // JSON of a"b is a\"b: one backslash before the quote (odd): rejected
+    intercept[SQLException](ps.setObject(1, List("a\"b")))
+    // JSON of a\"b is a\\\"b: three backslashes before the quote (odd): rejected
+    intercept[SQLException](ps.setObject(1, List("a\\\"b")))
+    // JSON of a\\"b is a\\\\\"b: five backslashes (odd): rejected, four before the closing quote of an element are fine
+    intercept[SQLException](ps.setObject(1, List("a\\\\\"b")))
+    ps.setObject(1, List("a\\\\"))
+    assertEquals(ps.getString(1), "[\"a\\\\\\\\\"]")
+  }
 }

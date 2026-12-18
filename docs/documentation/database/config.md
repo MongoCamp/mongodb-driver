@@ -90,6 +90,14 @@ It is used for DatabaseProvider creation.
 | tls                          | enable TLS for the connection. `false` leaves the driver defaults untouched (it never disables TLS), so TLS from a `mongodb+srv` connection string stays on. Ignored when `customClientSettings` is set, because TLS then comes from those settings | false           |
 | tlsAllowInvalidHostnames     | WARNING: disables hostname verification of the server certificate, which removes protection against man-in-the-middle attacks. For testing only. Only takes effect together with `tls = true`, otherwise it is ignored                              | false           |
 
+### SQL keys
+
+Read from `application.conf` (defaults in the library's `reference.conf`).
+
+| Key                                      | Description                                                                                                                    | Default value |
+|:-----------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------|:--------------|
+| dev.mongocamp.mongodb.sql.parseCacheSize | number of parsed SQL statements kept in the parse cache of `MongoSqlQueryHolder` (key: the SQL text), `0` or a negative value turns the cache off, an invalid value falls back to the default; texts over 16 KB are not cached | 256           |
+
 ### Constructor-only parameters
 
 These parameters can only be set when creating `MongoConfig` in code.
