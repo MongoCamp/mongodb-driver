@@ -208,6 +208,7 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
     }
   }
 
+  // characterizes the REFERENCE (old 3.3.7) path only, which keeps the bug on purpose. The new expectation (JSON objects) is in BsonJsonSuite.
   test("characterization: a document inside an array inside an array is NOT converted by the old asMap (Document is a Product: field 'underlying' holds BsonDocument.toString)") {
     val json  = oldDocumentToJson(quirkDocument)
     val inner = field(json, "a").asArray.get.head.asArray.get.head

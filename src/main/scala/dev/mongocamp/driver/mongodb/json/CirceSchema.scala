@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.json
 
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import io.circe.Decoder
 import io.circe.Decoder.Result
 import io.circe.Encoder
@@ -22,7 +21,7 @@ trait CirceSchema extends CirceProductSchema {
   implicit lazy val DocumentOneFormat: Encoder[org.mongodb.scala.Document] & io.circe.Decoder[org.mongodb.scala.Document] =
     new io.circe.Encoder[org.mongodb.scala.Document] with io.circe.Decoder[org.mongodb.scala.Document] {
       override def apply(a: org.mongodb.scala.Document): Json = {
-        encodeMapStringAny(BsonConverter.asMap(a))
+        BsonJson.toJson(a.toBsonDocument)
       }
 
       override def apply(c: HCursor): Result[org.mongodb.scala.Document] = {
