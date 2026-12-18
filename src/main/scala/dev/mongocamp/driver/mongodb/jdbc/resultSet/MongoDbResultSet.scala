@@ -4,6 +4,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.SqlDateTimeConverter
+import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.Reader
@@ -21,6 +22,7 @@ import java.sql.ResultSet
 import java.sql.ResultSetMetaData
 import java.sql.RowId
 import java.sql.SQLException
+import java.sql.SQLTimeoutException
 import java.sql.SQLWarning
 import java.sql.SQLXML
 import java.sql.Statement
@@ -71,6 +73,9 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   private[jdbc] def fetched: Int = source.fetched
 
+  // test seams of the streaming result set
+  private[jdbc] def fetchedRows: Int = source.fetched
+
   private[jdbc] var nestedRowCopies: Int = 0
 
   // test seam (counter): incremented where the parse fallback of a numeric string fails
@@ -118,6 +123,9 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   private val sourceClosed = new java.util.concurrent.atomic.AtomicBoolean(false)
 
+  // test seam: the source (the cursor of a streaming result) was cancelled
+  private[jdbc] def isCancelled: Boolean = sourceClosed.get()
+
   // the source is closed once (also for concurrent or repeated calls), the result set is closed even if the source throws
   override def close(): Unit = {
     try {
@@ -126,9 +134,24 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     finally super.close()
   }
 
+  // an error of a streaming source (a timeout included) is a SQLException
+  private def sourceHasNext: Boolean =
+    try source.hasNext
+    catch {
+      case e: SQLException => throw e
+      case e: InterruptedException =>
+        Thread.currentThread().interrupt()
+        throw new SQLException(e.getMessage, e)
+      case e: Exception if MongoPreparedStatement.isTimeout(e) => throw new SQLTimeoutException(e.getMessage, e)
+      case e: Exception => throw new SQLException(e.getMessage, e)
+    }
+
+  /** Set by the statement of a streaming result set: the fetch size it reads with (0 for a materialised result). */
+  @volatile private[jdbc] var streamFetchSize: Int = 0
+
   override def next(): Boolean = {
     checkClosed()
-    if (source.hasNext) {
+    if (sourceHasNext) {
       val raw             = source.next()
       val (resolved, did) = resolveNested(raw)
       if (did) nestedRowCopies += 1
@@ -531,7 +554,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def isAfterLast: Boolean = {
     checkClosed()
-    !source.hasNext
+    !sourceHasNext
   }
 
   override def isFirst: Boolean = {
@@ -541,7 +564,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def isLast: Boolean = {
     checkClosed()
-    !source.hasNext
+    !sourceHasNext
   }
 
   override def beforeFirst(): Unit = {
@@ -594,7 +617,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getFetchSize: Int = {
     checkClosed()
-    1
+    if (streamFetchSize > 0) streamFetchSize else 1
   }
 
   override def getType: Int = {
