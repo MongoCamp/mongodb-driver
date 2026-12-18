@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.sql
 
+import com.mongodb.client.cursor.TimeoutMode
 import com.mongodb.client.model.DropIndexOptions
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
@@ -89,8 +90,6 @@ class MongoSqlQueryHolder {
     "stddevpop"  -> "$stdDevPop",
     "stddevsamp" -> "$stdDevSamp"
   )
-  // internal field -> label of the rows of a SELECT (an aggregate label with a dot)
-  private val renamedFields: mutable.ListBuffer[(String, String)] = mutable.ListBuffer.empty
   // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
   private var groupsByColumns: Boolean                            = false
   private val countLabels: mutable.ListBuffer[String]             = mutable.ListBuffer.empty
@@ -178,16 +177,19 @@ class MongoSqlQueryHolder {
   }
 
   def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] =
-    runWithTimeout(provider, allowDiskUsage, maxRows, None)
+    runWithTimeout(provider, allowDiskUsage, maxRows, None, RunOptions())
 
   /**
     * Like `run`, but every server operation gets `maxTime` as operation timeout: the driver sends it as `maxTimeMS`, so the server stops the operation
     * after that time (error `MaxTimeMSExpired`, a `MongoOperationTimeoutException` in the driver). `Duration.Inf` or zero means no limit.
     */
   def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration): Observable[Document] =
-    runWithTimeout(provider, allowDiskUsage, maxRows, Some(maxTime).filter(t => t.isFinite && t > Duration.Zero))
+    runWithTimeout(provider, allowDiskUsage, maxRows, Some(maxTime).filter(t => t.isFinite && t > Duration.Zero), RunOptions())
 
-  private def runWithTimeout(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Option[Duration]): Observable[Document] = {
+  private[mongodb] def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration, options: RunOptions): Observable[Document] =
+    runWithTimeout(provider, allowDiskUsage, maxRows, Some(maxTime).filter(t => t.isFinite && t > Duration.Zero), options)
+
+  private def runWithTimeout(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Option[Duration], options: RunOptions): Observable[Document] = {
     def collection(name: String): MongoCollection[Document] = {
       val plain = provider.collection(name)
       maxTime.fold(plain)(plain.withTimeout(_))
@@ -210,16 +212,14 @@ class MongoSqlQueryHolder {
 
       case SQLCommandType.Select =>
         // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
-        val pipeline           = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
-        val originalObservable = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
-        if (renamedFields.isEmpty) originalObservable
-        else
-          originalObservable.map(
-            document =>
-              renamedFields.foldLeft(document) {
-                case (row, (field, label)) => row.get(field).map(value => (row - field) + (label -> value)).getOrElse(row)
-              }
-          )
+        val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows)
+        val aggregated = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
+        options.batchSize.fold(aggregated) {
+          size =>
+            val batched = aggregated.batchSize(size)
+            // CSOT is an alpha API of the driver, used through the Scala wrapper only: with a time limit each batch gets its own timeout
+            if (maxTime.isDefined) batched.timeoutMode(TimeoutMode.ITERATION) else batched
+        }
 
       case SQLCommandType.Update =>
         val updateSet = setElement.getOrElse(throw new IllegalArgumentException("update set element must be defined"))
@@ -331,6 +331,16 @@ class MongoSqlQueryHolder {
 
   /** The pipeline stages built for the query. */
   private[mongodb] def getAggregatePipeline: List[Document] = aggregatePipeline.toList
+
+  /** The pipeline stages including the stages of the run options (`excludeUnselectedId`). */
+  private[mongodb] def getAggregatePipeline(excludeUnselectedId: Boolean): List[Document] = buildPipeline(excludeUnselectedId, 0)
+
+  // the stages of the query, a further $limit for maxRows and, for a SELECT that does not select _id, the removal of _id as last stage
+  private def buildPipeline(excludeUnselectedId: Boolean, maxRows: Int): List[Document] = {
+    val limited = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
+    if (excludeUnselectedId && sqlCommandType == SQLCommandType.Select && !selectsField("_id")) limited :+ Document("$project" -> Document("_id" -> 0))
+    else limited
+  }
 
   /** The labels of the count(...) columns, which are 0 for an empty input without GROUP BY. */
   private[mongodb] def getCountColumns: List[String] = countLabels.toList
@@ -479,6 +489,32 @@ class MongoSqlQueryHolder {
           throw new IllegalArgumentException("not supported where expression")
       }
     }
+  }
+
+  /**
+    * The stage that renames internal fields to their labels (a label with a dot cannot be a field name of $addFields / $project). Only MongoDB 4.4
+    * operators: the row without the internal fields is concatenated with the (field, label) pairs of the fields that exist, so a missing internal
+    * field leaves the row unchanged. The renamed fields come last in the row, in the given order.
+    */
+  private def renameStage(renames: List[(String, String)]): Map[String, Any] = {
+    val internalFields = renames.map(_._1)
+    val kept = Map(
+      "$filter" -> Map(
+        "input" -> Map("$objectToArray" -> "$$ROOT"),
+        "as"    -> "entry",
+        "cond"  -> Map("$not" -> List(Map("$in" -> List("$$entry.k", internalFields))))
+      )
+    )
+    val renamed = Map(
+      "$filter" -> Map(
+        "input" -> renames.map {
+          case (field, label) => Map("k" -> Map("$literal" -> label), "v" -> ("$" + field))
+        },
+        "as"   -> "pair",
+        "cond" -> Map("$ne" -> List(Map("$type" -> "$$pair.v"), "missing"))
+      )
+    )
+    Map("$replaceRoot" -> Map("newRoot" -> Map("$arrayToObject" -> Map("$concatArrays" -> List(kept, renamed)))))
   }
 
   private def convertSelectStatement(select: Select): Unit = {
@@ -938,7 +974,7 @@ class MongoSqlQueryHolder {
           aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
         }
         // an aggregate label with a dot (`sum(p.age)`) cannot be a field name of $addFields / $project: the row holds it under its
-        // internal field, which run renames to the label
+        // internal field, which the rename stage below renames to the label
         def flatLabel(se: SelectItem[?]): Boolean = grouped && se.getAlias == null && isFunction(itemExpression(se)) && labelOfItem(se).contains(".")
         val flatLabels = selectItems.toList.filter(flatLabel)
         if (selectItems.nonEmpty && !hasAllColumns) {
@@ -976,8 +1012,11 @@ class MongoSqlQueryHolder {
             )
           )
         }
-        // renamed to the label in Scala after the rows arrive (every server version), see run
-        renamedFields ++= flatLabels.map(se => outputPath(se) -> labelOfItem(se))
+        // the internal field of a label with a dot is renamed to the label inside the pipeline (MongoDB 4.4 compatible, a missing field stays missing)
+        if (flatLabels.nonEmpty) {
+          // a case variant of the same aggregate shares the internal field: only its first label is kept
+          aggregatePipeline += renameStage(flatLabels.map(se => outputPath(se) -> labelOfItem(se)).distinctBy(_._1))
+        }
         if (usesMergedRow) {
           aggregatePipeline.insert(
             rowStageIndex,
@@ -1186,3 +1225,6 @@ object MongoSqlQueryHolder {
   }
 
 }
+
+/** Options of the JDBC read path: remove an unselected `_id` and the batch size of the cursor. */
+private[mongodb] case class RunOptions(excludeUnselectedId: Boolean = false, batchSize: Option[Int] = None)
