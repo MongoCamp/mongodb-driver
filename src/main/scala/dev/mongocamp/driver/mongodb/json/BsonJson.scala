@@ -1,13 +1,25 @@
 package dev.mongocamp.driver.mongodb.json
 
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
+import io.circe.Decoder
+import io.circe.DecodingFailure
+import io.circe.HCursor
 import io.circe.Json
 import java.time.Instant
 import org.bson.BsonArray
+import org.bson.BsonBoolean
+import org.bson.BsonDecimal128
 import org.bson.BsonDocument
+import org.bson.BsonDouble
+import org.bson.BsonInt32
+import org.bson.BsonInt64
+import org.bson.BsonNull
+import org.bson.BsonString
 import org.bson.BsonValue
 import org.bson.types.Decimal128
 import scala.jdk.CollectionConverters._
+import scala.util.control.NonFatal
+import scala.util.Try
 
 /** Converts a [[org.bson.BsonValue]] directly to circe `Json`. The result equals `encodeAnyToJson(BsonConverter.fromBson(value))` (documents as
   * `asMap` converts them), without the intermediate `Map` and `Document` objects. Object keys keep the order of the document.
@@ -67,4 +79,101 @@ private[mongodb] object BsonJson {
     }
   }
 
+  // MongoDB rejects documents nested deeper than 100 levels; documents and arrays both count
+  private val MaxDepth = 100
+
+  /** Structural counterpart of [[toJson]] without type tags: `null`, boolean and string map directly, arrays to `BsonArray`, objects to `BsonDocument` in
+    * JSON order (keys such as `$oid` are plain keys, never extended JSON). Numbers by their text: with `.`, `e` or `E` a `BsonDouble` if
+    * `Double.toString` of the value is exactly that text, otherwise a `BsonDecimal128` (rounded to 34 digits, a `BsonDouble` if the exponent is out of
+    * range); without them `BsonInt32`, `BsonInt64`, or `BsonDecimal128` (rounded to 34 digits) beyond a `Long`.
+    *
+    * @throws IllegalArgumentException
+    *   if the value is nested deeper than 100 levels or a number is out of the range of a `Double` (and a `Decimal128`)
+    */
+  private[mongodb] def fromJson(json: Json): BsonValue = convert(json, 0)
+
+  private def convert(json: Json, depth: Int): BsonValue = {
+    json.fold[BsonValue](
+      BsonNull.VALUE,
+      (b: Boolean) => BsonBoolean.valueOf(b),
+      (n: io.circe.JsonNumber) => numberFromJson(n),
+      (s: String) => new BsonString(s),
+      (a: Vector[Json]) => {
+        val level = nextDepth(depth)
+        new BsonArray(a.map(convert(_, level)).asJava)
+      },
+      (o: io.circe.JsonObject) => {
+        val level    = nextDepth(depth)
+        val document = new BsonDocument()
+        o.toIterable.foreach(
+          entry => document.put(entry._1, convert(entry._2, level))
+        )
+        document
+      }
+    )
+  }
+
+  private def nextDepth(depth: Int): Int = {
+    if (depth >= MaxDepth) throw new IllegalArgumentException(s"Document is nested deeper than $MaxDepth levels")
+    depth + 1
+  }
+
+  private def numberFromJson(number: io.circe.JsonNumber): BsonValue = {
+    val text = number.toString
+    if (text.exists(ch => ch == '.' || ch == 'e' || ch == 'E')) {
+      val double = checkedDouble(number, text)
+      // JsonDouble.toString is Double.toString, so every BsonDouble written by toJson reads back as a BsonDouble
+      if (java.lang.Double.toString(double) == text) new BsonDouble(double)
+      else toDecimal128(text).getOrElse(new BsonDouble(double))
+    }
+    else {
+      number.toLong match {
+        case Some(long) => if (long >= Int.MinValue && long <= Int.MaxValue) new BsonInt32(long.toInt) else new BsonInt64(long)
+        case None       => toDecimal128(text).getOrElse(new BsonDouble(checkedDouble(number, text)))
+      }
+    }
+  }
+
+  private def checkedDouble(number: io.circe.JsonNumber, text: String): Double = {
+    val double = number.toDouble
+    if (double.isInfinite) throw new IllegalArgumentException(s"Number $text is out of the range of a Double")
+    double
+  }
+
+  private def toDecimal128(text: String): Option[BsonDecimal128] = {
+    Try(new Decimal128(new java.math.BigDecimal(text).round(java.math.MathContext.DECIMAL128))).toOption.map(
+      decimal => new BsonDecimal128(decimal)
+    )
+  }
+
+  /** Shared decoder of `org.mongodb.scala.Document`: a JSON object, or the old form, a JSON string that contains the document. */
+  private[json] def decodeDocument(c: HCursor): Decoder.Result[org.mongodb.scala.Document] = {
+    c.value.fold[Decoder.Result[org.mongodb.scala.Document]](
+      failure(c),
+      (_: Boolean) => failure(c),
+      (_: io.circe.JsonNumber) => failure(c),
+      (s: String) => documentFromString(s, c),
+      (_: Vector[Json]) => failure(c),
+      (o: io.circe.JsonObject) => documentFromObject(o, c)
+    )
+  }
+
+  private def documentFromObject(o: io.circe.JsonObject, c: HCursor): Decoder.Result[org.mongodb.scala.Document] = {
+    try Right(new org.mongodb.scala.Document(fromJson(Json.fromJsonObject(o)).asDocument()))
+    catch {
+      case e: IllegalArgumentException => Left(DecodingFailure(s"Document: ${e.getMessage}", c.history))
+    }
+  }
+
+  // the old form: BsonDocument.parse reads extended JSON and recurses, a very deep string must not end in a StackOverflowError
+  private def documentFromString(s: String, c: HCursor): Decoder.Result[org.mongodb.scala.Document] = {
+    try Right(new org.mongodb.scala.Document(BsonDocument.parse(s)))
+    catch {
+      case _: StackOverflowError => Left(DecodingFailure("Document: the string is nested too deeply", c.history))
+      case NonFatal(e)           => Left(DecodingFailure(s"Document: ${e.getMessage}", c.history))
+    }
+  }
+
+  private def failure(c: HCursor): Decoder.Result[org.mongodb.scala.Document] =
+    Left(DecodingFailure(DecodingFailure.Reason.WrongTypeExpectation("object", c.value), c))
 }

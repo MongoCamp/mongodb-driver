@@ -28,8 +28,25 @@ From 4.0.0 `encodeAnyToJson` lists the keys of a case class in declaration order
 ## Decimal128 NaN and infinity
 A `Decimal128` of `NaN`, `Infinity` or `-Infinity` has no `BigDecimal`. `toJson` and `encodeAnyToJson` write it as the string `"NaN"`, `"Infinity"` or `"-Infinity"` (up to 3.3.7 they threw an `ArithmeticException`). A typed read of such a field into a number fails with a decoding error, use a `String` field for it. `BsonConverter.fromBson` and `BsonConverter.asMap` still throw an `ArithmeticException` for these values. A negative zero `Decimal128` is read as a zero `BigDecimal` with the scale of the value; the sign is lost (a `BigDecimal` has no negative zero), so writing it back stores `0`.
 
-## Document fields in typed reads
-A field of type `Document` or `List[Document]` in a case class cannot be read by a typed read (e.g. in a `MongoDAO`). The JSON of the stored document is an object, but `DocumentOneCodec` (and `DocumentOneFormat`) decodes a `Document` from a JSON string, so decoding fails. This is not new in 4.0.0 (before, such a field failed the same way). Use a `Map[String, Any]` field (decoded with `MapStringAnyCodec`) or a circe `Json` field instead.
+## Document fields lose BSON types
+A `Document` field (also `List[Document]` and `Option[Document]`) of a case class is decoded from the JSON the library writes, a JSON object. The old form, a JSON string that contains the document, still decodes. An invalid string, a document nested deeper than 100 levels or any other JSON value is a decoding error (`MongoCampDecodingException` in a `MongoDAO`). The JSON has no type tags, so the BSON types are not restored, and writing such a model back (`insertOne`, `replaceOne`) stores the changed types:
+
+* ObjectId and dates are strings (`"507f1f77bcf86cd799439011"`, `"1970-01-01T00:00:00Z"`), so they are `BsonString` in the decoded `Document` and stay strings when written back.
+* A `Decimal128` of `NaN`, `Infinity` or `-Infinity` is written as a string (see above) and read as a `BsonString`.
+* Keys like `$oid` or `$date` are plain keys in the object form and are never read as extended JSON. The old string form is parsed as before (3.3.7), so it still reads extended JSON.
+
+A number is mapped by its text:
+
+| JSON text | BSON type |
+| --- | --- |
+| without `.`, `e`, `E`, fits an `Int` | `Int32` (an `Int64` with a small value reads back as `Int32`) |
+| without `.`, `e`, `E`, fits a `Long` | `Int64` |
+| without `.`, `e`, `E`, beyond a `Long` | `Decimal128`, rounded to 34 digits (`Double` if the exponent is out of range) |
+| with `.`, `e` or `E` and `Double.toString` of the value is exactly that text (`2.0`, `1.5`, `1.5E300`, `-0.0`) | `Double` |
+| any other text with `.`, `e` or `E` (`1.50`, `1E+3`, `1e-400`, `1.5e300`) | `Decimal128`, rounded to 34 digits (`Double` if the exponent is out of range) |
+| a value that is infinite as a `Double` (`1e400`) | decoding error |
+
+Every `Double` the library writes reads back as a `Double` (`BsonDouble` is written with the text of `Double.toString`), also `2.0`. A `Decimal128` is written as a JSON number and read back by its text: `1.50` and `1E+3` stay `Decimal128`, but `12` becomes `Int32` and `1.5` becomes `Double` (digits beyond the precision of a `Double` are lost). Read and write a field with exact BSON types only through the `Document` of the collection (`MongoDAO[Document]`).
 
 ## Implicit AnyCodec
 `CirceCodecs` has an implicit `Codec[Any]` (`AnyCodec`). Under Scala 3 it can be chosen instead of the encoder of a field type, e.g. for a `Status.Value` field in a sttp request body. To use only your own encoders, override it with a non implicit value in your schema:
