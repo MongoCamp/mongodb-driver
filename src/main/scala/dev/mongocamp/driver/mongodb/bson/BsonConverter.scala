@@ -154,24 +154,17 @@ object BsonConverter {
       case v: AnyRef if Option(v.getClass.getSuperclass).map(_.getName).contains("scala.Enumeration$Value") =>
         BsonString(v.toString)
       case map: scala.collection.Map[_, _] =>
-        var doc = Document()
-        map.keys.foreach {
-          key =>
-            val v = map(key)
-            doc.+=(key.toString -> toBson(v))
+        val doc = new org.bson.BsonDocument()
+        map.foreach {
+          case (key, v) => doc.put(key.toString, toBson(v))
         }
-        BsonDocument(doc)
+        doc
       case map: java.util.Map[_, _] =>
-        var doc = Document()
-        map
-          .keySet()
-          .asScala
-          .foreach {
-            key =>
-              val v = map.get(key)
-              doc.+=(key.toString -> toBson(v))
-          }
-        BsonDocument(doc)
+        val doc = new org.bson.BsonDocument()
+        map.entrySet().asScala.foreach {
+          entry => doc.put(entry.getKey.toString, toBson(entry.getValue))
+        }
+        doc
       case it: Iterable[Any] =>
         fromIterable(
           it.map(
