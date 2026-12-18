@@ -218,6 +218,12 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     * The observable can be subscribed once, a second subscription fails with an [[IllegalStateException]]. If it is never subscribed, the snapshot
     * is deleted when the observable is garbage collected.
     *
+    * `onNext`, `onComplete` and `onError` of the observer run on a thread of the I/O pool, with these exceptions: for an empty file (no documents)
+    * `onNext` and `onComplete` run synchronously on the thread that calls `subscribe`; the second subscription (`onError`) is signalled on the
+    * thread that calls `subscribe`, and so is a rejected execution of the pool (on the thread of `request`, or of the callback of the driver for a
+    * later batch). A NonFatal exception thrown by `onNext` is signalled as `onError` (once, `onComplete` does not follow), the snapshot is deleted
+    * before. An exception thrown by `onError` or `onComplete` is logged.
+    *
     * @throws java.io.FileNotFoundException
     *   if the file does not exist
     */
@@ -531,8 +537,19 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
             cancelInner()
             signal("onError")(observer.onError(e))
           case Right(result) =>
-            signal("onNext")(observer.onNext(result))
-            signal("onComplete")(observer.onComplete())
+            // like GridFSStreamObservable: a NonFatal exception of onNext is signalled as onError and onComplete does not follow
+            val failure =
+              try {
+                observer.onNext(result)
+                None
+              }
+              catch {
+                case NonFatal(e) => Some(e)
+              }
+            failure match {
+              case Some(e) => signal("onError")(observer.onError(e))
+              case None    => signal("onComplete")(observer.onComplete())
+            }
         }
       }
     }
