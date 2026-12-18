@@ -1,42 +1,37 @@
 package dev.mongocamp.driver.mongodb.bson
 
 import java.lang.reflect.Field
-import scala.collection.mutable
+import java.util.concurrent.atomic.AtomicLong
 
 object ClassUtil {
-  private val classRegistry =
-    new mutable.HashMap[Class[_], Map[String, Field]]()
 
-  def membersToMap(v: AnyRef): Map[String, Any] = {
-    val result = new mutable.HashMap[String, Any]()
+  // counts cache misses (one reflection per class), used as a test seam
+  private[bson] val reflectionLookups = new AtomicLong(0)
 
-    val clazz = v.getClass
-
-    if (!classRegistry.contains(clazz)) {
+  private val fieldCache = new ClassValue[Array[Field]] {
+    override protected def computeValue(clazz: Class[_]): Array[Field] = {
+      reflectionLookups.incrementAndGet()
       val fields = clazz.getDeclaredFields
-
-      val fieldMap = new mutable.HashMap[String, Field]()
-
-      fields.foreach {
-        field =>
-          val name = field.getName
-          val real = clazz.getDeclaredField(name)
-          fieldMap.+=(name -> real)
-          real.setAccessible(true)
-          val value = real.get(v)
-          result.+=(name -> value)
-      }
-
+      fields.foreach(_.setAccessible(true))
+      fields
     }
-    else {
-      val fields = classRegistry(clazz)
-      fields.keys.foreach {
-        name =>
-          val value = fields(name).get(v)
-          result.+=(name -> value)
-      }
-    }
-
-    result.toMap
   }
+
+  /** The declared fields of the class in declaration order, reflected once per class. The returned array is shared and must not be modified. */
+  private[bson] def cachedFields(clazz: Class[_]): Array[Field] = fieldCache.get(clazz)
+
+  /** Names and values of the declared fields in declaration order. */
+  private[bson] def members(v: AnyRef): Array[(String, Any)] = {
+    val fields = cachedFields(v.getClass)
+    val result = new Array[(String, Any)](fields.length)
+    var i      = 0
+    while (i < fields.length) {
+      val field = fields(i)
+      result(i) = (field.getName, field.get(v))
+      i += 1
+    }
+    result
+  }
+
+  def membersToMap(v: AnyRef): Map[String, Any] = members(v).toMap
 }

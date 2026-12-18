@@ -41,6 +41,10 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * `updateDocumentValue` keeps the BSON types (an `Int64` is no longer read back as `Int32`), copies `BsonDocument` and `BsonArray` values and throws `IllegalArgumentException` when a parent key of a nested key exists but is neither null nor a document. A null parent behaves like a missing key and is replaced by a new document, as in 3.3.7.
 
+* **Breaking:** documents created from case classes and other objects list their fields in the order the JVM reports the declared fields (declaration order on HotSpot/OpenJDK) instead of the former arbitrary hash order. The fields are the same, but the order is visible in the stored BSON and equality of embedded documents in queries is order sensitive.
+* **Breaking:** `AbstractConverterPlugin.customClassList` is read once per plugin instance and the result is cached per class (3.3.7 evaluated it for every value). A plugin whose list changes has to be replaced via `BsonConverter.converterPlugin`.
+* **Breaking:** reflected objects are converted directly to a document. A plugin whose `customClassList` contains `scala.collection.Map` (or `Iterable`) no longer receives the member map of a case class in `toBson` (3.3.7 passed the member map through `BsonConverter.toBson` and so through the plugin).
+
 ### Decoding
 
 * Documents that cannot be decoded fail the observable with `MongoCampDecodingException` instead of emitting `null`. One bad document fails the whole `find`. Code that filtered `null` has to handle the exception.
