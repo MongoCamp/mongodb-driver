@@ -674,11 +674,12 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertThrowsFeatureNotSupportedException(ps.setBinaryStream(1, null))
   }
 
-  test("batch methods throw SQLFeatureNotSupportedException instead of doing nothing") {
+  test("a batch with a SELECT entry is rejected by executeBatch") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
-    assertThrowsFeatureNotSupportedException(ps.addBatch())
-    assertThrowsFeatureNotSupportedException(ps.addBatch("select * from people"))
-    assertThrowsFeatureNotSupportedException(ps.executeBatch())
+    ps.setString(1, "nobody")
+    ps.addBatch()
+    ps.addBatch("select * from people")
+    intercept[java.sql.BatchUpdateException](ps.executeBatch())
     ps.clearBatch()
   }
 

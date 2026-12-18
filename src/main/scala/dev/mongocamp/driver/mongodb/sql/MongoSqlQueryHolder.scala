@@ -329,6 +329,12 @@ class MongoSqlQueryHolder {
 
   def hasFunctionCallInSelect: Boolean = keepOneDocument
 
+  /** The statement is an INSERT. */
+  private[mongodb] def isInsert: Boolean = sqlCommandType == SQLCommandType.Insert
+
+  /** The documents of an INSERT (one per `VALUES` row). */
+  private[mongodb] def insertDocuments: Seq[Document] = documentsToInsert.toList
+
   /** The statement is a SELECT (only a SELECT can be read as a stream). */
   private[mongodb] def isSelect: Boolean = sqlCommandType == SQLCommandType.Select
 
