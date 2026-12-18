@@ -11,8 +11,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import munit.FunSuite
 import org.slf4j.LoggerFactory
+import scala.concurrent.duration._
 
 class CompactSuite extends FunSuite {
+  // compacting a whole database takes long on a slow test server (e.g. MongoDB 4.4 in a Docker VM)
+  override val munitTimeout: Duration = 5.minutes
+
   val DateFormat = new SimpleDateFormat("yyyy-MM-dd")
   val From: Date = DateFormat.parse("2000-01-01")
 
