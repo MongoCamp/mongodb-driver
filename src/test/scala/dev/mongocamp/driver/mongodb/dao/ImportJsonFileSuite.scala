@@ -615,4 +615,41 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
     merger.add(com.mongodb.bulk.BulkWriteResult.unacknowledged(), 1)
     assert(!merger.result().wasAcknowledged())
   }
+
+  test("importJsonFile signals an exception of onNext as one onError without onComplete") {
+    withDao("observer-onnext-throws") {
+      dao =>
+        val snapshots = new CopyOnWriteArrayList[Path]()
+        dao.importSnapshotListener = (path: Path) => { snapshots.add(path); () }
+        val failure  = new IllegalStateException("onNext failed")
+        val errors   = new CopyOnWriteArrayList[Throwable]()
+        val complete = new AtomicInteger(0)
+        val done     = new CountDownLatch(1)
+        withFile(docLines(3)) {
+          path =>
+            dao
+              .importJsonFile(File(path), 2)
+              .subscribe(new Observer[BulkWriteResult] {
+                override def onSubscribe(subscription: Subscription): Unit = subscription.request(1)
+                override def onNext(result: BulkWriteResult): Unit         = throw failure
+                override def onError(e: Throwable): Unit = {
+                  errors.add(e)
+                  done.countDown()
+                }
+                override def onComplete(): Unit = {
+                  complete.incrementAndGet()
+                  done.countDown()
+                }
+              })
+            assert(done.await(1, TimeUnit.MINUTES), "no terminal signal")
+            // give a wrong second signal the chance to arrive
+            Thread.sleep(200)
+            assertEquals(errors.size, 1)
+            assert(errors.get(0) eq failure)
+            assertEquals(complete.get, 0)
+            assertEquals(snapshots.size, 1)
+            assert(!Files.exists(snapshots.get(0)), s"snapshot left: ${snapshots.get(0)}")
+        }
+    }
+  }
 }
