@@ -71,6 +71,10 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * `MongoDAO.collection` is a `def` and resolved lazily, so DAOs survive `closeClient()`. The accessor stays binary compatible, but code that uses `dao.collection` as a stable path (imports, singleton types) loses source compatibility. An overriding `val` is not re-resolved after `closeClient()`.
 * `DatabaseProvider` is thread safe (one `MongoClient` under concurrent access) and `closeClient()` no longer opens a connection on an unused provider.
 
+### Schema analysis
+
+* **Breaking:** a reused `SchemaExplorer` no longer accumulates the fields of earlier analyses, and earlier results no longer change when the instance analyses another collection (3.3.7 shared one field buffer between all `analyzeSchema` and `detectSchema` results of an instance).
+
 ### Pagination
 
 * A pagination result with a missing facet metadata or data entry returns an empty page instead of throwing `NoSuchElementException`.
@@ -178,6 +182,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 * **Breaking:** `getIndexInfo` follows the javadoc: `unique = true` returns only unique indexes (3.3.7: all), `ASC_OR_DESC` is `A` for 1, `D` for -1 and `null` for text, hashed and geospatial indexes (3.3.7: always `A`), `INDEX_QUALIFIER` is the catalog (same value as `TABLE_CAT`, 3.3.7: the database name), `FILTER_CONDITION` is `null` or the `partialFilterExpression` as JSON (3.3.7: empty string), `TYPE` is `tableIndexHashed` for hashed indexes and `tableIndexOther` otherwise, and the rows are sorted by `NON_UNIQUE`, `TYPE`, `INDEX_NAME`, `ORDINAL_POSITION`. The columns of a compound index are listed in the order of the index key for any number of fields (the order was lost above four fields); a text index lists its other key fields too, at their place in the key (3.3.7: only the text fields). `FILTER_CONDITION` keeps the key order of the filter. Views and `system.*` collections are skipped, so `table = null` works on a database with views.
 * **Breaking:** `getTableTypes` returns two rows, `TABLE` and `VIEW` (3.3.7: `COLLECTION`), the values of `TABLE_TYPE` in `getTables`. `getTables` reports views as `VIEW` (`REMARKS` and `TYPE_NAME` of a view are `VIEW`, 3.3.7: `COLLECTION`) and collections, including time-series collections, as `TABLE` (3.3.7: every namespace as `TABLE`). It honours its `types` argument: `null` or an empty array returns all, `TABLE` or the legacy `COLLECTION` selects the tables, `VIEW` the views (case-insensitive); 3.3.7 ignored the argument.
 * **Breaking:** `getTables` and `getColumns` no longer list `system.*` namespaces (`system.views`, `system.buckets.*`, `system.profile`, ...); 3.3.7 listed them as tables. `getColumns` still lists the columns of views.
+* **Breaking:** `getColumns` over several tables no longer adds the columns of earlier tables to the later ones (3.3.7 returned the columns of the first table again for the second).
 * Every `DatabaseMetaData` method that returns a `ResultSet` returns one, never `null` (3.3.7: `getColumnPrivileges`, `getTablePrivileges`, `getBestRowIdentifier`, `getVersionColumns`, `getImportedKeys`, `getExportedKeys` and `getCrossReference` returned `null`). Result sets without rows, also searches that match nothing, carry the columns of the javadoc, so `getMetaData()` works (3.3.7 threw "No data in ResultSet").
 
 ## Dependency changes
