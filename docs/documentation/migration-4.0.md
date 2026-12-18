@@ -124,6 +124,46 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 4.0.0 and will be removed in a later version. It still works.
 
+## Performance
+
+The performance work of 4.0.0 is described in the sections of the affected area. This section lists it by commit type and adds what has no other place: the new properties and the shared I/O pool. Items marked **Breaking** change behaviour that code written for 3.3.7 can see.
+
+| Type | Change | Details |
+|---|---|---|
+| `perf(dao)!` | `importJsonFile` validates the file in the call and writes it in batches when the observable is subscribed | [Import and export](#import-and-export) |
+| `perf(dao)` | `MongoCollection` of a DAO is cached and the DAO cache of a `DatabaseProvider` is bounded | `dev.mongocamp.mongodb.dao.cacheSize`, see below |
+| `perf(gridfs)!` | uploads read the `InputStream` on a thread of the I/O pool | [GridFS](#gridfs) (`GridFSStreamObservable`) |
+| `perf(gridfs)!` | downloads write the `OutputStream` on a thread of the I/O pool, one chunk in flight | [GridFS](#gridfs) (`downloadFileResult`, `downloadStreamResult`, `download`) |
+| `perf(sync)!` | completed batches are stamped only on failure, only conflicting documents are read again for `_id` | [Sync](#sync) |
+| `perf(json)!` | documents are decoded through a direct BSON to JSON conversion and keep the field order | [Decoding](#decoding), [Json Converter](known-issues/json-converter.md#key-order) |
+| `perf(bson)!` | objects and maps are converted to one `BsonDocument`, the reflected fields are cached | [BSON](#bson) |
+| `perf(jdbc)!` | `getColumns` analyses a sample of each collection | `dev.mongocamp.mongodb.jdbc.schemaSampleSize`, [DatabaseMetaData](#databasemetadata) |
+| `perf(jdbc)` | result set rows are indexed in O(1), read through a `RowSource`, the metadata is built once | [ResultSet](#resultset) |
+| `perf(jdbc)` | `_id` is removed and aggregate labels are renamed inside the pipeline | no visible change |
+| `perf(sql)` | parsed statements are cached and the SQL is parsed without a byte stream | `dev.mongocamp.mongodb.sql.parseCacheSize`, [Connection and statements](#connection-and-statements) |
+| `feat(jdbc)!` | `addBatch` and `executeBatch` send inserts as one `insertMany`; `setFetchSize(n)` streams a result set | [Connection and statements](#connection-and-statements) |
+| `fix(jdbc)!` | exact `getLong` and `getBigDecimal` for `Int64` and `Decimal128`, `SELECT *` in document order, JDBC order and types of the `DatabaseMetaData` result sets | [ResultSet](#resultset), [DatabaseMetaData](#databasemetadata) |
+| `fix(schema)!` | one field buffer per schema analysis, `percentageOfAnalysed` without integer division | [Schema analysis](#schema-analysis) |
+| `fix(bson)!` | lazy vals, compiler-generated fields, synthetic fields, `$outer` and static fields of Java classes are not stored | [BSON](#bson) |
+| `fix(json)!` | a `Document` is encoded as a JSON object, documents in nested arrays are converted | [BSON](#bson), [Json Converter](known-issues/json-converter.md) |
+
+### New properties
+
+All properties can be set in `application.conf` or as system properties, see [Configuration](database/config.md).
+
+| Property | Default | Purpose |
+|---|---|---|
+| `dev.mongocamp.mongodb.sql.parseCacheSize` | `256` | parsed SQL statements kept in the parse cache, `0` or less turns it off |
+| `dev.mongocamp.mongodb.jdbc.schemaSampleSize` | `1000` | documents per collection that `getColumns` analyses (random sample), `0` or less analyses every document |
+| `dev.mongocamp.mongodb.dao.cacheSize` | `10000` | collection DAOs kept in the DAO cache of a `DatabaseProvider`, rarely used entries are evicted, `0` or less keeps none |
+| `dev.mongocamp.mongodb.import.batchSize` | `1000` | documents per bulk write of `importJsonFile`, a value `<= 0` falls back to the default |
+
+An evicted DAO is only a stateless wrapper and is created again on the next `dao(name)`. Code that relied on `DatabaseProvider` holding every DAO it ever created has to keep its own reference.
+
+### I/O pool
+
+GridFS uploads (`GridFSStreamObservable`), GridFS downloads (`OutputStream` writes) and the reading and parsing of `importJsonFile` run on threads of one shared pool of the library, named `mongocamp-gridfs-io-N`, and never on a callback thread of the MongoDB driver. A slow stream no longer blocks the driver. Thread locals, MDC and the context class loader of the calling thread are not transferred to these threads, and callbacks (`onNext`, `onComplete`, `onError`, the observer of an import) are signalled on them.
+
 ## SQL and JDBC
 
 ### SQL (also used by the JDBC driver)
@@ -209,7 +249,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 
 | Dependency | 3.3.7 | 4.0.0 |
 |---|---|---|
-| Caffeine | not used | 3.3.1 (new, bounded relation cache) |
+| Caffeine | not used | 3.3.1 (new, bounded relation cache and DAO cache) |
 | scala-logging | 3.9.6 | 4.0.0 (major) |
 | lucene-queryparser | 10.5.2 | 10.6.1 |
 | config (Typesafe) | 1.4.9 | 1.4.10 |
