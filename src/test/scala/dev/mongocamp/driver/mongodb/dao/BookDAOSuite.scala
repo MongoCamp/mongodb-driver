@@ -7,6 +7,7 @@ import dev.mongocamp.driver.mongodb.test.TestDatabase.BookDAO
 import dev.mongocamp.driver.mongodb.Filter._
 import java.text.SimpleDateFormat
 import java.util.Date
+import scala.concurrent.duration._
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.model.Aggregates.filter
 import org.mongodb.scala.model.Aggregates.group
@@ -18,6 +19,9 @@ import org.mongodb.scala.model.Updates._
 class BookDAOSuite extends munit.FunSuite {
   val DateFormat = new SimpleDateFormat("yyyy-MM-dd")
   val From: Date = DateFormat.parse("2000-01-01")
+
+  // a slow test server (e.g. a Docker VM) must not fail a test by the munit timeout
+  override val munitTimeout: Duration = 5.minutes
 
   override def beforeAll(): Unit = {
     BookDAO.drop().result()
