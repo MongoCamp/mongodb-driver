@@ -7,6 +7,7 @@ import org.bson.BsonDocument
 import org.bson.BsonInt32
 import org.bson.BsonString
 import org.bson.BsonValue
+import org.bson.types.Decimal128
 import org.mongodb.scala.Document
 
 /** A `Document` value always becomes a JSON object, never `{"underlying": "<BsonDocument.toString>"}`, also inside a nested array. */
@@ -46,5 +47,49 @@ class DocumentToJsonSuite extends munit.FunSuite {
   test("toJson of a Document with nested arrays of scalars is unchanged") {
     val doc = Document(new BsonDocument("a", nested(2, new BsonInt32(1))))
     assertEquals(parse(new JsonConverter().toJson(doc)), Right(Json.obj("a" -> Json.arr(Json.arr(Json.fromInt(1))))))
+  }
+
+  test("org.bson.Document codec writes java lists, Decimal128 and nested documents, keeping the key order") {
+    val d = new org.bson.Document()
+    List("k6", "k5", "k4", "k3", "k2", "k1").foreach(
+      k => d.put(k, 1)
+    )
+    d.put("l", java.util.Arrays.asList(1, 2))
+    d.put("dec", Decimal128.parse("1.5"))
+    d.put("sub", new org.bson.Document("x", java.util.Arrays.asList(new org.bson.Document("y", 1))))
+    val json = DocumentTowCodec.apply(d)
+    assertEquals(json.asObject.map(_.keys.toList), Some(List("k6", "k5", "k4", "k3", "k2", "k1", "l", "dec", "sub")))
+    assertEquals(json.hcursor.downField("l").focus, Some(Json.arr(Json.fromInt(1), Json.fromInt(2))))
+    assertEquals(json.hcursor.downField("dec").focus, Some(Json.fromBigDecimal(BigDecimal("1.5"))))
+    assertEquals(json.hcursor.downField("sub").downField("x").focus, Some(Json.arr(Json.obj("y" -> Json.fromInt(1)))))
+  }
+
+  test("org.bson.Document codec writes plain scalar values and a Scala List as JSON (the old codec wrapped every value as {\"value\": ...})") {
+    val d = new org.bson.Document("a", 1).append("s", "x").append("sl", List(1, 2))
+    assertEquals(DocumentTowCodec.apply(d), Json.obj("a" -> Json.fromInt(1), "s" -> Json.fromString("x"), "sl" -> Json.arr(Json.fromInt(1), Json.fromInt(2))))
+  }
+
+  test("org.bson.Document codec writes null and Decimal128 values") {
+    val d = new org.bson.Document("n", null).append("dec", Decimal128.parse("-2.5")).append("nan", Decimal128.parse("NaN"))
+    assertEquals(
+      DocumentTowCodec.apply(d),
+      Json.obj("n" -> Json.Null, "dec" -> Json.fromBigDecimal(BigDecimal("-2.5")), "nan" -> Json.fromString("NaN"))
+    )
+  }
+
+  test("DocumentTowFormat of CirceSchema writes like the codec") {
+    @annotation.nowarn("cat=deprecation")
+    val schema = new CirceSchema {}
+    val d = new org.bson.Document()
+    List("k6", "k5", "k4", "k3", "k2", "k1").foreach(
+      k => d.put(k, 1)
+    )
+    d.put("l", java.util.Arrays.asList(1, 2))
+    d.put("sub", new org.bson.Document("x", java.util.Arrays.asList(new org.bson.Document("y", 1))))
+    d.put("dec", Decimal128.parse("1.5"))
+    val json = schema.DocumentTowFormat.apply(d)
+    assertEquals(json, DocumentTowCodec.apply(d))
+    assertEquals(json.asObject.map(_.keys.toList), Some(List("k6", "k5", "k4", "k3", "k2", "k1", "l", "sub", "dec")))
+    assertEquals(json.hcursor.downField("sub").downField("x").focus, Some(Json.arr(Json.obj("y" -> Json.fromInt(1)))))
   }
 }

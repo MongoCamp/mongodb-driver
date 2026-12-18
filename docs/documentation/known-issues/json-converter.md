@@ -11,7 +11,12 @@ For scala 3 you can ignore this issue.
 `encodeAnyToJson` (used by `AnyCodec` and for `Map[String, Any]` and `Document` values) converts
 
 * `Enumeration` values and Scala 3 `enum` values without parameters to their name, e.g. `"ACTIVE"`
-* values of other unknown types to their `toString` value
+* raw BSON values (`BsonDocument`, `BsonArray`, scalar `BsonValue`), the mutable `Document`, `java.util.Map` (also `org.bson.Document`), `java.util.Collection`, arrays (except `Array[Byte]`) and `Decimal128` to the matching JSON value (object, array, number, string, boolean or null). Up to 3.3.7 a raw BSON value, a `java.util.Map`, `Collection`, array or `Decimal128` was its `toString` text and a mutable `Document` was `{"underlying": "<toString>"}`.
+* values of other unknown types to their `toString` value. Among the raw BSON values these are MinKey, MaxKey, Undefined, DBPointer, JavaScript (also with scope), Symbol, binary that is no UUID (or a UUID subtype with a wrong length), Timestamp and regular expression (a conversion would lose the increment or the options). `Array[Byte]` is a `toString` value too.
+* a self-containing `java.util.Map`, `Collection` or array is rejected with an `IllegalArgumentException` (instead of a `StackOverflowError`)
+* keys of a `java.util.Map` that are equal after `String.valueOf` are merged, the last one wins
+
+Inside a `Document` (the `BsonJson` path) a `BsonTimestamp` is still converted through `BsonConverter.fromBson`: the seconds are read as milliseconds. A regular expression is written as its pattern without the options. A UUID binary of the wrong length throws a `BSONException` (`BsonInvalidOperationException` or `BsonSerializationException`) there, and a binary without a UUID subtype becomes the text `"[B@<hash>"`. This is not new in 4.0.0.
 
 `decodeFromJson` has no type information, so an `Enumeration` value is decoded as `String`.
 
