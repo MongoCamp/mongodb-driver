@@ -3,6 +3,8 @@ package dev.mongocamp.driver.mongodb.jdbc.statement
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource
+import dev.mongocamp.driver.mongodb.jdbc.resultSet.ObservableRowSource
+import dev.mongocamp.driver.mongodb.jdbc.resultSet.RowSource
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcConnection
@@ -43,6 +45,8 @@ import java.util.Calendar
 import java.util.UUID
 import org.joda.time.DateTime
 import org.joda.time.ReadableInstant
+import org.mongodb.scala.Observable
+import org.mongodb.scala.bson.collection.immutable.Document
 import java.sql.SQLTimeoutException
 import java.util.concurrent.TimeUnit
 import scala.collection.mutable
@@ -82,6 +86,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   private var _lastUpdateCount: Int     = -1
   private var _maxRows: Int             = 0
   private var _fetchSize: Int           = 0
+  private var _streamingResultSet: MongoDbResultSet = null
   private lazy val parameters           = mutable.Map[Int, String]()
 
   override def isClosed: Boolean = super.isClosed || connection.isClosed
@@ -109,46 +114,103 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       throw new SQLException("sql must not be null")
     }
     try {
+      // a streaming result set of this statement is cancelled by the next query, also by one that does not parse
+      closeStreamingResultSet()
       val queryHolder = MongoSqlQueryHolder(sql)
+      // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
+      val streaming = _fetchSize > 0 && queryHolder.isSelect
       // the _id of an unselected column is removed inside the pipeline
-      var response = queryHolder
-        .run(connection.getDatabaseProvider, allowDiskUsage = true, _maxRows, serverTimeout, RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id")))
-        .results(clientWait)
-        .toVector
+      val options = RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), batchSize = if (streaming) Some(_fetchSize) else None)
+      val observable = runQuery(queryHolder, _maxRows, serverTimeout, options)
       // an aggregate without GROUP BY over no rows is one row (count 0, every other aggregate NULL); with GROUP BY or DISTINCT there is no row
-      if (response.isEmpty && queryHolder.hasFunctionCallInSelect && !queryHolder.hasGroupingColumns) {
+      def emptyAggregateRow(): Vector[Document] = {
         val emptyDocument = mutable.Map[String, Any]()
         queryHolder.getSelectColumns.foreach(
           key => emptyDocument.put(key, if (queryHolder.getCountColumns.contains(key)) 0 else null)
         )
-        val doc = Converter.toDocument(emptyDocument.toMap)
-        response = Vector(doc)
+        Vector(Converter.toDocument(emptyDocument.toMap))
       }
-      val collectionName = Option(queryHolder.getCollection).map(
-        c => connection.getDatabaseProvider.dao(c)
-      )
-      val resultSet = new MongoDbResultSet(collectionName.orNull, new ListRowSource(response), getQueryTimeout, queryHolder.getSelectColumns)
-      resultSet.connectionClosed = () => connection.isClosed
-      resultSet.serverTimeout = _queryTimeoutSet
-      _lastResultSet = resultSet
-      resultSet
+      val emptyAggregate = queryHolder.hasFunctionCallInSelect && !queryHolder.hasGroupingColumns
+      val source: RowSource =
+        if (streaming) {
+          val stream = new ObservableRowSource(observable, _fetchSize, clientWait)
+          try {
+            if (emptyAggregate && !stream.hasNext) {
+              stream.close()
+              new ListRowSource(emptyAggregateRow())
+            }
+            else stream
+          }
+          catch {
+            case e: Throwable =>
+              stream.close()
+              throw e
+          }
+        }
+        else {
+          val response = observable.results(clientWait).toVector
+          new ListRowSource(if (response.isEmpty && emptyAggregate) emptyAggregateRow() else response)
+        }
+      // a failure from here on must not leave the cursor open
+      try {
+        val collectionName = Option(queryHolder.getCollection).map(
+          c => connection.getDatabaseProvider.dao(c)
+        )
+        val resultSet = new MongoDbResultSet(collectionName.orNull, source, getQueryTimeout, queryHolder.getSelectColumns)
+        if (source.isInstanceOf[ObservableRowSource]) {
+          resultSet.streamFetchSize = _fetchSize
+          connection.registerStream(resultSet)
+          _streamingResultSet = resultSet
+        }
+        resultSet.connectionClosed = () => connection.isClosed
+        resultSet.serverTimeout = _queryTimeoutSet
+        _lastResultSet = resultSet
+        resultSet
+      }
+      catch {
+        case e: Throwable =>
+          source.close()
+          throw e
+      }
     }
     catch {
       case e: SQLException                                 => throw e
+      case e: InterruptedException =>
+        Thread.currentThread().interrupt()
+        throw new SQLException(e.getMessage, e)
       case e: Exception if MongoPreparedStatement.isTimeout(e) => throw new SQLTimeoutException(e.getMessage, e)
       case e: Exception                                    => throw new SQLException(e.getMessage, e)
     }
   }
 
+  private def closeStreamingResultSet(): Unit = {
+    val open = _streamingResultSet
+    _streamingResultSet = null
+    if (open != null) open.close()
+  }
+
+  // an open streaming result set holds a server cursor: it is closed with its statement
+  override def close(): Unit = {
+    try closeStreamingResultSet()
+    finally super.close()
+  }
+
+  // test seam: the observable of the query, tests override it to inject a stub observable without a server
+  private[jdbc] def runQuery(queryHolder: MongoSqlQueryHolder, maxRows: Int, maxTime: Duration, options: RunOptions): Observable[Document] =
+    queryHolder.run(connection.getDatabaseProvider, allowDiskUsage = true, maxRows, maxTime, options)
+
   // an explicit query timeout in seconds is the server operation timeout (maxTimeMS); 0 or no setQueryTimeout call is no server limit
   private def serverTimeout: Duration =
     if (_queryTimeoutSet && _queryTimeout > 0) Duration(_queryTimeout.toLong, TimeUnit.SECONDS) else Duration.Inf
+
+  // test seam: the time the client waits longer than the server limit (default 5 seconds)
+  private[jdbc] var clientWaitGrace: Duration = Duration(5, TimeUnit.SECONDS)
 
   // with a server limit the client waits a little longer, so the server's timeout error is the one reported; without
   // setQueryTimeout the client waits the default 10 seconds (as in 3.3.7), 0 waits without limit
   private def clientWait: Duration =
     if (_queryTimeout <= 0) Duration.Inf
-    else if (_queryTimeoutSet) Duration(_queryTimeout.toLong + 5, TimeUnit.SECONDS)
+    else if (_queryTimeoutSet) Duration(_queryTimeout.toLong, TimeUnit.SECONDS) + clientWaitGrace
     else Duration(_queryTimeout.toLong, TimeUnit.SECONDS)
 
   def setSql(sql: String): Unit = {

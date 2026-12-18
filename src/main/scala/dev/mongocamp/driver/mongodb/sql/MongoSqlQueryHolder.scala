@@ -326,6 +326,9 @@ class MongoSqlQueryHolder {
 
   def hasFunctionCallInSelect: Boolean = keepOneDocument
 
+  /** The statement is a SELECT (only a SELECT can be read as a stream). */
+  private[mongodb] def isSelect: Boolean = sqlCommandType == SQLCommandType.Select
+
   /** GROUP BY or DISTINCT: an empty input gives no row. */
   private[mongodb] def hasGroupingColumns: Boolean = groupsByColumns
 

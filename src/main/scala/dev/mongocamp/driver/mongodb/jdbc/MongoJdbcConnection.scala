@@ -45,6 +45,26 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   def getDatabaseProvider: DatabaseProvider = databaseProvider
 
+  // the open streaming result sets (weak: an unreferenced result set does not stay in the registry), cancelled when the connection closes
+  private val openStreams = java.util.Collections.newSetFromMap(new java.util.WeakHashMap[AnyRef, java.lang.Boolean]())
+
+  private[jdbc] def registerStream(resultSet: AutoCloseable): Unit = openStreams.synchronized {
+    openStreams.add(resultSet)
+  }
+
+  private def cancelStreams(): Unit = {
+    val open = openStreams.synchronized {
+      val snapshot = new java.util.ArrayList[AnyRef](openStreams)
+      openStreams.clear()
+      snapshot
+    }
+    import scala.jdk.CollectionConverters._
+    open.asScala.foreach {
+      case stream: AutoCloseable => scala.util.Try(stream.close())
+      case _                     => ()
+    }
+  }
+
   override def createStatement(): Statement = {
     checkClosed()
     MongoPreparedStatement(this)
@@ -86,6 +106,7 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   override def close(): Unit = {
     if (!isClosed) {
       super.close()
+      cancelStreams()
       databaseProvider.closeClient()
     }
   }
