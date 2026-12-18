@@ -1,8 +1,11 @@
 package dev.mongocamp.driver.mongodb.sql
 
+import com.github.benmanes.caffeine.cache.Cache
+import com.github.benmanes.caffeine.cache.Caffeine
 import com.mongodb.client.cursor.TimeoutMode
 import com.mongodb.client.model.DropIndexOptions
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.database.ConfigHelper
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
@@ -24,7 +27,7 @@ import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.expression.NotExpression
 import net.sf.jsqlparser.expression.SignedExpression
 import net.sf.jsqlparser.parser.CCJSqlParser
-import net.sf.jsqlparser.parser.StreamProvider
+import net.sf.jsqlparser.parser.StringProvider
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.schema.Table
 import net.sf.jsqlparser.statement.alter.Alter
@@ -1203,11 +1206,75 @@ object MongoSqlQueryHolder {
     builder.append("$").toString
   }
 
-  def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = {
+  private val ParseCacheConfigPath = "dev.mongocamp.mongodb.sql"
+  private val ParseCacheDefaultSize = 256
+
+  private object ParseCacheConfig extends ConfigHelper
+
+  private def newParseCache(size: Long): Option[Cache[String, Statement]] =
+    if (size > 0) Some(Caffeine.newBuilder().maximumSize(size).build[String, Statement]()) else None
+
+  // key: the SQL text, value: the parsed statement. The cache shares the Statement between holders, so a holder must never mutate the AST
+  // (no setter of the parsed statement is called). Parse errors are not cached. Size 0 turns the cache off.
+  @volatile private var parseCache: Option[Cache[String, Statement]] =
+    newParseCache(configuredParseCacheSize)
+
+  // an invalid value (not a number) falls back to the default; zero or a negative value turns the cache off
+  private def configuredParseCacheSize: Long =
+    try ParseCacheConfig.intConfig(ParseCacheConfigPath, "parseCacheSize", ParseCacheDefaultSize).toLong
+    catch {
+      case _: com.typesafe.config.ConfigException => ParseCacheDefaultSize.toLong
+    }
+
+  // texts longer than this are not cached (one-off texts with big literals would only fill the cache)
+  private val MaxCachedSqlLength = 16 * 1024
+
+  // number of SQL texts handed to the parser (test seam)
+  private[mongodb] val parseCount: java.util.concurrent.atomic.AtomicLong = new java.util.concurrent.atomic.AtomicLong(0)
+
+  // test seam: runs the body with a parse cache of the given size and restores the previous one afterwards
+  private[mongodb] def withParseCache[T](size: Long)(body: => T): T = synchronized {
+    val previous = parseCache
+    parseCache = newParseCache(size)
+    try body
+    finally parseCache = previous
+  }
+
+  // test seam
+  private[mongodb] def parseCacheEstimatedSize: Long = parseCache.map {
+    c =>
+      c.cleanUp()
+      c.estimatedSize()
+  }.getOrElse(0L)
+
+  /** Parses a SQL text without using the parse cache (one-off texts, e.g. JDBC batch entries). */
+  private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(parse(sql))
+
+  /**
+    * Parses the SQL text without the parse cache and returns a fresh statement every time. The `charset` is ignored: a `String` is parsed as it is
+    * (no re-encoding).
+    */
+  def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = parse(sql)
+
+  // identical texts (up to 16 KB) are served from the parse cache
+  private def cachedStatement(sql: String): Statement =
+    parseCache match {
+      case Some(cache) if sql.length <= MaxCachedSqlLength =>
+        val cached = cache.getIfPresent(sql)
+        if (cached != null) cached
+        else {
+          val parsed = parse(sql)
+          cache.put(sql, parsed)
+          parsed
+        }
+      case _ => parse(sql)
+    }
+
+  private def parse(sql: String): Statement = {
+    parseCount.incrementAndGet()
     try {
-      val stream: java.io.InputStream = new java.io.ByteArrayInputStream(sql.getBytes(charset))
-      val jSqlParser                  = new CCJSqlParser(new StreamProvider(stream, charset))
-      val statements                  = jSqlParser.Statements().getStatements.asScala
+      val jSqlParser = new CCJSqlParser(new StringProvider(sql))
+      val statements = jSqlParser.Statements().getStatements.asScala
       if (statements.size != 1) {
         throw new IllegalArgumentException("only one statement is supported")
       }
@@ -1224,7 +1291,7 @@ object MongoSqlQueryHolder {
   def apply(statement: net.sf.jsqlparser.statement.Statement): MongoSqlQueryHolder = new MongoSqlQueryHolder(statement)
 
   def apply(sql: String, charset: String = "UTF-8"): MongoSqlQueryHolder = {
-    new MongoSqlQueryHolder(stringToStatement(sql, charset))
+    new MongoSqlQueryHolder(cachedStatement(sql))
   }
 
 }
