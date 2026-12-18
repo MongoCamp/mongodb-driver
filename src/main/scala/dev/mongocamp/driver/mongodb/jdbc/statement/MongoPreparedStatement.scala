@@ -2,6 +2,7 @@ package dev.mongocamp.driver.mongodb.jdbc.statement
 
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
+import dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcConnection
@@ -9,6 +10,7 @@ import dev.mongocamp.driver.mongodb.jdbc.SqlDateTimeConverter
 import dev.mongocamp.driver.mongodb.json._
 import dev.mongocamp.driver.mongodb.json.JsonConverter
 import dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
+import dev.mongocamp.driver.mongodb.sql.RunOptions
 import dev.mongocamp.driver.mongodb.Converter
 import dev.mongocamp.driver.mongodb.GenericObservable
 import java.io.InputStream
@@ -108,7 +110,11 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     }
     try {
       val queryHolder = MongoSqlQueryHolder(sql)
-      var response    = queryHolder.run(connection.getDatabaseProvider, allowDiskUsage = true, _maxRows, serverTimeout).results(clientWait)
+      // the _id of an unselected column is removed inside the pipeline
+      var response = queryHolder
+        .run(connection.getDatabaseProvider, allowDiskUsage = true, _maxRows, serverTimeout, RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id")))
+        .results(clientWait)
+        .toVector
       // an aggregate without GROUP BY over no rows is one row (count 0, every other aggregate NULL); with GROUP BY or DISTINCT there is no row
       if (response.isEmpty && queryHolder.hasFunctionCallInSelect && !queryHolder.hasGroupingColumns) {
         val emptyDocument = mutable.Map[String, Any]()
@@ -116,20 +122,12 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
           key => emptyDocument.put(key, if (queryHolder.getCountColumns.contains(key)) 0 else null)
         )
         val doc = Converter.toDocument(emptyDocument.toMap)
-        response = Seq(doc)
+        response = Vector(doc)
       }
       val collectionName = Option(queryHolder.getCollection).map(
         c => connection.getDatabaseProvider.dao(c)
       )
-      if (!queryHolder.selectsField("_id")) {
-        response = response.map(
-          doc => {
-            val newDoc = doc - "_id"
-            newDoc
-          }
-        )
-      }
-      val resultSet = new MongoDbResultSet(collectionName.orNull, response.toList, getQueryTimeout, queryHolder.getSelectColumns)
+      val resultSet = new MongoDbResultSet(collectionName.orNull, new ListRowSource(response), getQueryTimeout, queryHolder.getSelectColumns)
       resultSet.connectionClosed = () => connection.isClosed
       resultSet.serverTimeout = _queryTimeoutSet
       _lastResultSet = resultSet
