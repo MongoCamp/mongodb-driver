@@ -44,7 +44,25 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   private[mongodb] def elementClassName: String = ct.runtimeClass.getName
 
-  def collection: MongoCollection[Document] = provider.collection(collectionName)
+  // the plain collection together with the client generation and the database name it was built for, derived collections are never stored here
+  @volatile private var cachedCollection: (Long, String, MongoCollection[Document]) = (-1L, null, null)
+
+  def collection: MongoCollection[Document] = {
+    // creates a missing client first, so the generation read below is the one of the client the collection is built for
+    provider.client
+    val generation = provider.clientGeneration
+    // resolved like provider.collection does: an unqualified name follows setDefaultDatabaseName
+    val resolvedDatabaseName = provider.guessDatabaseName(collectionName)
+    val cached               = cachedCollection
+    if (cached._3 != null && cached._1 == generation && cached._2 == resolvedDatabaseName) {
+      cached._3
+    }
+    else {
+      val created = provider.collection(collectionName)
+      cachedCollection = (generation, resolvedDatabaseName, created)
+      created
+    }
+  }
 
   def topologyType(): Observable[TopologyType.TopologyType] = provider.topologyType()
 

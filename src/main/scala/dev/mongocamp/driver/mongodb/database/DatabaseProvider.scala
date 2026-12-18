@@ -1,5 +1,7 @@
 package dev.mongocamp.driver.mongodb.database
 
+import com.github.benmanes.caffeine.cache.Cache
+import com.github.benmanes.caffeine.cache.Caffeine
 import com.mongodb.client.model.TimeSeriesGranularity
 import com.typesafe.scalalogging.Logger
 import dev.mongocamp.driver.mongodb._
@@ -19,6 +21,7 @@ import scala.collection.concurrent.TrieMap
 import scala.concurrent.duration._
 import scala.concurrent.Await
 import scala.concurrent.Promise
+import scala.jdk.CollectionConverters._
 
 class DatabaseProvider(val config: MongoConfig) extends Serializable {
   @transient private lazy val providerLogger = Logger(classOf[DatabaseProvider])
@@ -28,10 +31,42 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   @transient private[mongodb] lazy val relationId: String = java.util.UUID.randomUUID().toString
 
   private val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
-  private val cachedMongoDAOMap = new TrieMap[String, MongoDAO[Document]]()
+  // bounded, built lazily so that withDaoCacheSize takes effect before the first dao(), not serialized with the provider
+  @transient @volatile private var cachedMongoDAOMap: Cache[String, MongoDAO[Document]] = null
   @volatile private var cachedClient: Option[MongoClient] = None
 
-  private var defaultDatabaseName: String = config.database
+  // incremented whenever the client and the caches derived from it are dropped
+  @volatile private var clientGenerationCounter: Long = 0L
+
+  private[mongodb] def clientGeneration: Long = clientGenerationCounter
+
+  @volatile private var daoCacheSize: Int = DatabaseProvider.configuredDaoCacheSize
+
+  // seam for tests: replaces the (empty or filled) DAO cache by an empty one with the given bound
+  private[mongodb] def withDaoCacheSize(size: Int): DatabaseProvider = synchronized {
+    daoCacheSize = size
+    cachedMongoDAOMap = DatabaseProvider.newDaoCache(size)
+    this
+  }
+
+  private def daoCache: Cache[String, MongoDAO[Document]] = {
+    val current = cachedMongoDAOMap
+    if (current != null) current
+    else
+      synchronized {
+        if (cachedMongoDAOMap == null) cachedMongoDAOMap = DatabaseProvider.newDaoCache(daoCacheSize)
+        cachedMongoDAOMap
+      }
+  }
+
+  // best effort under concurrency: a dao loaded in parallel can stay in the cache, harmless as the dao is a stateless wrapper
+  // that renews its collection through the client generation
+  private def clearDaoCache(): Unit = {
+    val current = cachedMongoDAOMap
+    if (current != null) current.invalidateAll()
+  }
+
+  @volatile private var defaultDatabaseName: String = config.database
 
   def DefaultDatabaseName: String = defaultDatabaseName
 
@@ -55,7 +90,8 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
       synchronized {
         cachedClient.getOrElse {
           cachedDatabaseMap.clear()
-          cachedMongoDAOMap.clear()
+          clearDaoCache()
+          clientGenerationCounter += 1
           val created = createClient()
           cachedClient = Some(created)
           created
@@ -70,7 +106,8 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     cachedClient.foreach(_.close())
     cachedClient = None
     cachedDatabaseMap.clear()
-    cachedMongoDAOMap.clear()
+    clearDaoCache()
+    clientGenerationCounter += 1
   }
 
   def databases: ListDatabasesObservable[Document] = client.listDatabases()
@@ -277,12 +314,17 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   }
 
   def dao(collectionName: String): MongoDAO[Document] = {
-    cachedMongoDAOMap.getOrElse(collectionName, synchronized(cachedMongoDAOMap.getOrElseUpdate(collectionName, DocumentDao(this, collectionName))))
+    daoCache.get(collectionName, name => DocumentDao(this, name))
   }
 
   def cachedDatabaseNames(): List[String] = cachedDatabaseMap.keys.toList
 
-  def cachedCollectionNames(): List[String] = cachedMongoDAOMap.keys.toList
+  def cachedCollectionNames(): List[String] = {
+    val cache = daoCache
+    // applies pending evictions, so the bound is kept
+    cache.cleanUp()
+    cache.asMap().keySet().asScala.toList
+  }
 
   case class DocumentDao(provider: DatabaseProvider, collectionName: String) extends MongoDAO[Document](provider, collectionName)
 
@@ -302,6 +344,22 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 object DatabaseProvider {
   val ObjectIdKey         = "_id"
   val CollectionSeparator = ":"
+
+  private[mongodb] val DefaultDaoCacheSize = 10000
+
+  private val DaoCacheConfigPath = "dev.mongocamp.mongodb.dao"
+
+  private object DaoCacheConfig extends ConfigHelper
+
+  // an invalid value (not a number) falls back to the default
+  private[database] def configuredDaoCacheSize: Int =
+    try DaoCacheConfig.intConfig(DaoCacheConfigPath, "cacheSize", DefaultDaoCacheSize)
+    catch {
+      case _: com.typesafe.config.ConfigException => DefaultDaoCacheSize
+    }
+
+  private[database] def newDaoCache(size: Int): Cache[String, MongoDAO[Document]] =
+    Caffeine.newBuilder().maximumSize(math.max(size, 0).toLong).build[String, MongoDAO[Document]]()
 
   private[mongodb] def runTransaction[T](block: => T, commit: => Unit, abort: => Unit): T = {
     val result =
