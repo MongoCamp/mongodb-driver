@@ -24,16 +24,9 @@ trait CirceSchema extends CirceProductSchema {
         BsonJson.toJson(a.toBsonDocument)
       }
 
-      override def apply(c: HCursor): Result[org.mongodb.scala.Document] = {
-        Decoder.decodeString
-          .map(
-            s => {
-              val document = new org.mongodb.scala.Document(org.mongodb.scala.bson.BsonDocument(s))
-              document
-            }
-          )
-          .apply(c)
-      }
+      override def apply(c: HCursor): Result[org.mongodb.scala.Document] = (
+        BsonJson.decodeDocument(c)
+      )
     }
 
   implicit lazy val DocumentTowFormat: Encoder[org.bson.Document] & io.circe.Decoder[org.bson.Document] = new io.circe.Encoder[org.bson.Document]
