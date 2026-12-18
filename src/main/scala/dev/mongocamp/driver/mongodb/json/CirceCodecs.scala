@@ -12,7 +12,13 @@ import org.bson.types.ObjectId
 import org.joda.time.DateTime
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
+import scala.util.control.NonFatal
 import scala.util.Try
+
+object CirceCodecs {
+  // test seam: counts the strings that needed the fallback chain of javaZonedDateTimeFromString
+  private[json] val dateParseFallbacks: java.util.concurrent.atomic.LongAdder = new java.util.concurrent.atomic.LongAdder()
+}
 
 trait CirceCodecs extends CirceConverter {
 
@@ -158,10 +164,28 @@ trait CirceCodecs extends CirceConverter {
     stringCodec[org.joda.time.MonthDay](_.toString, org.joda.time.MonthDay.parse)
   }
 
+  // the parser is chosen by inspecting the string, so valid input does not run into (and catch) an exception per value;
+  // only a string the inspected parser rejects runs the full chain, which gives the same result and error message as before
   private def javaZonedDateTimeFromString(s: String): ZonedDateTime = {
-    Try(OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.systemDefault()))
-      .orElse(Try(java.time.LocalDateTime.parse(s).atZone(ZoneId.systemDefault())))
-      .getOrElse(java.time.LocalDate.parse(s).atStartOfDay(ZoneId.systemDefault()))
+    val timeIndex = s.indexOf('T')
+    try {
+      if (timeIndex < 0) {
+        java.time.LocalDate.parse(s).atStartOfDay(ZoneId.systemDefault())
+      }
+      else if (s.endsWith("Z") || s.indexOf('+', timeIndex) >= 0 || s.indexOf('-', timeIndex) >= 0) {
+        OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.systemDefault())
+      }
+      else {
+        java.time.LocalDateTime.parse(s).atZone(ZoneId.systemDefault())
+      }
+    }
+    catch {
+      case NonFatal(_) =>
+        CirceCodecs.dateParseFallbacks.increment()
+        Try(OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.systemDefault()))
+          .orElse(Try(java.time.LocalDateTime.parse(s).atZone(ZoneId.systemDefault())))
+          .getOrElse(java.time.LocalDate.parse(s).atStartOfDay(ZoneId.systemDefault()))
+    }
   }
 
   private def stringCodec[A](encode: A => String, decode: String => A): Codec[A] = new Codec[A] {
