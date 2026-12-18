@@ -92,4 +92,36 @@ class DocumentToJsonSuite extends munit.FunSuite {
     assertEquals(json.asObject.map(_.keys.toList), Some(List("k6", "k5", "k4", "k3", "k2", "k1", "l", "sub", "dec")))
     assertEquals(json.hcursor.downField("sub").downField("x").focus, Some(Json.arr(Json.obj("y" -> Json.fromInt(1)))))
   }
+
+  private val negativeZeros: List[(String, Decimal128, Int)] =
+    List(("-0", Decimal128.NEGATIVE_ZERO, 0), ("-0.000", Decimal128.parse("-0.000"), 3), ("-0E+3", Decimal128.parse("-0E+3"), -3))
+
+  private def assertZero(json: Option[Json], scale: Int): Unit = {
+    val zero = json.flatMap(_.asNumber).flatMap(_.toBigDecimal).getOrElse(fail(s"not a number: $json"))
+    assertEquals(zero.signum, 0)
+    assertEquals(zero.scale, scale)
+  }
+
+  negativeZeros.foreach {
+    case (name, value, scale) =>
+      test(s"org.bson.Document codec and DocumentTowFormat write the Decimal128 negative zero $name as a JSON zero of scale $scale") {
+        @annotation.nowarn("cat=deprecation")
+        val schema = new CirceSchema {}
+        val d = new org.bson.Document("v", value).append("l", java.util.Arrays.asList[Any](1, value)).append("sub", new org.bson.Document("v", value))
+        List(DocumentTowCodec.apply(d), schema.DocumentTowFormat.apply(d)).foreach {
+          json =>
+            assertZero(json.hcursor.downField("v").focus, scale)
+            assertZero(json.hcursor.downField("l").focus.flatMap(_.asArray).flatMap(_.lift(1)), scale)
+            assertZero(json.hcursor.downField("sub").downField("v").focus, scale)
+        }
+      }
+
+      test(s"scala Document with a BsonDecimal128 negative zero $name is a JSON zero of scale $scale") {
+        val doc = Document(new BsonDocument("v", new org.bson.BsonDecimal128(value)))
+        assertZero(CirceConverter.encodeAnyToJson(doc).hcursor.downField("v").focus, scale)
+        assertZero(CirceConverter.encodeAnyToJson(Map[String, Any]("d" -> doc)).hcursor.downField("d").downField("v").focus, scale)
+        val parsed = parse(new JsonConverter().toJson(doc)).toOption.get
+        assertEquals(parsed.hcursor.downField("v").focus.flatMap(_.asNumber).flatMap(_.toBigDecimal).map(_.signum), Some(0))
+      }
+  }
 }

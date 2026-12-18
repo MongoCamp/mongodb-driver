@@ -22,6 +22,9 @@ import scala.util.Try
   * `CirceConverter.encodeAnyToJson` (hash order `keySet`, `indexOf` for products). They never call the code under change. Leaf conversions that Task 10 does
   * not touch use the production code: `BsonConverter.fromBson` and `CirceConverter.encodeAnyToJson` for every value that is not an `Option`, `Map`,
   * `Seq`, `Set`, product or `Document` (strings, numbers, `Date`, `ObjectId`, `UUID`, arrays of bytes, `BsonValue` fallbacks ...).
+  *
+  * Note: `BsonConverter.fromBson` reads a `Decimal128` negative zero as a zero `BigDecimal` since 4.0.0 (3.3.7 threw an `ArithmeticException`); the
+  * references call it live and follow that.
   */
 private[mongodb] object BsonJsonFixtures {
 
@@ -341,8 +344,14 @@ private[mongodb] object BsonJsonFixtures {
   val unconvertibleDecimals: List[(String, org.bson.BsonDecimal128)] = List(
     "NaN"           -> new org.bson.BsonDecimal128(Decimal128.NaN),
     "Infinity"      -> new org.bson.BsonDecimal128(Decimal128.POSITIVE_INFINITY),
-    "-Infinity"     -> new org.bson.BsonDecimal128(Decimal128.NEGATIVE_INFINITY),
-    "negative zero" -> new org.bson.BsonDecimal128(Decimal128.NEGATIVE_ZERO)
+    "-Infinity"     -> new org.bson.BsonDecimal128(Decimal128.NEGATIVE_INFINITY)
+  )
+
+  /** Decimal128 negative zeros (name, value, expected scale of the zero BigDecimal): a `java.math.BigDecimal` has no negative zero, the sign is dropped. */
+  val negativeZeroDecimals: List[(String, org.bson.BsonDecimal128, Int)] = List(
+    ("-0", new org.bson.BsonDecimal128(Decimal128.NEGATIVE_ZERO), 0),
+    ("-0.000", new org.bson.BsonDecimal128(Decimal128.parse("-0.000")), 3),
+    ("-0E+3", new org.bson.BsonDecimal128(Decimal128.parse("-0E+3")), -3)
   )
 
   // ---------------------------------------------------------------- generated documents

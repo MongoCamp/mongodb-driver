@@ -47,7 +47,7 @@ private[mongodb] object BsonJson {
   // NaN and the infinities have no BigDecimal (fromBson throws an ArithmeticException), so they are written as strings
   private[json] def decimalToJson(value: Decimal128): Json = {
     if (value.isNaN || value.isInfinite) Json.fromString(value.toString)
-    else Json.fromBigDecimal(new scala.math.BigDecimal(value.bigDecimalValue()))
+    else Json.fromBigDecimal(new scala.math.BigDecimal(BsonConverter.decimalToBigDecimal(value)))
   }
 
   private def scalarToJson(value: BsonValue): Json = {
