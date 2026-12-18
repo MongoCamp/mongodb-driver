@@ -30,9 +30,13 @@ Both directions are copied one after the other, the last writer per direction wi
 
 ### Batches
 
-Documents that need to be copied are read with a `$in` filter and written with one `bulkWrite` per batch of `batchSize` documents. The default is the config `dev.mongocamp.mongodb.sync.batchSize` (`1000`), a value of 0 or less throws an `IllegalArgumentException`. This avoids oversized filters, but both collections are still loaded completely into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
+Documents that need to be copied are written with one `bulkWrite` per batch of `batchSize` documents; whether a batch is read again with `$in` is described below. The default is the config `dev.mongocamp.mongodb.sync.batchSize` (`1000`), a value of 0 or less throws an `IllegalArgumentException`. This avoids oversized filters, but both collections are still loaded completely into memory, see [Sync and memory](known-issues/index.md#sync-and-memory).
 
-Every completed batch gets `_lastSync` and `_lastUpdate` on both sides right away. If a later batch fails, the earlier batches stay written and stamped, the returned `MongoSyncResult` is not acknowledged and holds the exception in `exception`. A rerun only transfers the remaining documents and is safe, because documents are written with upsert.
+After a successful run all documents get `_lastSync` and `_lastUpdate` on both sides. If a batch fails, the earlier batches stay written and the returned `MongoSyncResult` is not acknowledged and holds the exception in `exception`. The ids of the completed batches are stamped on both sides (in chunks of `batchSize`) on a best effort basis: if a stamp call fails, the remaining ones are skipped and the stamp failure is added to the exception as suppressed exception, the documents that stay unstamped are transferred again by the next run. The same holds if the final stamp of the whole collection fails after all batches are written (as in 3.3.7). A rerun only transfers the remaining documents and is safe, because documents are written with upsert.
+
+With `_id` as id column, `SourceToTarget` and `TargetToSource` write the documents exactly as they were loaded for the comparison. The first pass of `TwoWay` writes documents that exist only on the left side as loaded; every document that exists on both sides with different content is read again with `$in`, so a change made on the left side after the load is not lost. A custom id column and the second pass of `TwoWay` read the left side again for every batch.
+
+With the One-Way directions and for documents that are new in the first `TwoWay` pass, a change on the left side after the load is written in its loaded version and the changed version is transferred by the next run. A document that exists only on the left side and is deleted there after the load is written anyway and counted in `synced` (3.3.7 counted only the documents it read again). Deletions are never transferred, so it stays on the other side; with `TwoWay` the next run copies it back.
 
 ## Run a sync
 
