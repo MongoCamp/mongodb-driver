@@ -37,7 +37,8 @@ abstract class AbstractConverterPlugin {
     val document = new BsonDocument()
     ClassUtil.members(value).foreach {
       case (k, v) =>
-        if (k != "MODULE$" && (v == null || !(v.asInstanceOf[AnyRef] eq value))) {
+        // MODULE$ is no longer reflected, the self reference check stays for fields that point to the object itself
+        if (v == null || !(v.asInstanceOf[AnyRef] eq value)) {
           document.put(k, BsonConverter.toBson(v))
         }
     }

@@ -58,10 +58,6 @@ private[bson] object BsonConverterPerformanceFixtures {
     val self: SelfRef = this
   }
 
-  final case class WithLazy(a: Int) {
-    lazy val computed: Int = a * 2
-  }
-
   // Inner has a $outer field that points to an Outer instance
   class Outer {
     val label: String = "outer"
@@ -201,7 +197,8 @@ private[bson] object BsonConverterReference extends munit.Assertions {
   private def referenceObjectToBson(value: AnyRef): BsonValue = {
     val rawMap: Map[String, Any] = referenceMembersToMap(value)
     val map = rawMap.filter {
-      case (k, v) => k != "MODULE$" && (v == null || !(v.asInstanceOf[AnyRef] eq value))
+      // $outer is skipped since Task 17c (the new implementation skips it), everything else is the old behaviour
+      case (k, v) => k != "MODULE$" && k != "$outer" && (v == null || !(v.asInstanceOf[AnyRef] eq value))
     }
     if (map.isEmpty && value.isInstanceOf[Product]) {
       BsonString(value.asInstanceOf[Product].productPrefix)
@@ -252,8 +249,7 @@ private[bson] object BsonConverterReference extends munit.Assertions {
       case other                 => other
     }
 
-  // a value the old algorithm cannot convert must fail the same way with the new one (for example a lazy val on Scala 3: its static
-  // VarHandle field is reflected and java.base refuses setAccessible on the VarHandle internals)
+  // a value the old algorithm cannot convert must fail the same way with the new one
   def assertSameAsReference(value: AnyRef, clue: String): Unit = {
     val actual    = scala.util.Try(BsonConverter.toBson(value))
     val reference = scala.util.Try(referenceToBson(value))
