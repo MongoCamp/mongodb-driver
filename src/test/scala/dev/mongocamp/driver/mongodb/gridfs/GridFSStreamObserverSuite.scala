@@ -102,7 +102,8 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     observer.cancel()
     assert(closedWhenFails.get(), "done failed before the stream was closed")
     assertEquals(closes.get(), 1)
-    assertEquals(intercept[java.io.IOException](Await.result(observer.done, 1.second)).getMessage, "disk full")
+    val failure = intercept[java.io.IOException](Await.result(observer.done, 1.second))
+    assertEquals(failure.getMessage, "disk full")
   }
 
   test("a download cancelled before the subscription arrives does not throw when the unsubscribe fails") {
@@ -134,7 +135,8 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     val observer = subscribedDirect(out)
     val writer   = new Thread(() => observer.onNext(ByteBuffer.wrap(Array[Byte](1))))
     writer.start()
-    assert(out.inWrite.await(5, TimeUnit.SECONDS))
+    val inWriteReached = out.inWrite.await(5, TimeUnit.SECONDS)
+    assert(inWriteReached)
     observer.cancel()
     assert(!out.overlap.get(), "stream closed while a write was in flight")
     out.release.countDown()
@@ -161,7 +163,8 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     val observer = subscribedDirect(out)
     val writer   = new Thread(() => observer.onNext(ByteBuffer.wrap(Array[Byte](1))))
     writer.start()
-    assert(inWrite.await(5, TimeUnit.SECONDS))
+    val inWriteReached = inWrite.await(5, TimeUnit.SECONDS)
+    assert(inWriteReached)
     observer.cancel()
     release.countDown()
     writer.join(5000)
