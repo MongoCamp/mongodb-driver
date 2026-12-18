@@ -18,12 +18,10 @@ trait CirceConverter {
   }
 
   def encodeMapStringAny(a: Map[String, Any]): Json = {
-    Json.obj(
-      a.keySet
-        .map(
-          key => (key, encodeAnyToJson(a(key)))
-        )
-        .toList: _*
+    Json.fromFields(
+      a.view.map(
+        entry => (entry._1, encodeAnyToJson(entry._2))
+      )
     )
   }
 
@@ -113,16 +111,19 @@ trait CirceConverter {
       case e: Enumeration#Value                                 => Json.fromString(e.toString)
       case e: Product if EnumValues.isValueWithoutParameters(e) => Json.fromString(e.toString)
       case product: Product =>
-        val productElementKeys = productElementNames(product).toList
-        val fieldMap = productElementKeys
-          .map(
-            key => {
-              val index = productElementKeys.indexOf(key)
-              (key, product.productElement(index))
+        // the first occurrence of a repeated field name wins (as in 3.3.7), the key keeps the position of the first occurrence
+        val seen = scala.collection.mutable.HashSet.empty[String]
+        Json.fromFields(
+          productElementNames(product)
+            .zip(product.productIterator)
+            .filter {
+              case (key, _) => seen.add(key)
             }
-          )
-          .toMap
-        encodeAnyToJson(fieldMap)
+            .map {
+              case (key, value) => (key, encodeAnyToJson(value))
+            }
+            .toList
+        )
       case r: Document => encodeAnyToJson(r.toMap)
       case any: Any    => Json.fromString(any.toString)
       case _ =>
