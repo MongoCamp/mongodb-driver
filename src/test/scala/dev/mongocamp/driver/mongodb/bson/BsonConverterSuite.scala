@@ -301,4 +301,53 @@ class BsonConverterSuite extends munit.FunSuite {
     try assertEquals(BsonConverter.toBson(new IllegalStateException("x")), BsonString("from-plugin"))
     finally BsonConverter.converterPlugin = previous
   }
+
+  List(
+    ("-0", org.bson.types.Decimal128.NEGATIVE_ZERO, 0),
+    ("-0.000", org.bson.types.Decimal128.parse("-0.000"), 3),
+    ("-0E+3", org.bson.types.Decimal128.parse("-0E+3"), -3)
+  ).foreach {
+    case (name, value, scale) =>
+      test(s"fromBson converts the Decimal128 negative zero $name to a zero BigDecimal of scale $scale") {
+        val result = BsonConverter.fromBson(new org.bson.BsonDecimal128(value)).asInstanceOf[BigDecimal]
+        assertEquals(result.signum, 0)
+        assertEquals(result.scale, scale)
+      }
+  }
+
+  test("negative non-zero Decimal128 and the non-finite values are unchanged") {
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-1.50"))), BigDecimal("-1.50"))
+    intercept[ArithmeticException](BsonConverter.fromBson(new org.bson.BsonDecimal128(org.bson.types.Decimal128.NaN)))
+    intercept[ArithmeticException](BsonConverter.fromBson(new org.bson.BsonDecimal128(org.bson.types.Decimal128.NEGATIVE_INFINITY)))
+  }
+
+  test("a Document with a negative zero Decimal128 goes through asMap") {
+    val d = org.mongodb.scala.Document(new org.bson.BsonDocument("v", new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-0.000"))))
+    val v = BsonConverter.asMap(d)("v").asInstanceOf[BigDecimal]
+    assertEquals(v.signum, 0)
+    assertEquals(v.scale, 3)
+  }
+
+  test("fromBson keeps the scale of a negative zero at the extreme exponents") {
+    import org.bson.types.Decimal128
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-0E-6176"))).asInstanceOf[BigDecimal].scale, 6176)
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-0E+6111"))).asInstanceOf[BigDecimal].scale, -6111)
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-0E-6176"))).asInstanceOf[BigDecimal].signum, 0)
+  }
+
+  test("a tiny negative non-zero Decimal128 stays negative") {
+    import org.bson.types.Decimal128
+    val result = BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-1E-6176"))).asInstanceOf[BigDecimal]
+    assertEquals(result.signum, -1)
+    assertEquals(result.bigDecimal, new java.math.BigDecimal("-1E-6176"))
+  }
+
+  test("BsonJson and the Map path give the same JSON for the negative zero variants") {
+    import org.bson.types.Decimal128
+    List("-0", "-0.000", "-0E+3").foreach {
+      text =>
+        val doc = new org.bson.BsonDocument("v", new org.bson.BsonDecimal128(Decimal128.parse(text)))
+        assertEquals(dev.mongocamp.driver.mongodb.json.BsonJson.toJson(doc), dev.mongocamp.driver.mongodb.json.BsonJsonFixtures.currentDocumentToJson(doc))
+    }
+  }
 }
