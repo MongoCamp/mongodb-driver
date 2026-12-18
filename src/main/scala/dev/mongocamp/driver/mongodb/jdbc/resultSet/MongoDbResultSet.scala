@@ -366,8 +366,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   private def decimalToBigDecimal(value: Decimal128, columnLabel: String): java.math.BigDecimal = {
     if (value.isNaN || value.isInfinite) throw notConvertible(value.toString, columnLabel)
-    else if (value.isNegative && value.doubleValue() == 0) java.math.BigDecimal.ZERO
-    else value.bigDecimalValue()
+    else BsonConverter.decimalToBigDecimal(value)
   }
 
   private def doubleToBigDecimal(value: Double, columnLabel: String): java.math.BigDecimal = {
