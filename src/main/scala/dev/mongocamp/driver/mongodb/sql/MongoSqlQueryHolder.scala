@@ -1256,11 +1256,11 @@ object MongoSqlQueryHolder {
   /** Parses a SQL text without using the parse cache (one-off texts, e.g. JDBC batch entries). */
   private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(parse(sql))
 
-  /**
-    * Parses the SQL text without the parse cache and returns a fresh statement every time. The `charset` is ignored: a `String` is parsed as it is
-    * (no re-encoding).
-    */
-  def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = parse(sql)
+  /** Parses the SQL text without the parse cache and returns a fresh statement every time. */
+  def stringToStatement(sql: String): Statement = parse(sql)
+
+  @deprecated("the charset is ignored since 4.0.0, the SQL string is parsed directly", "4.0.0")
+  def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = stringToStatement(sql)
 
   // identical texts (up to 16 KB) are served from the parse cache
   private def cachedStatement(sql: String): Statement =
@@ -1296,9 +1296,10 @@ object MongoSqlQueryHolder {
 
   def apply(statement: net.sf.jsqlparser.statement.Statement): MongoSqlQueryHolder = new MongoSqlQueryHolder(statement)
 
-  def apply(sql: String, charset: String = "UTF-8"): MongoSqlQueryHolder = {
-    new MongoSqlQueryHolder(cachedStatement(sql))
-  }
+  def apply(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(cachedStatement(sql))
+
+  @deprecated("the charset is ignored since 4.0.0, the SQL string is parsed directly", "4.0.0")
+  def apply(sql: String, charset: String = "UTF-8"): MongoSqlQueryHolder = apply(sql)
 
 }
 
