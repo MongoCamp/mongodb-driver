@@ -13,6 +13,29 @@ import scala.concurrent.Await
 
 class GridFSStreamObserverSuite extends munit.FunSuite {
 
+  // runs the callbacks of `done` on the completing thread
+  private implicit val parasitic: scala.concurrent.ExecutionContext = scala.concurrent.ExecutionContext.parasitic
+
+  // these tests check the state right after onNext, so the write runs on the calling thread (the default executor writes on the I/O pool, see GridFSStreamObserverIoSuite)
+  private val direct: java.util.concurrent.Executor = (command: Runnable) => command.run()
+
+  private def directObserver(out: OutputStream): GridFSStreamObserver = {
+    val observer = GridFSStreamObserver(out)
+    observer.executor = direct
+    observer
+  }
+
+  // the demand is one chunk per request, so a chunk is only accepted after onSubscribe
+  private def subscribedDirect(out: OutputStream): GridFSStreamObserver = {
+    val observer = directObserver(out)
+    observer.onSubscribe(new org.mongodb.scala.Subscription {
+      override def request(n: Long): Unit  = ()
+      override def unsubscribe(): Unit     = ()
+      override def isUnsubscribed: Boolean = false
+    })
+    observer
+  }
+
   private class BlockingOutputStream extends OutputStream {
     val inWrite          = new CountDownLatch(1)
     val release          = new CountDownLatch(1)
@@ -48,7 +71,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
       override def unsubscribe(): Unit    = unsubscribes.incrementAndGet()
       override def isUnsubscribed: Boolean = unsubscribes.get() > 0
     }
-    val observer = GridFSStreamObserver(out)
+    val observer = directObserver(out)
     observer.onSubscribe(subscription)
     observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
     observer.onNext(ByteBuffer.wrap(Array[Byte](2)))
@@ -72,8 +95,8 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
       override def unsubscribe(): Unit     = throw new IllegalStateException("unsubscribe failed")
       override def isUnsubscribed: Boolean = false
     }
-    val observer = GridFSStreamObserver(out)
-    observer.done.failed.foreach(_ => closedWhenFails.set(closes.get() == 1))(scala.concurrent.ExecutionContext.parasitic)
+    val observer = directObserver(out)
+    observer.done.failed.foreach(_ => closedWhenFails.set(closes.get() == 1))
     observer.onSubscribe(subscription)
     observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
     observer.cancel()
@@ -108,7 +131,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
 
   test("cancel during a write neither blocks nor closes the stream while the write runs, and closes it once") {
     val out      = new BlockingOutputStream
-    val observer = GridFSStreamObserver(out)
+    val observer = subscribedDirect(out)
     val writer   = new Thread(() => observer.onNext(ByteBuffer.wrap(Array[Byte](1))))
     writer.start()
     assert(out.inWrite.await(5, TimeUnit.SECONDS))
@@ -135,7 +158,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
       }
       override def close(): Unit = closes.incrementAndGet()
     }
-    val observer = GridFSStreamObserver(out)
+    val observer = subscribedDirect(out)
     val writer   = new Thread(() => observer.onNext(ByteBuffer.wrap(Array[Byte](1))))
     writer.start()
     assert(inWrite.await(5, TimeUnit.SECONDS))
@@ -171,7 +194,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
         closes.incrementAndGet()
       }
     }
-    observer = GridFSStreamObserver(out)
+    observer = subscribedDirect(out)
     observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
     assert(!closeDuringWrite.get(), "stream closed during the write that called cancel")
     assertEquals(closes.get(), 1)
@@ -187,6 +210,12 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     val observer = new GridFSStreamObserver(out) {
       override private[gridfs] def afterWrite(): Unit = cancel()
     }
+    observer.executor = direct
+    observer.onSubscribe(new org.mongodb.scala.Subscription {
+      override def request(n: Long): Unit  = ()
+      override def unsubscribe(): Unit     = ()
+      override def isUnsubscribed: Boolean = false
+    })
     observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
     assertEquals(closes.get(), 1)
     assertEquals(observer.resultLength.get(), -1L)
@@ -195,7 +224,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
   test("completed and resultLength are set when done completes") {
     val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
     var seen     = (false, 0L)
-    observer.done.failed.foreach(_ => seen = (observer.completed.get(), observer.resultLength.get()))(scala.concurrent.ExecutionContext.parasitic)
+    observer.done.failed.foreach(_ => seen = (observer.completed.get(), observer.resultLength.get()))
     observer.cancel()
     assertEquals(seen, (true, -1L))
   }
@@ -210,7 +239,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
         }
         val observer = GridFSStreamObserver(stream)
         var seenOpen = false
-        observer.done.failed.foreach(_ => seenOpen = !closed.get())(scala.concurrent.ExecutionContext.parasitic)
+        observer.done.failed.foreach(_ => seenOpen = !closed.get())
         stop(observer)
         assert(closed.get())
         assert(!seenOpen, "a waiter on done must not see an open stream")
@@ -231,7 +260,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
       (1 to iterations).foreach {
         _ =>
           val counter = new AtomicInteger(0)
-          observer = GridFSStreamObserver(new OutputStream {
+          observer = subscribedDirect(new OutputStream {
             def write(b: Int): Unit = ()
             override def close(): Unit = counter.incrementAndGet()
           })

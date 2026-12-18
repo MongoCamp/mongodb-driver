@@ -42,6 +42,19 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
     }
   }
 
+  test("download of a multi-chunk file is byte-identical") {
+    val content = new Array[Byte](10 * 1024 + 123)
+    new scala.util.Random(42).nextBytes(content)
+    val oid = DownloadFilesDAO.insertOne("multi-chunk.bin", new java.io.ByteArrayInputStream(content), chunkSizeBytes = 1024).result()
+    try {
+      val out    = new ByteArrayOutputStream()
+      val length = DownloadFilesDAO.downloadStreamResult(oid, out)
+      assertEquals(length, content.length.toLong)
+      assertEquals(out.toByteArray.toList, content.toList)
+    }
+    finally DownloadFilesDAO.drop().result(60)
+  }
+
   test("streamObserverResult times out with TimeoutException when no data arrives") {
     val observer = GridFSStreamObserver(new ByteArrayOutputStream())
     intercept[TimeoutException](DownloadFilesDAO.streamObserverResult(observer, 200.millis))
