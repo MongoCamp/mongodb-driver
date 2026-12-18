@@ -22,6 +22,18 @@ import scala.jdk.CollectionConverters._
 import scala.util.matching.Regex
 
 object BsonConverter {
+
+  // bigDecimalValue throws an ArithmeticException for NaN, the infinities and every negative zero (a java.math.BigDecimal has no sign for zero).
+  // A negative zero becomes a zero with the scale of the value (the text keeps the exponent: -0.000 has scale 3, -0E+3 has scale -3), the sign is dropped.
+  private[mongodb] def decimalToBigDecimal(value: org.bson.types.Decimal128): java.math.BigDecimal = {
+    if (value.isNegative && !value.isNaN && !value.isInfinite) {
+      try value.bigDecimalValue()
+      catch {
+        case _: ArithmeticException => new java.math.BigDecimal(value.toString)
+      }
+    }
+    else value.bigDecimalValue()
+  }
   val DocumentKeyDivider = "."
 
   def hasRelation(key: String): Boolean = key.indexOf(DocumentKeyDivider) != -1
@@ -196,7 +208,7 @@ object BsonConverter {
       case i: BsonInt32                                                                 => i.getValue
       case l: BsonInt64                                                                 => l.getValue
       case d: BsonDouble                                                                => d.doubleValue()
-      case d: BsonDecimal128                                                            => new scala.math.BigDecimal(d.getValue.bigDecimalValue())
+      case d: BsonDecimal128                                                            => new scala.math.BigDecimal(decimalToBigDecimal(d.getValue))
       case doc: BsonDocument                                                            => Document(doc)
       case array: BsonArray =>
         array.getValues.asScala.toList.map(
