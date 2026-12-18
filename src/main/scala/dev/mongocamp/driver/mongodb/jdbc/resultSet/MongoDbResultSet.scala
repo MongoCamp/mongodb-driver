@@ -36,6 +36,9 @@ import org.bson.conversions.Bson
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.model.Filters
 import org.mongodb.scala.MongoCollection
+import org.bson.BsonDecimal128
+import org.bson.BsonValue
+import org.bson.types.Decimal128
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonInt64
@@ -43,7 +46,6 @@ import org.mongodb.scala.bson.BsonObjectId
 import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.documentToUntypedDocument
 import scala.concurrent.duration.Duration
-import scala.util.Try
 
 class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source: RowSource, queryTimeOut: Int, keySet: List[String])
     extends ResultSet
@@ -70,6 +72,9 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   private[jdbc] def fetched: Int = source.fetched
 
   private[jdbc] var nestedRowCopies: Int = 0
+
+  // test seam (counter): incremented where the parse fallback of a numeric string fails
+  private[jdbc] var numberFormatFallbacks: Long = 0
 
   // a selected nested path (`SELECT address.city`) is stored nested in the document but labelled with the path: make it readable by its label
   private lazy val nestedLabels: List[String] = keySet.filter(
@@ -168,12 +173,12 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getInt(columnIndex: Int): Int = {
     checkClosed()
-    getLong(columnIndex).toInt
+    getInt(metaData.getColumnName(columnIndex))
   }
 
   override def getLong(columnIndex: Int): Long = {
     checkClosed()
-    getDouble(columnIndex).toLong
+    getLong(metaData.getColumnName(columnIndex))
   }
 
   override def getFloat(columnIndex: Int): Float = {
@@ -216,29 +221,26 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getString(columnLabel: String): String = {
     checkClosed()
-    markNullState(columnLabel)
-    currentRow.get(columnLabel) match {
-      case Some(value) =>
-        value match {
-          case v: BsonString   => v.getValue
-          case v: BsonObjectId => v.asObjectId().getValue.toHexString
-          case _               => Option(BsonConverter.fromBson(value)).map(_.toString).orNull
-        }
-      case None => null
+    value(columnLabel) match {
+      case Some(v: BsonString)   => v.getValue
+      case Some(v: BsonObjectId) => v.getValue.toHexString
+      case Some(v)               => Option(BsonConverter.fromBson(v)).map(_.toString).orNull
+      case None                  => null
     }
   }
 
-  private def requireColumn(columnLabel: String): Unit = {
-    if (!currentRow.contains(columnLabel) && metaData.getColumnIndex(columnLabel) <= 0) {
+  // the single row lookup of every label getter: records whether the value is SQL NULL (missing or null) for wasNull()
+  // and checks that the column exists only when the row has no value for it
+  private def value(columnLabel: String): Option[BsonValue] = {
+    val result = currentRow.get(columnLabel)
+    if (result.isEmpty && metaData.getColumnIndex(columnLabel) <= 0) {
       throw new SQLException("Column not found: " + columnLabel)
     }
+    lastWasNull = result.forall(_.isNull)
+    result
   }
 
-  // every label getter checks the column and records whether the value is SQL NULL (missing or null) for wasNull()
-  private def markNullState(columnLabel: String): Unit = {
-    requireColumn(columnLabel)
-    lastWasNull = currentRow.get(columnLabel).forall(_.isNull)
-  }
+  private def markNullState(columnLabel: String): Unit = value(columnLabel)
 
   override def getBoolean(columnLabel: String): Boolean = {
     checkClosed()
@@ -258,12 +260,21 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getInt(columnLabel: String): Int = {
     checkClosed()
-    getDouble(columnLabel).toInt
+    clampToInt(getLong(columnLabel))
   }
 
   override def getLong(columnLabel: String): Long = {
     checkClosed()
-    getDouble(columnLabel).toLong
+    value(columnLabel) match {
+      case Some(v: BsonInt32)      => v.getValue.toLong
+      case Some(v: BsonInt64)      => v.getValue
+      case Some(v: BsonDouble)     => v.getValue.toLong
+      case Some(v: BsonDecimal128) => decimalToLong(v.getValue)
+      case Some(v: BsonString)     => parseLong(v.getValue)
+      case Some(v) if v.isNull     => 0L
+      case Some(v)                 => anyToLong(BsonConverter.fromBson(v))
+      case None                    => anyToLong(currentRow.getValue(columnLabel)) // nested path
+    }
   }
 
   override def getFloat(columnLabel: String): Float = {
@@ -273,24 +284,129 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getDouble(columnLabel: String): Double = {
     checkClosed()
-    markNullState(columnLabel)
-    // the label is a key of the row (also a flat key with a dot like `sum(p.age)`), otherwise a nested path
-    val value: Any = currentRow.get(columnLabel).map(BsonConverter.fromBson).getOrElse(currentRow.getValue(columnLabel))
-    value match {
-      case n: java.lang.Number => n.doubleValue()
-      case _ =>
-        Option(value)
-          .flatMap(
-            v => Try(v.toString.toDouble).toOption
-          )
-          .getOrElse(0)
+    value(columnLabel) match {
+      case Some(v: BsonInt32)      => v.getValue.toDouble
+      case Some(v: BsonInt64)      => v.getValue.toDouble
+      case Some(v: BsonDouble)     => v.getValue
+      case Some(v: BsonDecimal128) => v.getValue.doubleValue()
+      case Some(v: BsonString)     => parseDouble(v.getValue)
+      case Some(v) if v.isNull     => 0
+      case Some(v)                 => anyToDouble(BsonConverter.fromBson(v))
+      case None                    => anyToDouble(currentRow.getValue(columnLabel)) // nested path
     }
   }
 
   override def getBigDecimal(columnLabel: String, scale: Int): java.math.BigDecimal = {
     checkClosed()
-    val value = getDouble(columnLabel)
-    if (lastWasNull) null else new java.math.BigDecimal(value).setScale(scale)
+    val value = getBigDecimal(columnLabel)
+    if (value == null) null else value.setScale(scale)
+  }
+
+  private def anyToLong(value: Any): Long = {
+    value match {
+      case n: java.lang.Long        => n.longValue()
+      case n: java.lang.Integer     => n.longValue()
+      case bd: BigDecimal           => clampToLong(bd.bigDecimal)
+      case bd: java.math.BigDecimal => clampToLong(bd)
+      case n: java.lang.Number      => n.doubleValue().toLong
+      case null                     => 0L
+      case v                        => parseLong(v.toString)
+    }
+  }
+
+  private def anyToDouble(value: Any): Double = {
+    value match {
+      case n: java.lang.Number => n.doubleValue()
+      case null                => 0
+      case v                   => parseDouble(v.toString)
+    }
+  }
+
+  private def anyToBigDecimal(value: Any, columnLabel: String): java.math.BigDecimal = {
+    value match {
+      case null                     => null
+      case bd: BigDecimal           => bd.bigDecimal
+      case bd: java.math.BigDecimal => bd
+      case n: java.lang.Long        => java.math.BigDecimal.valueOf(n.longValue())
+      case n: java.lang.Integer     => java.math.BigDecimal.valueOf(n.longValue())
+      case n: java.lang.Number      => doubleToBigDecimal(n.doubleValue(), columnLabel)
+      case v                        => parseBigDecimal(v.toString, columnLabel)
+    }
+  }
+
+  // NaN and Infinity read like Double.toLong (0, saturated), negative zero is 0
+  private def decimalToLong(value: Decimal128): Long = {
+    if (value.isNaN || value.isInfinite) value.doubleValue().toLong
+    else if (value.isNegative && value.doubleValue() == 0) 0L
+    else clampToLong(value.bigDecimalValue())
+  }
+
+  private def decimalToBigDecimal(value: Decimal128, columnLabel: String): java.math.BigDecimal = {
+    if (value.isNaN || value.isInfinite) throw notConvertible(value.toString, columnLabel)
+    else if (value.isNegative && value.doubleValue() == 0) java.math.BigDecimal.ZERO
+    else value.bigDecimalValue()
+  }
+
+  private def doubleToBigDecimal(value: Double, columnLabel: String): java.math.BigDecimal = {
+    if (value.isNaN || value.isInfinite) throw notConvertible(value.toString, columnLabel)
+    else new java.math.BigDecimal(value)
+  }
+
+  private def notConvertible(value: String, columnLabel: String): SQLException = {
+    new SQLException(s"Value $value of column $columnLabel cannot be converted to BigDecimal")
+  }
+
+  private def clampToInt(value: Long): Int = {
+    if (value > Int.MaxValue) Int.MaxValue else if (value < Int.MinValue) Int.MinValue else value.toInt
+  }
+
+  // saturates like Double.toLong, truncates the fraction
+  private def clampToLong(value: java.math.BigDecimal): Long = {
+    if (value.compareTo(MongoDbResultSet.MaxLongDecimal) > 0) Long.MaxValue
+    else if (value.compareTo(MongoDbResultSet.MinLongDecimal) < 0) Long.MinValue
+    else value.longValue()
+  }
+
+  // a string that is no number reads as 0, as before; the counter makes that fallback visible to tests
+  private def notANumber(): Unit = numberFormatFallbacks += 1
+
+  private def canStartNumber(text: String): Boolean = {
+    text.nonEmpty && {
+      val c = text.charAt(0)
+      (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'N' || c == 'I'
+    }
+  }
+
+  private def parseDouble(text: String): Double = {
+    val trimmed = text.trim
+    if (!canStartNumber(trimmed)) { notANumber(); 0.0 }
+    else {
+      try trimmed.toDouble
+      catch { case _: NumberFormatException => notANumber(); 0.0 }
+    }
+  }
+
+  private def parseLong(text: String): Long = {
+    val trimmed = text.trim
+    if (!canStartNumber(trimmed)) { notANumber(); 0L }
+    else {
+      try java.lang.Long.parseLong(trimmed)
+      catch {
+        case _: NumberFormatException =>
+          val parsed = parseDouble(trimmed)
+          if (parsed.isNaN) notANumber()
+          parsed.toLong
+      }
+    }
+  }
+
+  private def parseBigDecimal(text: String, columnLabel: String): java.math.BigDecimal = {
+    val trimmed = text.trim
+    if (!canStartNumber(trimmed)) { notANumber(); java.math.BigDecimal.ZERO }
+    else {
+      try new java.math.BigDecimal(trimmed)
+      catch { case _: NumberFormatException => doubleToBigDecimal(parseDouble(trimmed), columnLabel) }
+    }
   }
 
   override def getBytes(columnLabel: String): Array[Byte] = {
@@ -361,10 +477,9 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getObject(columnLabel: String): AnyRef = {
     checkClosed()
-    markNullState(columnLabel)
-    currentRow.get(columnLabel) match {
-      case Some(value) => BsonConverter.fromBson(value).asInstanceOf[AnyRef]
-      case None        => null
+    value(columnLabel) match {
+      case Some(v) => BsonConverter.fromBson(v).asInstanceOf[AnyRef]
+      case None    => null
     }
   }
 
@@ -397,8 +512,16 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getBigDecimal(columnLabel: String): java.math.BigDecimal = {
     checkClosed()
-    val value = getDouble(columnLabel)
-    if (lastWasNull) null else new java.math.BigDecimal(value)
+    value(columnLabel) match {
+      case Some(v: BsonInt32)      => java.math.BigDecimal.valueOf(v.getValue.toLong)
+      case Some(v: BsonInt64)      => java.math.BigDecimal.valueOf(v.getValue)
+      case Some(v: BsonDouble)     => doubleToBigDecimal(v.getValue, columnLabel)
+      case Some(v: BsonDecimal128) => decimalToBigDecimal(v.getValue, columnLabel)
+      case Some(v: BsonString)     => parseBigDecimal(v.getValue, columnLabel)
+      case Some(v) if v.isNull     => null
+      case Some(v)                 => anyToBigDecimal(BsonConverter.fromBson(v), columnLabel)
+      case None                    => anyToBigDecimal(currentRow.getValue(columnLabel), columnLabel) // nested path
+    }
   }
 
   override def isBeforeFirst: Boolean = {
@@ -972,4 +1095,9 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     buffer.toString()
   }
 
+}
+
+private object MongoDbResultSet {
+  private val MaxLongDecimal = java.math.BigDecimal.valueOf(Long.MaxValue)
+  private val MinLongDecimal = java.math.BigDecimal.valueOf(Long.MinValue)
 }
