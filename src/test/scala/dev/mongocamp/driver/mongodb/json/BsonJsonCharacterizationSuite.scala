@@ -7,7 +7,8 @@ import org.bson.BsonValue
 import scala.jdk.CollectionConverters._
 
 /** Task 10a: pins the behaviour of the OLD pipeline (`asMap` -> `encodeMapStringAny` / `encodeAnyToJson`, `javaZonedDateTimeFromString`). Uses no new seams
-  * and has to stay green before and after the implementation (content only, key order is not asserted here).
+  * and has to stay green before and after the implementation (content only, key order is not asserted here). `fromBson` is called live: since 4.0.0 it reads
+  * a `Decimal128` negative zero as a zero (3.3.7 threw an `ArithmeticException`) and the references follow that.
   */
 class BsonJsonCharacterizationSuite extends munit.FunSuite {
   import BsonJsonFixtures._
@@ -66,12 +67,19 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
     assertEquals(field(big, "digits"), Json.fromBigDecimal(BigDecimal("1234567890123456789012345678901234")))
   }
 
-  test("characterization: decimal128 NaN, Infinity and negative zero throw an ArithmeticException") {
+  test("characterization: decimal128 NaN and Infinity throw an ArithmeticException") {
     unconvertibleDecimals.foreach {
       case (name, value) =>
         intercept[ArithmeticException](oldValueToJson(value))
         intercept[ArithmeticException](oldWrapped(value))
         assert(name.nonEmpty)
+    }
+  }
+
+  test("characterization: the 3.3.7 call new BigDecimal(d.bigDecimalValue()) threw for a negative zero (fromBson read it like this up to 3.3.7)") {
+    negativeZeroDecimals.foreach {
+      case (_, value, _) =>
+        intercept[ArithmeticException](new scala.math.BigDecimal(value.getValue.bigDecimalValue()))
     }
   }
 

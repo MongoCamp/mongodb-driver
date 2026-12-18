@@ -68,7 +68,7 @@ class BsonJsonSuite extends munit.FunSuite {
     assertEquals(canonical(BsonJson.toJson(scalars)), canonical(oldValueToJson(scalars)))
   }
 
-  test("the old path throws an ArithmeticException for decimal128 NaN, Infinity and negative zero") {
+  test("the old path throws an ArithmeticException for decimal128 NaN and Infinity") {
     unconvertibleDecimals.foreach {
       case (name, value) =>
         intercept[ArithmeticException](oldDocumentToJson(new BsonDocument("v", value)))
@@ -77,8 +77,8 @@ class BsonJsonSuite extends munit.FunSuite {
   }
 
   private val nonFiniteDecimals: List[(String, org.bson.BsonDecimal128, String)] =
-    unconvertibleDecimals.collect {
-      case (name, value) if name != "negative zero" => (name, value, value.getValue.toString)
+    unconvertibleDecimals.map {
+      case (name, value) => (name, value, value.getValue.toString)
     }
 
   private def bsonArrayOf(values: BsonValue*): BsonArray = new BsonArray(values.asJava)
@@ -112,8 +112,31 @@ class BsonJsonSuite extends munit.FunSuite {
     }
   }
 
-  test("a decimal128 negative zero still throws an ArithmeticException") {
-    intercept[ArithmeticException](BsonJson.toJson(new BsonDocument("v", unconvertibleDecimals.last._2)))
+  negativeZeroDecimals.foreach {
+    case (name, value, scale) =>
+      test(s"BsonJson writes the Decimal128 negative zero $name as a JSON number zero of scale $scale, also in arrays and documents") {
+        def zeroOf(json: Json): BigDecimal = json.asNumber.flatMap(_.toBigDecimal).getOrElse(fail(s"not a number: ${json.noSpaces}"))
+        val zero = zeroOf(BsonJson.toJson(value))
+        assertEquals(zero.signum, 0)
+        assertEquals(zero.scale, scale)
+        assertEquals(BsonJson.toJson(value), Json.fromBigDecimal(BigDecimal(0).setScale(scale)))
+        val inArray = BsonJson.toJson(bsonArrayOf(new BsonInt32(1), value)).asArray.get
+        assertEquals(inArray.size, 2)
+        assertEquals(zeroOf(inArray(1)).scale, scale)
+        val inDocument = BsonJson.toJson(new BsonDocument("a", new BsonDocument("v", value))).hcursor.downField("a").downField("v").focus.get
+        assertEquals(zeroOf(inDocument).signum, 0)
+        assertEquals(zeroOf(inDocument).scale, scale)
+      }
+  }
+
+  test("typed reads: the circe BigDecimal decoder gets the scale of a negative zero Decimal128 and of a zero with a large exponent") {
+    List(("-0.000", 3), ("-0E+3", -3), ("0E+6111", -6111), ("-0E-6176", 6176)).foreach {
+      case (text, scale) =>
+        val json = BsonJson.toJson(new BsonDocument("v", new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse(text)))).hcursor.downField("v").focus.get
+        val read = io.circe.Decoder[BigDecimal].decodeJson(json).toOption.get
+        assertEquals(read.signum, 0, text)
+        assertEquals(read.scale, scale, text)
+    }
   }
 
   // a document inside a nested array is a JSON object (the old path encoded it as {"underlying": "<BsonDocument.toString>"})

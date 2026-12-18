@@ -277,6 +277,33 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(decodeFromJson(encodeAnyToJson(Status.ACTIVE)), "ACTIVE")
   }
 
+
+  private val rawNegativeZeros: List[(String, Decimal128, Int)] =
+    List(("-0", Decimal128.NEGATIVE_ZERO, 0), ("-0.000", Decimal128.parse("-0.000"), 3), ("-0E+3", Decimal128.parse("-0E+3"), -3))
+
+  private def zeroOf(json: Json): BigDecimal = json.asNumber.flatMap(_.toBigDecimal).getOrElse(fail(s"not a number: ${json.noSpaces}"))
+
+  private def assertZero(json: Json, scale: Int): Unit = {
+    val zero = zeroOf(json)
+    assertEquals(zero.signum, 0)
+    assertEquals(zero.scale, scale)
+    assertEquals(json, Json.fromBigDecimal(BigDecimal(0).setScale(scale)))
+  }
+
+  rawNegativeZeros.foreach {
+    case (name, raw, scale) =>
+      val wrapped = new BsonDecimal128(raw)
+      test(s"a raw Decimal128 and a BsonDecimal128 negative zero $name is a JSON zero of scale $scale (top level, Map value, java.util.List, BsonArray)") {
+        List[Any](raw, wrapped).foreach {
+          value =>
+            assertZero(encodeAnyToJson(value), scale)
+            assertZero(encodeAnyToJson(Map[String, Any]("v" -> value)).hcursor.downField("v").focus.get, scale)
+            assertEquals(zeroOf(io.circe.jawn.parse(new JsonConverter().toJson(Map[String, Any]("v" -> value))).toOption.get.hcursor.downField("v").focus.get).signum, 0)
+            assertZero(encodeAnyToJson(java.util.Arrays.asList[Any](1, value)).asArray.get(1), scale)
+        }
+        assertZero(encodeAnyToJson(new BsonArray(java.util.Arrays.asList(new BsonInt32(1), wrapped))).asArray.get(1), scale)
+      }
+  }
 }
 
 private case class EncodeMoney(amount: Int)
