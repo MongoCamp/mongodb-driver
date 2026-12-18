@@ -437,7 +437,7 @@ class SchemaExplorer {
       }
     )
 
-    val fieldPercentage: Double = if (countResponse != 0) sampledDataCount / countResponse else 0
+    val fieldPercentage: Double = if (countResponse != 0) sampledDataCount.toDouble / countResponse.toDouble else 0
     SchemaAnalysis(countResponse, sampledDataCount, fieldPercentage, fieldsMap.get("ROOT").map(_.subFields).getOrElse(ArrayBuffer()))
   }
 
