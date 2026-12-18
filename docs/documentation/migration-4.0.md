@@ -48,6 +48,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 ### Decoding
 
 * Documents that cannot be decoded fail the observable with `MongoCampDecodingException` instead of emitting `null`. One bad document fails the whole `find`. Code that filtered `null` has to handle the exception.
+* **Breaking:** `encodeAnyToJson` (and with it `toJson` of `Any` and `Map[String, Any]` values, `AnyCodec`, `MapStringAnyCodec` and the parameters of `MongoPreparedStatement`) lists the keys of case classes in declaration order and the keys of maps in the iteration order of the map, instead of the former hash order. The JSON content is the same, but the text differs from 3.3.7, so code that compares such JSON strings has to be adjusted. `toJson[A](a)` of a typed case class uses the derived circe encoder and already listed the fields in declaration order in 3.3.7. `toJson(document)` has still no defined key order.
+* Typed reads convert the BSON document directly to JSON (no intermediate `Map`), and date strings for `java.time` codecs are parsed without exceptions for the common formats. The decoded values do not change. For a failed typed read the error message can name a different map key than in 3.3.7, because the fields are visited in document order and no longer in hash order.
 
 ### Relations
 

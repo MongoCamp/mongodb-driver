@@ -32,7 +32,7 @@ scalacOptions ++= (CrossVersion.partialVersion(scalaVersion.value) match {
   case _            => Seq.empty
 })
 
-// suites must run serially: the global test seams SchemaExplorer.countQueries, SchemaExplorer.pipelineListener and ClassUtil.reflectionLookups assume it
+// suites must run serially: the global test seams SchemaExplorer.countQueries, SchemaExplorer.pipelineListener, ClassUtil.reflectionLookups and CirceCodecs.dateParseFallbacks assume it
 Test / parallelExecution := false
 
 lazy val mongodb = (project in file("."))
