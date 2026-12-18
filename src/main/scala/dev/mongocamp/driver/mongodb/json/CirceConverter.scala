@@ -108,6 +108,7 @@ trait CirceConverter {
             )
             .toList: _*
         )
+      case r: Document                                          => BsonJson.toJson(r.toBsonDocument)
       case e: Enumeration#Value                                 => Json.fromString(e.toString)
       case e: Product if EnumValues.isValueWithoutParameters(e) => Json.fromString(e.toString)
       case product: Product =>
@@ -124,8 +125,7 @@ trait CirceConverter {
             }
             .toList
         )
-      case r: Document => encodeAnyToJson(r.toMap)
-      case any: Any    => Json.fromString(any.toString)
+      case any: Any => Json.fromString(any.toString)
       case _ =>
         Json.Null
     }

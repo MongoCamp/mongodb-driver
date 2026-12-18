@@ -315,7 +315,7 @@ private[mongodb] object BsonJsonFixtures {
   )
 
   /** Documents that the old `asMap` does not convert completely: a document inside an array inside an array stays a `Document`, which the old encoder turns
-    * into `{"underlying": "<BsonDocument.toString>"}`. Kept out of the corpus on purpose, see the quirk tests.
+    * into `{"underlying": "<BsonDocument.toString>"}`. Kept out of the corpus on purpose: the reference path keeps this bug, `BsonJson` does not (see `BsonJsonSuite`).
     */
   val quirkDocument: BsonDocument = doc("a" -> arr(arr(doc("x" -> int(1), "y" -> str("s")))))
 

@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.json
 
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import io.circe._
 import io.circe.Decoder.Result
 import java.time.Instant
@@ -25,7 +24,7 @@ trait CirceCodecs extends CirceConverter {
   implicit lazy val DocumentOneCodec: Codec[org.mongodb.scala.Document] =
     new Codec[org.mongodb.scala.Document] {
       override def apply(a: org.mongodb.scala.Document): Json = {
-        encodeMapStringAny(BsonConverter.asMap(a))
+        BsonJson.toJson(a.toBsonDocument)
       }
 
       override def apply(c: HCursor): Result[org.mongodb.scala.Document] = {
