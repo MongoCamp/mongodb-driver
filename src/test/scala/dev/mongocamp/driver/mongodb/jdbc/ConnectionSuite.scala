@@ -171,6 +171,23 @@ class ConnectionSuite extends BaseJdbcSuite {
     connection.setSchema("testSchema")
   }
 
+  test("setSchema should switch the database of an already used dao") {
+    // own connection (and provider): the shared connection must keep its schema
+    val own = DriverManager.getConnection(
+      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
+      new Properties()
+    )
+    try {
+      val dao = own.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("jdbc-schema-collection")
+      assertEquals(dao.collection.namespace.getDatabaseName, "mongocamp-unit-test")
+      own.setSchema("jdbc-schema-other")
+      assertEquals(dao.collection.namespace.getDatabaseName, "jdbc-schema-other")
+      own.setSchema("mongocamp-unit-test")
+      assertEquals(dao.collection.namespace.getDatabaseName, "mongocamp-unit-test")
+    }
+    finally own.close()
+  }
+
   test("abort should not throw an exception") {
     connection.abort(null.asInstanceOf[Executor])
   }
