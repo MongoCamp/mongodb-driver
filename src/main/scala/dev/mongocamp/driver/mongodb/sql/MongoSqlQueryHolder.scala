@@ -515,6 +515,49 @@ class MongoSqlQueryHolder {
     case other                                          => other
   }
 
+  // two literals (numbers, also signed, or strings) compared with each other are a constant (in WHERE and HAVING); numbers compare as numbers, strings by their
+  // UTF-8 bytes (like the default collation of MongoDB), values of different types are never equal and never ordered (BSON type order is not mirrored)
+  private def constantComparison(ex: Expression): Option[Boolean] = {
+    def number(e: Expression): Option[BigDecimal] = e match {
+      case l: net.sf.jsqlparser.expression.LongValue   => Some(BigDecimal(l.getStringValue))
+      // the text of the literal keeps values beyond the double range (1e400); a text that is no number is not folded
+      case d: net.sf.jsqlparser.expression.DoubleValue => scala.util.Try(BigDecimal(d.toString)).toOption
+      case _                                           => None
+    }
+    def literal(e: Expression): Option[Either[BigDecimal, String]] = unwrapSingle(e) match {
+      case s: net.sf.jsqlparser.expression.StringValue => Some(Right(s.getNotExcapedValue))
+      case sign: SignedExpression if sign.getSign == '-' => number(unwrapSingle(sign.getExpression)).map(n => Left(-n))
+      case sign: SignedExpression if sign.getSign == '+' => number(unwrapSingle(sign.getExpression)).map(n => Left(n))
+      case other                                         => number(other).map(n => Left(n))
+    }
+    def compareUtf8(a: String, c: String): Int = {
+      val x = a.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+      val y = c.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+      val common = math.min(x.length, y.length)
+      var i      = 0
+      while (i < common && x(i) == y(i)) i += 1
+      if (i < common) (x(i) & 0xff) - (y(i) & 0xff) else x.length - y.length
+    }
+    def compare(b: net.sf.jsqlparser.expression.BinaryExpression, test: Int => Boolean, differentTypes: Boolean): Option[Boolean] =
+      for {
+        l <- literal(b.getLeftExpression)
+        r <- literal(b.getRightExpression)
+      } yield (l, r) match {
+        case (Left(a), Left(c))   => test(a.compare(c))
+        case (Right(a), Right(c)) => test(compareUtf8(a, c))
+        case _                    => differentTypes
+      }
+    ex match {
+      case e: EqualsTo           => compare(e, _ == 0, differentTypes = false)
+      case e: NotEqualsTo        => compare(e, _ != 0, differentTypes = true)
+      case e: GreaterThan        => compare(e, _ > 0, differentTypes = false)
+      case e: GreaterThanEquals  => compare(e, _ >= 0, differentTypes = false)
+      case e: MinorThan          => compare(e, _ < 0, differentTypes = false)
+      case e: MinorThanEquals    => compare(e, _ <= 0, differentTypes = false)
+      case _                     => None
+    }
+  }
+
   // `rawPath` maps the left-hand side to the document path (the column resolver of the statement)
   private def parseWhere(
     ex: Expression,
@@ -533,7 +576,11 @@ class MongoSqlQueryHolder {
         }
         rawPath(e)
     }
-    if (!statementToIgnore.exists(_ eq ex)) {
+    if (!statementToIgnore.exists(_ eq ex) && constantComparison(ex).isDefined) {
+      // a comparison of two literals (`1 = 0`, a schema probe with explicit columns) is a constant condition
+      queryMap.put("$expr", constantComparison(ex).get)
+    }
+    else if (!statementToIgnore.exists(_ eq ex)) {
       ex match {
         case b: net.sf.jsqlparser.expression.BinaryExpression if b.getLeftExpression.isInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter] =>
           throw new StructuredParameterException("a document or array parameter is only supported as the value on the right side of a comparison (column = ?)")
@@ -582,7 +629,11 @@ class MongoSqlQueryHolder {
           val right = mutable.Map[String, Any]()
           parseWhere(e.getExpression, right, statementToIgnore, path)
           right.keys.foreach(
-            k => queryMap.put(k, Map("$not" -> right(k)))
+            k =>
+              right(k) match {
+                case constant: Boolean if k == "$expr" => queryMap.put(k, !constant)
+                case other                             => queryMap.put(k, Map("$not" -> other))
+              }
           )
         case e: AndExpression =>
           val left  = mutable.Map[String, Any]()
@@ -1945,7 +1996,7 @@ class MongoSqlQueryHolder {
     case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: Modulo | _: SignedExpression | _: net.sf.jsqlparser.expression.CastExpression |
         _: net.sf.jsqlparser.expression.CaseExpression =>
       throw new InvalidStatementException("expressions in WHERE are not supported, compare a column")
-    // a column is the only valid left side: a literal, NULL, a date, a bound parameter (`? IS NULL`, `1 = 1`), a variable, an array, a row or a subselect would be a field named like its text
+    // a column is the only valid left side (comparisons of two literals are folded before): a literal, NULL, a date, a bound parameter (`? IS NULL`, `? = name`), a variable, an array, a row or a subselect would be a field named like its text
     case _: net.sf.jsqlparser.schema.Column => ()
     case _ => throw new InvalidStatementException("the left side of a comparison in WHERE must be a column")
   }
