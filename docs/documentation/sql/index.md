@@ -53,6 +53,13 @@ One rule finds the column of a name in every clause: the select list, `ON`, the 
 * A grouped row holds the group keys in `_id` (as before); after `DISTINCT` with `GROUP BY` and aggregates `_id` holds the selected output fields instead. A key whose plain name is not unique, contains a dot or is `_id` is stored there under a generated name (`_mongocamp_group_<n>`, `_mongocamp_aggregate_<n>`). `_id` is not a column of the JDBC result unless it is selected.
 * With `DISTINCT`, `ORDER BY` must name a selected column, alias or aggregate, as in standard SQL; any other column is rejected (`ORDER BY with DISTINCT needs a selected column`).
 
+## INSERT and UPDATE
+
+* The values of an `INSERT` row (and of `UPDATE ... SET (a, b) = (...)`) must match the columns in number, otherwise an `SQLException` is thrown (`INSERT has 3 columns but 2 values in row 2`) and nothing is inserted. A column listed twice (`INSERT`, `SET a = 1, a = 2`) is rejected. Column names are case sensitive.
+* `INSERT ... SELECT` and a subquery in `UPDATE ... SET` are not supported.
+* `||` and `CONCAT(...)` of string, number and boolean literals (and scalar parameters) store the concatenated text; a number keeps its text (`1.50`) and a `NULL` argument gives `NULL` (like MySQL, PostgreSQL's `CONCAT` would skip it). Document, array and date arguments are rejected.
+* Columns are allowed only in `UPDATE ... SET`. Such a statement runs as an update pipeline (MongoDB 4.2 or newer): the columns are read from the document as it was before the update, converted to text, and a missing or `null` field gives `null`. An array, document or binary field is an error of the server; the update is not atomic, documents updated before the error stay updated. `SET a = b` stores the text `b`, `SET a = b || ''` reads the field `b`.
+
 ## String literals and LIKE
 
 * **Quotes:** a doubled single quote decodes to one quote (`'it''s'` is `it's`), in `WHERE`, `INSERT`, `UPDATE` and `LIKE` patterns. This is the only escape in a plain literal.
