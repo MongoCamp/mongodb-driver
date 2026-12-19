@@ -389,7 +389,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   /**
     * Converts nested Java collections, maps and arrays (also primitive arrays) at any depth into the equivalent Scala values, so they render like Scala Seq
-    * and Map. A self-referencing value, a nesting deeper than 100 levels or two map keys with the same rendered text are rejected with a SQLException.
+    * and Map. A Document is converted through its BsonDocument (one nesting level). Map entries keep their insertion order. A self-referencing value, a nesting deeper than 100 levels or two map keys with the same rendered text are rejected with a SQLException.
     */
   private def toScalaValue(x: Any): Any = toScalaValue(x, 0, new java.util.IdentityHashMap[AnyRef, AnyRef]())
 
@@ -407,19 +407,24 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       finally path.remove(ref)
     }
     def convertMap(entries: Iterator[(Any, Any)]): Any = {
-      val result = scala.collection.mutable.LinkedHashMap[String, Any]()
+      val result = scala.collection.immutable.VectorMap.newBuilder[String, Any]
+      val keys   = new java.util.HashSet[String]()
       entries.foreach {
         e =>
           val key = String.valueOf(e._1)
-          if (result.contains(key)) {
+          if (!keys.add(key)) {
             throw new SQLException(s"Parameter map has two keys that render as '$key'")
           }
-          result.put(key, toScalaValue(e._2, depth + 1, path))
+          result += key -> toScalaValue(e._2, depth + 1, path)
       }
-      result.toMap
+      result.result()
     }
     x match {
       case null                       => null
+      case b: org.bson.BsonBinary if b.getType != org.bson.BsonBinarySubType.UUID_STANDARD.getValue && b.getType != org.bson.BsonBinarySubType.UUID_LEGACY.getValue =>
+        toScalaValue(b.getData, depth, path)
+      case d: org.mongodb.scala.bson.collection.immutable.Document => toScalaValue(d.toBsonDocument, depth, path)
+      case d: org.mongodb.scala.bson.collection.mutable.Document   => toScalaValue(d.toBsonDocument, depth, path)
       case c: java.util.Collection[_] => nested(c.asScala.toList.map(toScalaValue(_, depth + 1, path)))
       case m: java.util.Map[_, _]     => nested(convertMap(m.asScala.iterator.map(e => (e._1: Any, e._2: Any))))
       case a: Array[_]                => nested(a.toList.map(toScalaValue(_, depth + 1, path)))
