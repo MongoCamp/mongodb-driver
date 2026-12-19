@@ -166,6 +166,7 @@ function sidebarDocumentation() {
             text: 'Known Issues',
             link: '/documentation/known-issues/', items: [
                 {text: 'Json Converter', link: '/documentation/known-issues/json-converter'},
+                {text: 'SQL Parameters', link: '/documentation/known-issues/sql-parameters'},
             ],
             collapsible: true,
             collapsed: true,
