@@ -185,9 +185,8 @@ class UpdateSqlSuite extends FunSuite {
     assertEquals(storedStudent(1).getString("label").getValue, "a2")
   }
 
-  test("update pipeline with a qualifier that is no alias reads a nested path") {
-    runUpdate("UPDATE universityGrades g SET label = 'a' || universityGrades.classId WHERE studentId = 1")
-    assert(storedStudent(1).get("label").isNull)
+  test("update pipeline with the table name after an alias is rejected") {
+    assertRejected("UPDATE universityGrades g SET label = 'a' || universityGrades.classId WHERE studentId = 1", "unknown table or alias universityGrades")
   }
 
   test("update pipeline rejects a field path that is an operator") {
@@ -210,6 +209,132 @@ class UpdateSqlSuite extends FunSuite {
 
   test("CONCAT of an array field is an error of the server") {
     intercept[Exception](runUpdate("UPDATE universityGrades SET label = 'x' || scores WHERE studentId = 1"))
+  }
+
+  private def insertAddress(): Unit = {
+    TestDatabase.provider
+      .dao("universityGrades")
+      .updateOne(
+        Map("studentId" -> 1),
+        Map("$set" -> Map("address" -> Map("city" -> "Old", "zip" -> "123"), "billing" -> Map("city" -> "B")))
+      )
+      .result()
+  }
+
+  test("update SET address.city writes the nested field and keeps the rest") {
+    insertAddress()
+    runUpdate("UPDATE universityGrades SET address.city = 'x' WHERE studentId = 1")
+    val stored = storedStudent(1)
+    assertEquals(stored.getDocument("address").getString("city").getValue, "x")
+    assertEquals(stored.getDocument("address").getString("zip").getValue, "123")
+    assert(!stored.containsKey("city"))
+  }
+
+  test("update SET nested field with table name, alias and quotes") {
+    insertAddress()
+    runUpdate("UPDATE universityGrades SET universityGrades.address.city = 'a' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getDocument("address").getString("city").getValue, "a")
+    runUpdate("UPDATE universityGrades g SET g.address.city = 'b' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getDocument("address").getString("city").getValue, "b")
+    runUpdate("UPDATE universityGrades SET \"address\".\"city\" = 'c' WHERE studentId = 1")
+    val stored = storedStudent(1)
+    assertEquals(stored.getDocument("address").getString("city").getValue, "c")
+    assert(!stored.containsKey("city"))
+  }
+
+  test("update SET two nested fields with the same last part") {
+    insertAddress()
+    runUpdate("UPDATE universityGrades SET address.city = 'x', billing.city = 'y' WHERE studentId = 1")
+    runUpdate("UPDATE universityGrades SET (address.zip, billing.zip) = ('1', '2') WHERE studentId = 1")
+    val stored = storedStudent(1)
+    assertEquals(stored.getDocument("address").getString("city").getValue, "x")
+    assertEquals(stored.getDocument("billing").getString("city").getValue, "y")
+    assertEquals(stored.getDocument("billing").getString("zip").getValue, "2")
+  }
+
+  test("update SET with an operator path or overlapping targets is rejected") {
+    assertRejected("UPDATE universityGrades SET address.$x = 1 WHERE studentId = 1", "not a valid field path")
+    assertRejected("UPDATE universityGrades SET address = 'a', address.city = 'x' WHERE studentId = 1", "overlapping")
+    assertRejected("UPDATE universityGrades SET address.city = 'x', address = 'a' WHERE studentId = 1", "overlapping")
+    assertRejected("UPDATE universityGrades SET address.city = 'x', address.city = 'y' WHERE studentId = 1", "more than once")
+  }
+
+  test("update pipeline rejects a nested field") {
+    val message = "a nested field in UPDATE SET is not supported together with CONCAT of columns; use two statements"
+    assertRejected("UPDATE universityGrades SET address.label = 'a' || classId WHERE studentId = 1", message)
+    assertRejected("UPDATE universityGrades SET address.city = 'x', label = 'a' || classId WHERE studentId = 1", message)
+  }
+
+  test("update pipeline writes a single part target that is a number") {
+    runUpdate("UPDATE universityGrades SET \"0\" = 'a' || classId WHERE studentId = 1")
+    assertEquals(storedStudent(1).getString("0").getValue, "a2")
+  }
+
+  test("update SET qualifier is compared ignoring the case, the table name after an alias is rejected") {
+    insertAddress()
+    runUpdate("UPDATE universityGrades SET UNIVERSITYGRADES.label = 'u' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getString("label").getValue, "u")
+    runUpdate("UPDATE universityGrades g SET G.label = 'v' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getString("label").getValue, "v")
+    assertRejected("UPDATE universityGrades g SET universityGrades.label = 'x' WHERE studentId = 1", "unknown table or alias universityGrades")
+    assertRejected("UPDATE universityGrades g SET UNIVERSITYGRADES.label = 'x' WHERE studentId = 1", "unknown table or alias UNIVERSITYGRADES")
+  }
+
+  test("update SET on a table named like the first part drops the first part") {
+    runUpdate("UPDATE universityGrades SET universityGrades.universityGrades.x = 'n' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getDocument("universityGrades").getString("x").getValue, "n")
+  }
+
+  test("update SET a.b and a.bc do not overlap") {
+    runUpdate("UPDATE universityGrades SET a.b = 1, a.bc = 2 WHERE studentId = 1")
+    val a = storedStudent(1).getDocument("a")
+    assertEquals(a.getInt64("b").getValue, 1L)
+    assertEquals(a.getInt64("bc").getValue, 2L)
+  }
+
+  test("update SET duplicates are found after the resolution") {
+    assertRejected("UPDATE universityGrades SET address.city = 1, \"address\".\"city\" = 2 WHERE studentId = 1", "more than once")
+    assertRejected("UPDATE universityGrades SET universityGrades.label = 1, label = 2 WHERE studentId = 1", "more than once")
+  }
+
+  test("update SET a single quoted target writes the field without quotes") {
+    runUpdate("UPDATE universityGrades SET \"label\" = 'q' WHERE studentId = 1")
+    val stored = storedStudent(1)
+    assertEquals(stored.getString("label").getValue, "q")
+    assert(!stored.containsKey("\"label\""))
+  }
+
+  test("update SET an array index (quoted, scores.\"0\".type) is a path in the classic update, the pipeline rejects it") {
+    // JSqlParser reads an unquoted .0 as a decimal number, the statement scores.0.type is not parsable
+    runUpdate("UPDATE universityGrades SET scores.\"0\".type = 'x' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getArray("scores").get(0).asDocument().getString("type").getValue, "x")
+    assertRejected(
+      "UPDATE universityGrades SET scores.\"0\".type = 'x', label = 'a' || classId WHERE studentId = 1",
+      "a nested field in UPDATE SET is not supported together with CONCAT of columns; use two statements"
+    )
+  }
+
+  test("update CONCAT rejects an array index in a column") {
+    assertRejected("UPDATE universityGrades SET label = 'a' || scores.\"0\".type WHERE studentId = 1", "an array index is not supported in a column of CONCAT")
+  }
+
+  test("update SET with a schema prefix is a nested path") {
+    runUpdate("UPDATE universityGrades SET db.universityGrades.x = 'n' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getDocument("db").getDocument("universityGrades").getString("x").getValue, "n")
+  }
+
+  test("update SET with a quoted table name drops the qualifier") {
+    runUpdate("UPDATE \"universityGrades\" SET universityGrades.label = 'q' WHERE studentId = 1")
+    assertEquals(storedStudent(1).getString("label").getValue, "q")
+  }
+
+  test("update CONCAT source with an alias in another case") {
+    runUpdate("UPDATE universityGrades g SET label = 'a' || G.classId WHERE studentId = 1")
+    assertEquals(storedStudent(1).getString("label").getValue, "a2")
+  }
+
+  test("update SET overlap inside a tuple is rejected") {
+    assertRejected("UPDATE universityGrades SET (address, address.city) = ('a', 'b') WHERE studentId = 1", "overlapping")
   }
 
 }
