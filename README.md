@@ -16,7 +16,7 @@ We support all MongoDB Server versions that are currently supported by MongoDB, 
 | 8.0     | October 2024   | October 31, 2029   |
 | 7.0     | August 2023    | August 31, 2027    |
 
-The CI runs the full test suite against each of these versions. We also keep testing against MongoDB 4.4 to check the legacy support, even though MongoDB itself no longer supports it.
+The CI runs the full test suite against each of these versions and additionally against the major version before the oldest supported one, currently MongoDB 6.0 (end of life July 31, 2025). Older versions (4.4 and earlier) are not supported and not tested.
 
 ## Features
 
@@ -163,10 +163,10 @@ The tests run against `localhost:27017` by default. Environment variables overri
 |---|---|---|
 | `MONGODB_TEST_HOST` | `localhost` | host of the MongoDB server under test |
 | `MONGODB_TEST_PORT` | `27017` | port of the MongoDB server under test (a number from 1 to 65535) |
-| `MONGODB_VERSION` | unset | expected server version (`4.4`, `8.3` or `8.0.4`); if set, the tests assert that the JDBC server version getters report it, otherwise they compare with the server's `buildInfo`. The CI matrix sets it. |
+| `MONGODB_VERSION` | unset | expected server version (`6.0`, `8.3` or `8.0.4`); if set, the tests assert that the JDBC server version getters report it, otherwise they compare with the server's `buildInfo`. The CI matrix sets it. |
 
 ```shell
-MONGODB_TEST_PORT=27018 MONGODB_VERSION=4.4 sbt --server --batch -Dsbt.server.autostart=false '+testFull'
+MONGODB_TEST_PORT=27018 MONGODB_VERSION=6.0 sbt --server --batch -Dsbt.server.autostart=false '+testFull'
 ```
 
 ## Supporters
