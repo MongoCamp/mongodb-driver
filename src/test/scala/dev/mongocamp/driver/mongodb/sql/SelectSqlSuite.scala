@@ -1211,6 +1211,12 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(calcText("concat('$name', name)"), "$nameCheryl Hoffman")
   }
 
+  test("select list: CONCAT converts double literals and constant arithmetic like the server") {
+    assertEquals(calcText("concat('a', 0.0005)"), "a0.0005")
+    assertEquals(calcText("concat('a', 12345678.5)"), "a12345678.5")
+    assertEquals(calcText("concat('a', 1 + 2)"), "a3")
+  }
+
   test("select list: CONCAT with a NULL or missing argument is NULL") {
     assert(calc("concat(name, stringNumber)", 1).isNull)
     assert(calc("name || stringNumber", 1).isNull)
