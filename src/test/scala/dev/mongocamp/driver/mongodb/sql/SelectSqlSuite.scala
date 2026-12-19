@@ -1793,4 +1793,36 @@ class SelectSqlSuite extends BasePersonSuite {
     val sub = intercept[InvalidStatementException](MongoSqlQueryHolder("select p.id from people p join (select 1 as pid) o on p.id = o.pid"))
     assert(sub.getMessage.contains("a subquery in JOIN is not supported"), sub.getMessage)
   }
+
+  test("the same label for columns that differ only in case is ambiguous") {
+    val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("SELECT Age AS x, age AS x FROM people"))
+    assert(e.getMessage.contains("ambiguous column 'x'"), e.getMessage)
+    // the same column twice stays one column
+    MongoSqlQueryHolder("SELECT age AS x, age AS x FROM people")
+    val plain = intercept[IllegalArgumentException](MongoSqlQueryHolder("SELECT Age, age FROM people"))
+    assert(plain.getMessage.contains("ambiguous column"), plain.getMessage)
+  }
+
+  test("ORDER BY a signed number is rejected") {
+    List(
+      "SELECT name FROM people ORDER BY -1",
+      "SELECT name FROM people ORDER BY +2",
+      "SELECT name FROM people ORDER BY -1.5",
+      "SELECT name FROM people ORDER BY -(-1)",
+      "SELECT name FROM people ORDER BY -'x'",
+      "SELECT name FROM people ORDER BY -NULL",
+      "SELECT count(*) FROM people ORDER BY -1"
+    ).foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("positions and literals are not supported in ORDER BY"), e.getMessage)
+    }
+  }
+
+  test("ORDER BY a signed column and a signed number in the select list keep working") {
+    MongoSqlQueryHolder("SELECT name FROM people ORDER BY -age")
+    val constant = rows("SELECT -1 AS m FROM people")
+    assert(constant.nonEmpty)
+    assertEquals(num(constant.head, "m"), -1L)
+  }
 }
