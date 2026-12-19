@@ -1183,8 +1183,9 @@ class MongoSqlQueryHolder {
   private case class TextPiece(text: Option[String]) extends ConcatPiece
   private case class ExpressionPiece(expression: Any) extends ConcatPiece
 
-  // the names the table of the UPDATE can be qualified with (table name, alias)
-  private var updateTablePrefixes: List[String] = List.empty
+  // the table of the UPDATE: the name and the alias (a table with an alias can only be qualified with the alias)
+  private var updateTableName: String          = ""
+  private var updateTableAlias: Option[String] = None
 
   // the value of an INSERT or UPDATE SET: `||` and CONCAT(...) of literals are the concatenated text (3.3.7 stored the document {"$concat": [...]}),
   // in an UPDATE SET a column is allowed too (PipelineExpression)
@@ -1230,8 +1231,13 @@ class MongoSqlQueryHolder {
       if (!columnsAllowed) {
         concatReject("CONCAT and || are only supported for literals here; columns are only allowed in UPDATE ... SET")
       }
+      // a numeric part is no array index in an aggregation expression
+      val columnPath = updateColumnPath(c)
+      if (columnPath.split('.').drop(1).exists(part => part.nonEmpty && part.forall(ch => ch >= '0' && ch <= '9'))) {
+        concatReject("an array index is not supported in a column of CONCAT")
+      }
       // $convert without onError: an array, document or binary field is an error of the server (the update is not atomic), a missing or null field is null
-      ExpressionPiece(Map("$convert" -> Map[String, Any]("input" -> ("$" + updateColumnPath(c)), "to" -> "string", "onNull" -> null)))
+      ExpressionPiece(Map("$convert" -> Map[String, Any]("input" -> ("$" + columnPath), "to" -> "string", "onNull" -> null)))
     case e: SignedExpression =>
       numberText(e.getExpression) match {
         case Some(text) if e.getSign == '-' => TextPiece(Some("-" + text))
@@ -1304,7 +1310,14 @@ class MongoSqlQueryHolder {
   // any other qualifier is a nested path; a part that is empty or starts with $ is rejected (it would be an operator or a variable)
   private def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = {
     val parts = splitName(column.getFullyQualifiedName).map(unquoteName)
-    val path  = if (parts.size > 1 && updateTablePrefixes.contains(parts.head)) parts.tail else parts
+    // like in SELECT: only the first part is compared (ignoring the case), a schema prefix (db.t.col) is a nested path; the table name after an alias is an error
+    val path =
+      if (parts.size > 1 && updateTableAlias.exists(_.equalsIgnoreCase(parts.head))) parts.tail
+      else if (parts.size > 1 && updateTableName.equalsIgnoreCase(parts.head)) {
+        if (updateTableAlias.isDefined) throw new IllegalArgumentException(s"unknown table or alias ${parts.head}")
+        parts.tail
+      }
+      else parts
     if (path.exists(part => part.isEmpty || part.startsWith("$"))) {
       concatReject(s"the column <${path.mkString(".")}> is not a valid field path")
     }
@@ -1354,6 +1367,8 @@ class MongoSqlQueryHolder {
   }
 
   private def convertUpdateStatement(update: Update): Unit = {
+    updateTableName = Option(update.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
+    updateTableAlias = Option(update.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
     val filter = Option(update.getWhere)
       .map {
         where =>
@@ -1364,18 +1379,19 @@ class MongoSqlQueryHolder {
       .getOrElse(Map.empty)
     updateOrDeleteFilter = Some(filter)
 
-    updateTablePrefixes = Option(update.getTable).toList.flatMap(t => Option(t.getAlias).map(_.getName).orElse(Option(t.getName)).map(unquoteName))
     val assignments = ArrayBuffer[(String, Any)]()
-    val seen        = mutable.Set[String]()
+    val seen        = ArrayBuffer[String]()
     Option(update.getUpdateSets)
       .map(_.asScala)
       .getOrElse(List.empty)
       .foreach(
         set => {
-          val columns: List[String] = Option(set.getColumns).map(_.asScala).getOrElse(List.empty).map(_.getColumnName).toList
-          if (columns.isEmpty) {
+          val columnList = Option(set.getColumns).map(_.asScala).getOrElse(List.empty)
+          if (columnList.isEmpty) {
             throw new IllegalArgumentException("column names must be specified")
           }
+          // the field path of the target: the table qualifier is dropped, any other qualifier is a nested path (address.city)
+          val columns: List[String] = columnList.map(updateColumnPath).toList
           val values: List[Expression] = Option(set.getValues).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty)
           if (values.exists(_.isInstanceOf[Select])) {
             throw new InvalidStatementException("a subquery in UPDATE SET is not supported")
@@ -1387,14 +1403,22 @@ class MongoSqlQueryHolder {
             .zip(values)
             .foreach {
               case (colName, value) =>
-                if (!seen.add(colName)) {
+                if (seen.contains(colName)) {
                   throw new InvalidStatementException(s"UPDATE SET lists the column <$colName> more than once")
                 }
+                seen.find(other => other.startsWith(colName + ".") || colName.startsWith(other + ".")).foreach {
+                  other => throw new InvalidStatementException(s"UPDATE SET sets the field <$colName> and the overlapping field <$other>")
+                }
+                seen += colName
                 assignments += colName -> convertStoredValue(value, columnsAllowed = true)
             }
         }
       )
     if (assignments.exists(_._2.isInstanceOf[PipelineExpression])) {
+      // the aggregation $set replaces a parent that is no document and maps arrays, where the classic $set reports an error
+      if (assignments.exists(_._1.contains('.'))) {
+        throw new InvalidStatementException("a nested field in UPDATE SET is not supported together with CONCAT of columns; use two statements")
+      }
       // a column in a CONCAT needs an update pipeline (MongoDB 4.2); every other value is a $literal, so a document or a text with a leading $ is stored as it is
       val fields: Map[String, Any] = assignments.map {
         case (colName, PipelineExpression(expression)) => colName -> expression
