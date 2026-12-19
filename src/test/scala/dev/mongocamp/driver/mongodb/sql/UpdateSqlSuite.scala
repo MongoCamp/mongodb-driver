@@ -4,6 +4,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.model.Grade
 import dev.mongocamp.driver.mongodb.model.Score
 import dev.mongocamp.driver.mongodb.test.TestDatabase
+import dev.mongocamp.driver.mongodb.test.TestServer
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase.GradeDAO
 import munit.FunSuite
 import org.bson.types.ObjectId
@@ -213,8 +214,17 @@ class UpdateSqlSuite extends FunSuite {
     assert(label.matches("""1 \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"""), label)
   }
 
-  test("CONCAT of an array field is an error of the server") {
-    intercept[Exception](runUpdate("UPDATE universityGrades SET label = 'x' || scores WHERE studentId = 1"))
+  test("CONCAT of an array field is an error of the server before MongoDB 8.3 and JSON text since 8.3") {
+    val sql = "UPDATE universityGrades SET label = 'x' || scores WHERE studentId = 1"
+    val (major, minor) = TestServer.serverVersion
+    if (major > 8 || (major == 8 && minor >= 3)) {
+      runUpdate(sql)
+      val label = storedStudent(1).getString("label").getValue
+      assert(label.startsWith("x[") && label.endsWith("]"), label)
+    }
+    else {
+      intercept[Exception](runUpdate(sql))
+    }
   }
 
   private def insertAddress(): Unit = {
