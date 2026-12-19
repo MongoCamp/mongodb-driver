@@ -1145,6 +1145,36 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     }
   }
 
+  test("INSERT with a Map parameter keeps the column order of 2, 5 and 20 columns") {
+    val sets = List(List("name", "data"), List("z", "y", "x", "w", "v"), (19 to 0 by -1).map(i => s"c$i").toList)
+    sets.foreach {
+      columns =>
+        cleanDocumentParam()
+        val st = connection.prepareStatement(s"INSERT INTO prepared_document_param (${columns.mkString(", ")}) VALUES (${columns.map(_ => "?").mkString(", ")})")
+        columns.zipWithIndex.foreach {
+          case (_, i) if i == columns.size - 1 => st.setObject(i + 1, Map("a" -> 1, "sub" -> Map("b" -> "x")))
+          case (_, i)                          => st.setString(i + 1, s"v$i")
+        }
+        st.executeUpdate()
+        val keys = provider.dao(documentParamCollection).find().resultList().head.toBsonDocument.keySet.asScala.toList.filterNot(_ == "_id")
+        assertEquals(keys, columns)
+    }
+  }
+
+  test("INSERT batch keeps the column order of 5 columns") {
+    cleanDocumentParam()
+    val columns = List("z", "y", "x", "w", "v")
+    val st      = connection.prepareStatement(s"INSERT INTO prepared_document_param (${columns.mkString(", ")}) VALUES (?, ?, ?, ?, ?)")
+    (1 to 2).foreach {
+      r =>
+        columns.indices.foreach(i => st.setString(i + 1, s"v$r$i"))
+        st.addBatch()
+    }
+    st.executeBatch()
+    val keys = provider.dao(documentParamCollection).find().resultList().map(_.toBsonDocument.keySet.asScala.toList.filterNot(_ == "_id"))
+    assertEquals(keys.toList, List(columns, columns))
+  }
+
   test("UPDATE SET with a Map and with a Document parameter replaces the field with an embedded document") {
     documentParamValues.foreach {
       case (label, value) =>
