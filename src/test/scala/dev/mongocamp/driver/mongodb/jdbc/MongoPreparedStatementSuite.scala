@@ -1596,6 +1596,34 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.setObject(1, List(1, 2))
     assertEquals(st.executeUpdate(), 0)
   }
+
+  // ---- signed number literals (separate from the parameter feature: the sign of a SQL number literal) ----
+
+  test("a negative number parameter keeps its sign in INSERT") {
+    val values: Seq[(String, java.sql.PreparedStatement => Unit, Double)] = Seq(
+      ("int", _.setInt(2, -5), -5.0),
+      ("double", _.setDouble(2, -1.5), -1.5),
+      ("bigDecimal", _.setBigDecimal(2, new java.math.BigDecimal("-2.5")), -2.5)
+    )
+    values.foreach {
+      case (label, bind, expected) =>
+        cleanDocumentParam()
+        val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+        st.setString(1, "n1")
+        bind(st)
+        st.executeUpdate()
+        assertEquals(storedData().asNumber().doubleValue(), expected, label)
+    }
+  }
+
+  test("a negative number literal keeps its sign in INSERT, UPDATE and WHERE") {
+    seedParamValue(new BsonInt32(-1))
+    assertEquals(connection.createStatement().executeUpdate("DELETE FROM prepared_document_param WHERE data = -1"), 1)
+    seedParamValue(new BsonInt32(1))
+    assertEquals(connection.createStatement().executeUpdate("DELETE FROM prepared_document_param WHERE data = -1"), 0)
+    connection.createStatement().executeUpdate("UPDATE prepared_document_param SET data = -7 WHERE name = 'n1'")
+    assertEquals(storedData().asNumber().intValue(), -7)
+  }
 }
 
 case class ParamHolder(m: Map[String, Any])
