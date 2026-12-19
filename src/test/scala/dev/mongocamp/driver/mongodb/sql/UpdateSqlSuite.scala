@@ -381,10 +381,50 @@ class UpdateSqlSuite extends FunSuite {
     assertRejected("UPDATE universityGrades g SET label = 'x' WHERE 'a' || 'b' = g.label", "only supported on the right side")
   }
 
+  test("update unescapes a doubled quote in SET and WHERE") {
+    TestDatabase.provider.dao("universityGrades").updateOne(Map("studentId" -> 1), Map("$set" -> Map("x\"y" -> 1))).result()
+    runUpdate("UPDATE universityGrades SET \"x\"\"y\" = 2 WHERE \"x\"\"y\" = 1")
+    assertEquals(storedStudent(1).getInt64("x\"y").getValue, 2L)
+    assert(!storedStudent(1).containsKey("x\"\"y"))
+  }
+
   test("update with a JOIN, FROM, LIMIT or ORDER BY is rejected") {
     assertRejected("UPDATE universityGrades g JOIN other o ON g.id = o.id SET g.label = 'x'", "JOIN")
     assertRejected("UPDATE universityGrades SET label = 'x' FROM other WHERE studentId = 1", "FROM")
     assertRejected("UPDATE universityGrades SET label = 'x' WHERE studentId = 1 LIMIT 1", "LIMIT")
     assertRejected("UPDATE universityGrades SET label = 'x' WHERE studentId = 1 ORDER BY classId", "ORDER BY")
+  }
+
+  test("update resolves a quoted alias with a doubled quote") {
+    val dao = TestDatabase.provider.dao("update_doubled_quote")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("a" -> 0, "k" -> 1)).result()
+    try {
+      runUpdate("UPDATE update_doubled_quote \"q\"\"r\" SET \"q\"\"r\".a = 1 WHERE \"q\"\"r\".a = 0")
+      assertEquals(dao.find().result().toBsonDocument.getInt64("a").getValue, 1L)
+    }
+    finally dao.drop().result()
+  }
+
+  test("delete unescapes a doubled quote in WHERE") {
+    val dao = TestDatabase.provider.dao("delete_doubled_quote")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1)).result()
+    try {
+      val deleted = runUpdate("DELETE FROM delete_doubled_quote WHERE \"x\"\"y\" = 1")
+      assertEquals(deleted.getInt64("deletedCount").getValue, 1L)
+    }
+    finally dao.drop().result()
+  }
+
+  test("update stores a double-quoted value as text") {
+    val collection = TestDatabase.provider.collection("universityGrades")
+    def stored(): org.bson.BsonValue = collection.find(org.mongodb.scala.model.Filters.equal("studentId", 1)).resultList().head.toBsonDocument.get("label")
+    runUpdate("UPDATE universityGrades SET label = \"abc\" WHERE studentId = 1")
+    assertEquals(stored().asString().getValue, "abc")
+    runUpdate("UPDATE universityGrades SET label = \"123\" WHERE studentId = 1")
+    assertEquals(stored().asString().getValue, "123")
+    runUpdate("UPDATE universityGrades SET label = \"true\" WHERE studentId = 1")
+    assertEquals(stored().asString().getValue, "true")
   }
 }

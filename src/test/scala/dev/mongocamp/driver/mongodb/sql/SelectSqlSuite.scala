@@ -989,6 +989,18 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(rows("select \"people\".* from \"people\" where id = 1").head.keys.toList.sorted, personFields.sorted)
   }
 
+  test("a doubled quote in a quoted column is one quote") {
+    val dao = TestDatabase.provider.dao("select_doubled_quote")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1L)).result()
+    try {
+      val result = rows("select \"x\"\"y\" from select_doubled_quote where \"x\"\"y\" = 1")
+      assertEquals(result.size, 1)
+      assertEquals(result.head.getLong("x\"y").toLong, 1L)
+    }
+    finally dao.drop().result()
+  }
+
   test("a quoted alias is the alias") {
     assertEquals(rows("select a.name from people \"a\" where a.id = 1").head.getString("name"), "Bowen Leon")
   }
@@ -997,6 +1009,135 @@ class SelectSqlSuite extends BasePersonSuite {
     withOrders {
       assertEquals(rows("select \"people\".name from \"people\" join t11_orders o on \"people\".id = o.pid where \"people\".id = 1").head.getString("name"), "Bowen Leon")
       assertEquals(rows("select p.name from people p join \"t11_orders\" o on p.id = o.pid where p.id = 1").head.getString("name"), "Bowen Leon")
+    }
+  }
+
+  private def withDoubledQuoteCollection[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao("select_doubled_quote")
+    dao.drop().result()
+    dao.insertMany(
+      List(
+        org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1L, "name" -> "n1", "a" -> 1L),
+        org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1L, "name" -> "n2", "a" -> 2L)
+      )
+    ).result()
+    try body
+    finally dao.drop().result()
+  }
+
+  test("a quoted alias with a doubled quote is the qualifier") {
+    withDoubledQuoteCollection {
+      val result = rows("select \"q\"\"r\".a from select_doubled_quote \"q\"\"r\" where \"q\"\"r\".a = 1")
+      assertEquals(result.size, 1)
+      assertEquals(result.head.getLong("a").toLong, 1L)
+    }
+  }
+
+  test("a join alias with a doubled quote is the qualifier") {
+    withOrders {
+      val result = rows("select \"j\"\"k\".note from people p join t11_orders \"j\"\"k\" on p.id = \"j\"\"k\".pid where p.id = 1")
+      assertEquals(result.size, 1)
+      assertEquals(result.head.getString("note"), "first")
+    }
+  }
+
+  test("a join on a quoted collection with a doubled quote finds the rows") {
+    val dao = TestDatabase.provider.dao("j\"k")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("pid" -> 1, "note" -> "quoted")).result()
+    try {
+      val result = rows("select p.name, \"j\"\"k\".note from people p join \"j\"\"k\" on p.id = \"j\"\"k\".pid where p.id = 1")
+      assertEquals(result.size, 1)
+      assertEquals(result.head.getString("note"), "quoted")
+    }
+    finally dao.drop().result()
+  }
+
+  test("the label of a quoted column is the unquoted name with an alias and with GROUP BY") {
+    withDoubledQuoteCollection {
+      val aliased = rows("select \"x\"\"y\", \"name\" from select_doubled_quote a where a.a = 1")
+      assertEquals(aliased.head.keys.toList.sorted, List("name", "x\"y"))
+      assertEquals(aliased.head.getString("name"), "n1")
+      val grouped = rows("select \"x\"\"y\", count(*) as c from select_doubled_quote group by \"x\"\"y\"")
+      assertEquals(grouped.size, 1)
+      assert(grouped.head.keys.toList.contains("x\"y"), grouped.head.keys.toString)
+      assertEquals(grouped.head.getLong("x\"y").toLong, 1L)
+      val groupedAlias = rows("select \"x\"\"y\", count(*) as c from select_doubled_quote a group by \"x\"\"y\"")
+      assert(groupedAlias.head.keys.toList.contains("x\"y"), groupedAlias.head.keys.toString)
+    }
+  }
+
+  test("a quoted AS label is the unquoted label") {
+    withDoubledQuoteCollection {
+      val result = rows("select name as \"n\"\"m\" from select_doubled_quote where a = 1")
+      assertEquals(result.head.getString("n\"m"), "n1")
+    }
+  }
+
+  test("a double-quoted value on the right side is the unquoted text") {
+    withDoubledQuoteCollection {
+      assertEquals(rows("select * from select_doubled_quote where name = \"n1\"").size, 1)
+      val dao = TestDatabase.provider.dao("select_doubled_quote")
+      dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("name" -> "x\"y")).result()
+      assertEquals(rows("select * from select_doubled_quote where name = \"x\"\"y\"").size, 1)
+    }
+  }
+
+  test("a double-quoted value is compared as text, not converted to a number") {
+    val dao = TestDatabase.provider.dao("select_quoted_value")
+    dao.drop().result()
+    dao.insertMany(
+      List(
+        org.mongodb.scala.bson.collection.immutable.Document("code" -> "123"),
+        org.mongodb.scala.bson.collection.immutable.Document("code" -> 123L)
+      )
+    ).result()
+    try {
+      val quoted = rows("select * from select_quoted_value where code = \"123\"")
+      assertEquals(quoted.size, 1)
+      assert(quoted.head.toBsonDocument.get("code").isString)
+      val bare = rows("select * from select_quoted_value where code = 123")
+      assertEquals(bare.size, 1)
+      assert(bare.head.toBsonDocument.get("code").isInt64)
+    }
+    finally dao.drop().result()
+  }
+
+  test("a dot inside a quoted table name separates database and collection") {
+    assertEquals(MongoSqlQueryHolder("SELECT * FROM \"db.t\"").getCollection, "db:t")
+    assertEquals(MongoSqlQueryHolder("SELECT * FROM `db.t`").getCollection, "db:t")
+    assertEquals(MongoSqlQueryHolder("SELECT * FROM db.t").getCollection, "db:t")
+  }
+
+  test("the table name and the schema-qualified table name are qualifiers of an unaliased base table") {
+    val expected = rows("select name from people where id = 1").head.getString("name")
+    assertEquals(rows("select people.name from `mongocamp-unit-test`.people where id = 1").head.getString("name"), expected)
+    assertEquals(rows("select `mongocamp-unit-test`.people.name from `mongocamp-unit-test`.people where id = 1").head.getString("name"), expected)
+    assertEquals(rows("select name from `mongocamp-unit-test`.people where `mongocamp-unit-test`.people.id = 1").size, 1)
+    assertEquals(rows("select name from `mongocamp-unit-test`.people where people.id = 1").size, 1)
+  }
+
+  test("the schema-qualified table name is a qualifier in a JOIN ON") {
+    withOrders {
+      val result = rows(
+        "select people.name, o.total from `mongocamp-unit-test`.people join t11_orders o on `mongocamp-unit-test`.people.id = o.pid where `mongocamp-unit-test`.people.id = 1"
+      )
+      assertEquals(result.size, 1)
+      assertEquals(result.head.getString("name"), rows("select name from people where id = 1").head.getString("name"))
+    }
+  }
+
+  test("an output label starting with a dollar sign is rejected") {
+    val error = intercept[InvalidStatementException](MongoSqlQueryHolder("select name as \"$x\" from people"))
+    assert(error.getMessage.contains("an output label must not start with $"), error.getMessage)
+  }
+
+  test("ORDER BY and HAVING find a quoted alias") {
+    withDoubledQuoteCollection {
+      val ordered = rows("select name as \"n\"\"m\" from select_doubled_quote order by \"n\"\"m\" desc")
+      assertEquals(ordered.map(_.getString("n\"m")), List("n2", "n1"))
+      assertEquals(rows("select name, count(*) as \"c\"\"d\" from select_doubled_quote group by name having \"c\"\"d\" >= 1").size, 2)
+      assertEquals(rows("select name, count(*) as \"c\"\"d\" from select_doubled_quote group by name having \"c\"\"d\" > 1").size, 0)
     }
   }
 }

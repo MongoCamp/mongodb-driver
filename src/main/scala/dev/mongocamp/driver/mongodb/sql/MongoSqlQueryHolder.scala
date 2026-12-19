@@ -190,7 +190,8 @@ class MongoSqlQueryHolder {
   }
 
   def getCollection: String = {
-    Option(sqlTable).map(_.getFullyQualifiedName.replace(".", CollectionSeparator).replace("'", "").replace("\"", "").replace("`", "")).orNull
+    // every part is unquoted like a column name ("x""y" is x"y); the parts are joined with the collection separator
+    Option(sqlTable).map(t => splitName(t.getFullyQualifiedName).map(part => unquoteName(part.trim).replace("'", "")).mkString(CollectionSeparator)).orNull
   }
 
   def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] =
@@ -265,8 +266,8 @@ class MongoSqlQueryHolder {
           )
 
       case SQLCommandType.DropIndex =>
-        val collectionName = sqlTable.getSchemaName
-        val indexName      = sqlTable.getName
+        val collectionName = unquoteName(sqlTable.getSchemaName.trim)
+        val indexName      = unquoteName(sqlTable.getName.trim)
         // without a statement timeout the index drop waits at most one minute on the server
         val dropped =
           if (maxTime.isDefined) collection(collectionName).dropIndex(indexName)
@@ -399,8 +400,10 @@ class MongoSqlQueryHolder {
           case _                   => t.getStringValue
         }
       case e: net.sf.jsqlparser.schema.Column =>
-        val name = e.getColumnName
-        Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
+        val raw  = e.getColumnName
+        val name = unquoteName(raw)
+        // a quoted value stays text, only a bare word is converted to a number or boolean
+        if (name != raw) name else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
       case e: SignedExpression =>
         val inner = convertValue(e.getExpression)
         e.getSign match {
@@ -651,7 +654,11 @@ class MongoSqlQueryHolder {
             sI match {
               case se: SelectItem[Expression] =>
                 val expressionName = se.getExpression.toString
-                val keyFromSelect  = Option(se.getAlias).map(_.getName).getOrElse(expressionName)
+                Option(se.getAlias).map(a => unquoteName(a.getName)).filter(_.startsWith("$")).foreach {
+                  _ => throw new InvalidStatementException("an output label must not start with $")
+                }
+                val keyFromSelect =
+                  Option(se.getAlias).map(a => unquoteName(a.getName)).getOrElse(if (se.getExpression.isInstanceOf[Column]) unquoteParts(expressionName) else expressionName)
                 if (keyFromSelect != "*" && !keyFromSelect.endsWith(".*")) {
                   keysFromSelect += keyFromSelect
                 }
@@ -663,7 +670,12 @@ class MongoSqlQueryHolder {
         )
         val aliasList = ArrayBuffer[String]()
         sqlCommandType = SQLCommandType.Select
-        def convertFromItemToTable(fromItem: FromItem): Table = {
+        def convertFromItemToTable(fromItem: FromItem): Table = fromItem match {
+          // keep the parsed table: new Table(String) re-quotes `a`.`b` wrongly; the fully qualified name has no alias
+          case t: Table => t
+          case other    => convertOtherFromItem(other)
+        }
+        def convertOtherFromItem(fromItem: FromItem): Table = {
           val tableName = Option(fromItem.getAlias)
             .map(
               a => fromItem.toString.replace(a.toString, "")
@@ -692,6 +704,11 @@ class MongoSqlQueryHolder {
         val matchedJoinStatements                  = ArrayBuffer[Expression]()
         val joinNames                              = ArrayBuffer[String]()
         val baseTableName                          = unquoteName(sqlTable.getName.trim)
+        // the parts of the qualified name of an unaliased base table (`db.people`): the full name is a qualifier like the table name
+        val baseFullParts = if (baseAliased) List.empty[String] else splitName(sqlTable.getFullyQualifiedName).map(unquoteName)
+        def stripBaseSchema(parts: List[String]): List[String] =
+          if (baseFullParts.size > 1 && parts.size > baseFullParts.size && parts.zip(baseFullParts).forall(p => p._1.equalsIgnoreCase(p._2))) baseTableName :: parts.drop(baseFullParts.size)
+          else parts
         // table names that have an alias are no qualifiers any more
         val aliasedTableNames = ArrayBuffer[String]()
         if (baseAliased) aliasedTableNames += baseTableName
@@ -706,7 +723,7 @@ class MongoSqlQueryHolder {
         // - a table name used after it got an alias is an error
         def resolveColumn(name: String, tables: Seq[String]): (String, Boolean) = {
           // every part is unquoted ("people".name, "address"."city"); only the first part is compared with a table or alias
-          val parts     = splitName(name).map(unquoteName)
+          val parts     = stripBaseSchema(splitName(name).map(unquoteName))
           val dot       = parts.size > 1
           val qualifier = if (dot) parts.head else ""
           val rest      = parts.tail.mkString(".")
@@ -750,7 +767,12 @@ class MongoSqlQueryHolder {
               val joinName             = lookupMap("as").toString
               val earlierTables        = alias.toList ++ joinNames
               joinNames += joinName
-              val joinCollectionPrefix = s"$joinName."
+              // the field of a column qualified by a table (quotes removed, qualifier matched ignoring case): "j""k".pid is pid for the table j"k
+              def fieldOf(c: Column, table: String): Option[String] = {
+                val text = stripBaseSchema(splitName(c.getFullyQualifiedName).map(unquoteName)).mkString(".")
+                if (text.length > table.length + 1 && text.regionMatches(true, 0, table + ".", 0, table.length + 1)) Some(text.substring(table.length + 1))
+                else None
+              }
 
               if (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) {
                 join.getOnExpressions.asScala.foreach(
@@ -759,7 +781,7 @@ class MongoSqlQueryHolder {
                     aliasList += joinName
                     // one side is a column of the joined table, the other a qualified column of an earlier table
                     val (joinSide, otherSide) = List(equalsTo.getLeftExpression, equalsTo.getRightExpression).partition {
-                      case c: Column => c.toString.regionMatches(true, 0, joinCollectionPrefix, 0, joinCollectionPrefix.length)
+                      case c: Column => fieldOf(c, joinName).isDefined
                       case _         => false
                     }
                     val localField = otherSide match {
@@ -767,9 +789,9 @@ class MongoSqlQueryHolder {
                       case _               => None
                     }
                     (joinSide, localField) match {
-                      case (List(foreign), Some(local)) =>
+                      case (List(foreign: Column), Some(local)) =>
                         lookupMap += "localField"   -> local
-                        lookupMap += "foreignField" -> foreign.toString.substring(joinCollectionPrefix.length)
+                        lookupMap += "foreignField" -> fieldOf(foreign, joinName).getOrElse("")
                       case _ =>
                         throw new IllegalArgumentException("join on expression must contain collection and lookup collection")
                     }
@@ -779,10 +801,7 @@ class MongoSqlQueryHolder {
               else {
                 // comma join: every `a.x = b.y` of the WHERE clause (AND only) that compares a column of the joined table with a qualified
                 // column of an earlier table is a condition of this lookup, in either order; it is not part of the $match
-                def qualifiedBy(c: Column, table: String): Boolean = {
-                  val text = c.toString
-                  text.length > table.length + 1 && text.regionMatches(true, 0, table + ".", 0, table.length + 1)
-                }
+                def qualifiedBy(c: Column, table: String): Boolean = fieldOf(c, table).isDefined
                 val conditions = findEqualStatements(plainSelect.getWhere).toList.flatMap {
                   stmt =>
                     (stmt.getLeftExpression, stmt.getRightExpression) match {
@@ -799,7 +818,7 @@ class MongoSqlQueryHolder {
                   case ((_, local, _), i) => s"localVariable$i" -> ("$" + resolveColumn(local.toString, earlierTables)._1)
                 }.toMap
                 val matches = conditions.zipWithIndex.map {
-                  case ((_, _, foreign), i) => Map("$eq" -> List("$$localVariable" + i, "$" + foreign.toString.substring(joinCollectionPrefix.length)))
+                  case ((_, _, foreign), i) => Map("$eq" -> List("$$localVariable" + i, "$" + fieldOf(foreign, joinName).getOrElse("")))
                 }
                 // without a condition the comma join is a cross join
                 lookupMap += "pipeline" -> (if (matches.isEmpty) List.empty else List(Map("$match" -> Map("$expr" -> Map("$and" -> matches)))))
@@ -825,7 +844,7 @@ class MongoSqlQueryHolder {
         val hasAllColumns = selectItems.exists(
           i => isAllColumns(i)
         )
-        val qualifiers = (alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
+        val qualifiers = ((if (baseFullParts.size > 1) List(baseFullParts.mkString(".")) else List.empty[String]) ++ alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
         def isStar(se: SelectItem[?]): Boolean = isAllColumns(se)
         // `distinct(name)` selects the column name
         def unwrap(expression: Expression): Expression =
@@ -849,8 +868,8 @@ class MongoSqlQueryHolder {
           throw new IllegalArgumentException("* cannot be combined with GROUP BY, DISTINCT or aggregate functions")
         }
         def labelOf(expression: Expression): String =
-          if (expression.isInstanceOf[Column]) selectLabel(expression.toString, qualifiers) else expression.toString
-        def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(_.getName).getOrElse(labelOf(itemExpression(se)))
+          if (expression.isInstanceOf[Column]) selectLabel(unquoteParts(expression.toString), qualifiers) else expression.toString
+        def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(a => unquoteName(a.getName)).getOrElse(labelOf(itemExpression(se)))
         // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
         def expandTable(qualifier: String): Any = {
           val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(unquoteName(qualifier)))
@@ -903,10 +922,11 @@ class MongoSqlQueryHolder {
           }
         // ORDER BY and HAVING: a select alias names its item (the output column wins over a source column of the same name)
         val selectAliases: Map[String, Expression] =
-          selectItems.toList.flatMap(se => Option(se.getAlias).map(a => a.getName.toLowerCase -> itemExpression(se))).toMap
+          selectItems.toList.flatMap(se => Option(se.getAlias).map(a => unquoteName(a.getName).toLowerCase -> itemExpression(se))).toMap
         def aliasTarget(expression: Expression): Expression =
           unwrap(expression) match {
-            case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(c.toString.toLowerCase, c)
+            // the parser splits a dot inside quotes ("p.q" is the qualified column p.q), so a column with a dot is never an alias
+            case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(unquoteName(c.toString).toLowerCase, c)
             case other                                  => other
           }
         // the aggregate functions of a HAVING condition
@@ -1309,8 +1329,15 @@ class MongoSqlQueryHolder {
   // a dotted name without the quotes of its parts
   private def unquoteParts(name: String): String = splitName(name).map(unquoteName).mkString(".")
 
+  // a doubled quote inside the quotes stands for one quote: "x""y" is x"y, `x``y` is x`y
   private def unquoteName(part: String): String =
-    if (part.length >= 2 && ((part.head == '"' && part.last == '"') || (part.head == '`' && part.last == '`') || (part.head == '[' && part.last == ']'))) part.substring(1, part.length - 1)
+    if (part.length >= 2) {
+      val inner = part.substring(1, part.length - 1)
+      if (part.head == '"' && part.last == '"') inner.replace("\"\"", "\"")
+      else if (part.head == '`' && part.last == '`') inner.replace("``", "`")
+      else if (part.head == '[' && part.last == ']') inner
+      else part
+    }
     else part
 
   // the field path of a column in the UPDATE: quotes are removed, the qualifier (the alias, or the table name without an alias) is dropped,

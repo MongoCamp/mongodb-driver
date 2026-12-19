@@ -305,4 +305,53 @@ class InsertSqlSuite extends BasePersonSuite {
     val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (\"label\") VALUES (1)")
     assertEquals(docs.head.keySet.asScala.toList, List("_id", "label"))
   }
+
+  test("insert unescapes a doubled quote in a quoted column") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (\"x\"\"y\", \"a\"\"b\".c) VALUES (1, 2)")
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "x\"y", "a\"b"))
+    assertEquals(docs.head.getInt64("x\"y").getValue, 1L)
+    assertEquals(docs.head.getDocument("a\"b").getInt64("c").getValue, 2L)
+  }
+
+  test("insert unescapes a doubled backtick in a column") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (`x``y`) VALUES (1)")
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "x`y"))
+  }
+
+  test("insert rejects an empty quoted column") {
+    assertRejected("INSERT INTO insert_nested (\"\") VALUES (1)", "not a valid field path")
+  }
+
+  test("insert and select address a table name with a doubled quote alike") {
+    val dao = TestDatabase.provider.dao("x\"y")
+    dao.drop().resultList()
+    try {
+      val holder = MongoSqlQueryHolder("INSERT INTO \"x\"\"y\" (a) VALUES (1)")
+      assertEquals(holder.getCollection, "x\"y")
+      holder.run(TestDatabase.provider).resultList()
+      assertEquals(dao.find().resultList().size, 1)
+      assertEquals(MongoSqlQueryHolder("SELECT * FROM \"x\"\"y\"").run(TestDatabase.provider).resultList().size, 1)
+      assertEquals(MongoSqlQueryHolder("DELETE FROM \"x\"\"y\" WHERE a = 1").run(TestDatabase.provider).resultList().head.getLong("deletedCount").toInt, 1)
+    }
+    finally dao.drop().resultList()
+  }
+
+  test("a schema prefix and a quoted table keep the collection separator") {
+    assertEquals(MongoSqlQueryHolder("INSERT INTO db.t (a) VALUES (1)").getCollection, "db:t")
+    assertEquals(MongoSqlQueryHolder("INSERT INTO \"t2\" (a) VALUES (1)").getCollection, "t2")
+  }
+
+  test("a double-quoted value in VALUES stays text") {
+    assertEquals(storedValue("insert_quoted_value", "INSERT INTO insert_quoted_value (v) VALUES (\"abc\")"), "abc")
+    assertEquals(storedValue("insert_quoted_value", "INSERT INTO insert_quoted_value (v) VALUES (\"123\")"), "123")
+    assertEquals(storedValue("insert_quoted_value", "INSERT INTO insert_quoted_value (v) VALUES (\"true\")"), "true")
+    TestDatabase.provider.dao("insert_quoted_value").drop().resultList()
+  }
+
+  test("a dot inside a quoted table name separates database and collection") {
+    assertEquals(MongoSqlQueryHolder("INSERT INTO \"db.t\" (a) VALUES (1)").getCollection, "db:t")
+    assertEquals(MongoSqlQueryHolder("INSERT INTO `db.t` (a) VALUES (1)").getCollection, "db:t")
+    assertEquals(MongoSqlQueryHolder("SELECT * FROM \"db.t\"").getCollection, "db:t")
+    assertEquals(MongoSqlQueryHolder("SELECT * FROM `db.t`").getCollection, "db:t")
+  }
 }
