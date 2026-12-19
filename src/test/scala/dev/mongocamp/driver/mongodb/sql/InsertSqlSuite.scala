@@ -193,4 +193,116 @@ class InsertSqlSuite extends BasePersonSuite {
     val keys = dao.find().resultList().map(_.toBsonDocument.keySet.asScala.toList)
     assertEquals(keys.toList, List(List("_id", "name", "data")))
   }
+
+  private def insertAndRead(table: String, sql: String): List[org.mongodb.scala.bson.BsonDocument] = {
+    val dao = TestDatabase.provider.dao(table)
+    dao.drop().resultList()
+    MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList()
+    dao.find().resultList().map(_.toBsonDocument).toList
+  }
+
+  test("insert resolves a dotted column to a nested field") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (address.city, name) VALUES ('x', 'n')")
+    assertEquals(docs.size, 1)
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "address", "name"))
+    assertEquals(docs.head.getDocument("address").getString("city").getValue, "x")
+    assertEquals(docs.head.getString("name").getValue, "n")
+    assert(!docs.head.containsKey("city"))
+  }
+
+  test("insert merges columns with a shared prefix and nests deeper paths") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (address.city, address.zip, a.b.c) VALUES ('x', '1', 'v')")
+    assertEquals(docs.head.getDocument("address").keySet.asScala.toList, List("city", "zip"))
+    assertEquals(docs.head.getDocument("a").getDocument("b").getString("c").getValue, "v")
+  }
+
+  test("insert drops the table qualifier and the alias of a column") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (insert_nested.a, b) VALUES (1, 2)")
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "a", "b"))
+    val aliased = insertAndRead("insert_nested", "INSERT INTO insert_nested AS x (x.a, b) VALUES (1, 2)")
+    assertEquals(aliased.head.keySet.asScala.toList, List("_id", "a", "b"))
+    val aliasedWithoutAs = insertAndRead("insert_nested", "INSERT INTO insert_nested x (x.a, b) VALUES (1, 2)")
+    assertEquals(aliasedWithoutAs.head.keySet.asScala.toList, List("_id", "a", "b"))
+  }
+
+  test("insert removes the quotes of the parts of a column") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (\"address\".\"city\") VALUES ('x')")
+    assertEquals(docs.head.getDocument("address").getString("city").getValue, "x")
+  }
+
+  test("insert on a table named like the first part needs the part twice") {
+    val docs = insertAndRead("address", "INSERT INTO address (address.address.city) VALUES ('x')")
+    assertEquals(docs.head.getDocument("address").getString("city").getValue, "x")
+  }
+
+  test("insert with multiple rows and nested columns") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (address.city, name) VALUES ('x', 'n1'), ('y', 'n2')")
+    assertEquals(docs.size, 2)
+    assertEquals(docs.map(_.getDocument("address").getString("city").getValue).sorted, List("x", "y"))
+    docs.foreach(d => assertEquals(d.keySet.asScala.toList, List("_id", "address", "name")))
+  }
+
+  test("insert keeps the column order with nested columns") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (z, a.y, a.b, m) VALUES (1, 2, 3, 4)")
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "z", "a", "m"))
+    assertEquals(docs.head.getDocument("a").keySet.asScala.toList, List("y", "b"))
+  }
+
+  test("insert stores a quoted index as a field") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (items.\"0\".name) VALUES ('n')")
+    assertEquals(docs.head.getDocument("items").getDocument("0").getString("name").getValue, "n")
+  }
+
+  test("insert rejects duplicate columns after resolving the path") {
+    assertRejected("INSERT INTO insert_nested (a, insert_nested.a) VALUES (1, 2)", "more than once")
+    assertRejected("INSERT INTO insert_nested (\"a\", a) VALUES (1, 2)", "more than once")
+  }
+
+  test("insert rejects overlapping columns in both orders") {
+    assertRejected("INSERT INTO insert_nested (address, address.city) VALUES (1, 2)", "overlapping")
+    assertRejected("INSERT INTO insert_nested (address.city, address) VALUES (1, 2)", "overlapping")
+  }
+
+  test("insert rejects a part that is empty or starts with a dollar") {
+    assertRejected("INSERT INTO insert_nested (a.$b) VALUES (1)", "not a valid field path")
+    assertRejected("INSERT INTO insert_nested (a.\"\") VALUES (1)", "not a valid field path")
+  }
+
+  test("insert with NULL at a nested path stores NULL") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (a.b) VALUES (NULL)")
+    assertEquals(docs.head.getDocument("a").get("b"), new org.bson.BsonNull())
+  }
+
+  test("insert with CONCAT at a nested path stores the text") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (a.b) VALUES ('x' || 'y')")
+    assertEquals(docs.head.getDocument("a").getString("b").getValue, "xy")
+  }
+
+  test("insert accepts columns that only share a text prefix") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (address, addressLine) VALUES (1, 2)")
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "address", "addressLine"))
+    val nested = insertAndRead("insert_nested", "INSERT INTO insert_nested (a.b, a.bc) VALUES (1, 2)")
+    assertEquals(nested.head.getDocument("a").keySet.asScala.toList, List("b", "bc"))
+  }
+
+  test("insert rejects the table name after an alias") {
+    assertRejected("INSERT INTO insert_nested x (insert_nested.a) VALUES (1)", "unknown table or alias")
+  }
+
+  test("insert treats a schema prefix as a nested path") {
+    // the schema makes the collection db:insert_nested, the column db.insert_nested.a is the path db > insert_nested > a
+    val dao = TestDatabase.provider.dao("db:insert_nested")
+    dao.drop().resultList()
+    MongoSqlQueryHolder("INSERT INTO db.insert_nested (db.insert_nested.a) VALUES (1)").run(TestDatabase.provider).resultList()
+    val docs = dao.find().resultList().map(_.toBsonDocument).toList
+    assertEquals(docs.size, 1)
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "db"))
+    assertEquals(docs.head.getDocument("db").getDocument("insert_nested").getInt64("a").getValue, 1L)
+    dao.drop().resultList()
+  }
+
+  test("insert stores a quoted column without dots as the unquoted field") {
+    val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (\"label\") VALUES (1)")
+    assertEquals(docs.head.keySet.asScala.toList, List("_id", "label"))
+  }
 }

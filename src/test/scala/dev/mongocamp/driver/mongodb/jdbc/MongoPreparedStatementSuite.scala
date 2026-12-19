@@ -1191,9 +1191,64 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
         columns.indices.foreach(i => st.setString(i + 1, s"v$r$i"))
         st.addBatch()
     }
-    st.executeBatch()
+    assertEquals(st.executeBatch().toList, List(1, 1))
     val keys = provider.dao(documentParamCollection).find().resultList().map(_.toBsonDocument.keySet.asScala.toList.filterNot(_ == "_id"))
     assertEquals(keys.toList, List(columns, columns))
+  }
+
+  test("INSERT with a nested column and placeholders stores an embedded document") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (address.city, name) VALUES (?, ?)")
+    st.setString(1, "x")
+    st.setString(2, "n")
+    assertEquals(st.executeUpdate(), 1)
+    val doc = provider.dao(documentParamCollection).find().resultList().head.toBsonDocument
+    assertEquals(doc.keySet.asScala.toList, List("_id", "address", "name"))
+    assertEquals(doc.getDocument("address").getString("city").getValue, "x")
+  }
+
+  test("INSERT batch with a nested column stores an embedded document per row") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (address.city, name) VALUES (?, ?)")
+    List("x", "y").foreach {
+      city =>
+        st.setString(1, city)
+        st.setString(2, "n")
+        st.addBatch()
+    }
+    assertEquals(st.executeBatch().toList, List(1, 1))
+    val docs = provider.dao(documentParamCollection).find().resultList().map(_.toBsonDocument).toList
+    assertEquals(docs.map(_.getDocument("address").getString("city").getValue).sorted, List("x", "y"))
+    docs.foreach(d => assertEquals(d.keySet.asScala.toList, List("_id", "address", "name")))
+  }
+
+  test("INSERT with a Map and with a Document parameter at a nested column stores an embedded document") {
+    List[(String, Any)]("Map" -> Map("lat" -> 1, "sub" -> Map("b" -> "x")), "Document" -> Document("lat" -> 1, "sub" -> Document("b" -> "x"))).foreach {
+      case (label, value) =>
+        cleanDocumentParam()
+        val st = connection.prepareStatement("INSERT INTO prepared_document_param (address.geo, name) VALUES (?, ?)")
+        st.setObject(1, value)
+        st.setString(2, "n")
+        assertEquals(st.executeUpdate(), 1, label)
+        val doc = provider.dao(documentParamCollection).find().resultList().head.toBsonDocument
+        assertEquals(doc.keySet.asScala.toList, List("_id", "address", "name"), label)
+        assertEquals(doc.getDocument("address").keySet.asScala.toList, List("geo"), label)
+        val geo = doc.getDocument("address").getDocument("geo")
+        assertEquals(geo.keySet.asScala.toList, List("lat", "sub"), label)
+        assert(geo.get("lat").isInt32, label)
+        assertEquals(geo.getDocument("sub").getString("b").getValue, "x", label)
+        assertEquals(doc.getString("name").getValue, "n", label)
+    }
+  }
+
+  test("INSERT with a Map parameter at address and a column address.city is rejected as overlapping") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (address, address.city) VALUES (?, ?)")
+    st.setObject(1, Map("city" -> "x"))
+    st.setString(2, "y")
+    val error = intercept[SQLException](st.executeUpdate())
+    assert(error.getMessage.contains("overlapping"), error.getMessage)
+    assertEquals(provider.dao(documentParamCollection).count().result(), 0L)
   }
 
   test("UPDATE SET with a Map and with a Document parameter replaces the field with an embedded document") {

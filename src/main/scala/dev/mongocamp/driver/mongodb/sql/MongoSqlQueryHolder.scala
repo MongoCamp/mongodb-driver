@@ -1315,7 +1315,9 @@ class MongoSqlQueryHolder {
 
   // the field path of a column in the UPDATE: quotes are removed, the qualifier (the alias, or the table name without an alias) is dropped,
   // any other qualifier is a nested path; a part that is empty or starts with $ is rejected (it would be an operator or a variable)
-  private def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = {
+  private def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = columnPathParts(column).mkString(".")
+
+  private def columnPathParts(column: net.sf.jsqlparser.schema.Column): List[String] = {
     val parts = splitName(column.getFullyQualifiedName).map(unquoteName)
     // like in SELECT: only the first part is compared (ignoring the case), a schema prefix (db.t.col) is a nested path; the table name after an alias is an error
     val path =
@@ -1328,7 +1330,7 @@ class MongoSqlQueryHolder {
     if (path.exists(part => part.isEmpty || part.startsWith("$"))) {
       concatReject(s"the column <${path.mkString(".")}> is not a valid field path")
     }
-    path.mkString(".")
+    path
   }
 
   private def convertInsertStatement(insert: Insert): Unit = {
@@ -1337,12 +1339,21 @@ class MongoSqlQueryHolder {
       case null                                         => throw new InvalidStatementException("INSERT needs a VALUES list")
       case _                                            => throw new InvalidStatementException("INSERT ... SELECT is not supported")
     }
-    val columns: List[String] = Option(insert.getColumns).map(_.asScala).getOrElse(List.empty).map(_.getColumnName).toList
-    if (columns.isEmpty) {
+    updateTableName = Option(insert.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
+    updateTableAlias = Option(insert.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
+    // the field path of a column: like the target of UPDATE SET the table qualifier is dropped, any other qualifier is a nested path (address.city)
+    val paths: List[List[String]] = Option(insert.getColumns).map(_.asScala).getOrElse(List.empty).map(columnPathParts).toList
+    if (paths.isEmpty) {
       throw new IllegalArgumentException("column names must be specified")
     }
-    columns.groupBy(identity).collectFirst { case (name, occurrences) if occurrences.size > 1 => name }.foreach {
-      name => throw new InvalidStatementException(s"INSERT lists the column <$name> more than once")
+    paths.groupBy(identity).collectFirst { case (path, occurrences) if occurrences.size > 1 => path }.foreach {
+      path => throw new InvalidStatementException(s"INSERT lists the column <${path.mkString(".")}> more than once")
+    }
+    paths.zipWithIndex.foreach {
+      case (path, index) =>
+        paths.take(index).find(other => path.startsWith(other) || other.startsWith(path)).foreach {
+          other => throw new InvalidStatementException(s"INSERT sets the field <${path.mkString(".")}> and the overlapping field <${other.mkString(".")}>")
+        }
     }
     // one list of values per row: a parenthesed list is one row, a list of parenthesed lists (`VALUES (..), (..)`) has one row per element, any other list is one row
     def valuesOf(list: java.util.List[?]): List[Expression] = list.asScala.toList.map(_.asInstanceOf[Expression])
@@ -1355,15 +1366,20 @@ class MongoSqlQueryHolder {
     }
     rows.zipWithIndex.foreach {
       case (row, index) =>
-        if (row.size != columns.size) {
-          throw new InvalidStatementException(s"INSERT has ${columns.size} columns but ${row.size} values in row ${index + 1}")
+        if (row.size != paths.size) {
+          throw new InvalidStatementException(s"INSERT has ${paths.size} columns but ${row.size} values in row ${index + 1}")
         }
     }
     val documents = rows.map {
       row =>
         val document = mutable.LinkedHashMap[String, Any]()
-        columns.zip(row).foreach {
-          case (colName, value) => document += colName -> convertStoredValue(value, columnsAllowed = false)
+        paths.zip(row).foreach {
+          case (path, value) =>
+            // a.b.c becomes {a: {b: {c: value}}}; paths with a shared prefix merge into the same sub-document (overlapping paths are rejected above)
+            val parent = path.init.foldLeft(document) {
+              (current, part) => current.getOrElseUpdate(part, mutable.LinkedHashMap[String, Any]()).asInstanceOf[mutable.LinkedHashMap[String, Any]]
+            }
+            parent += path.last -> convertStoredValue(value, columnsAllowed = false)
         }
         Converter.toDocument(document)
     }
