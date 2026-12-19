@@ -1619,7 +1619,8 @@ class MongoSqlQueryHolder {
   // `/` stays); MongoDB 9.0 leaves a key unescaped, which is no valid JSON, we deliberately write valid JSON. Every other type (binary, regex,
   // timestamp, ...) and a nesting deeper than textMaxDepth is an error of the server. The expression is linear in the depth: a level turns an
   // array into [{k: null, v}] and a document into [{k, v}], so one $map calls the next level once.
-  // Never pass a constant: the optimizer of MongoDB 5.0 and newer folds the error branch of a constant input and fails the pipeline.
+  // A constant input is safe: the optimizer of MongoDB 5.0 and newer would fold the error branch of a constant and fail the pipeline, but the $$ROOT part
+  // of failWith keeps it from folding, so it must stay. constantText is only a shortcut.
   // BSON depth budget: one level of nesting needs 14 nested documents and arrays, so textMaxDepth = 8 takes about 120 of the 200 levels that
   // MongoDB allows for a pipeline (the statement around it comes on top). Do not increase it.
   private val textMaxDepth = 8
@@ -1630,14 +1631,12 @@ class MongoSqlQueryHolder {
     (short ++ other).map { case (find, by) => List(find, by) }
   }
 
-  // the text of a constant of the select list in Scala, None for a value that has to be converted by the server
+  // a shortcut: the text of a null, boolean, int or long constant in Scala, None for everything else (a double is converted by the server, its text differs from Java)
   private def constantText(value: Any): Option[Option[String]] = value match {
     case null       => Some(None)
     case b: Boolean => Some(Some(b.toString))
     case i: Int     => Some(Some(i.toString))
     case l: Long    => Some(Some(l.toString))
-    case d: Double if !d.isNaN && !d.isInfinity && d.abs < 1e15 && (d == 0.0 || d.abs >= 1e-4) =>
-      Some(Some(if (d == d.toLong.toDouble) d.toLong.toString else d.toString))
     case _ => None
   }
 
