@@ -394,7 +394,13 @@ class MongoSqlQueryHolder {
       case e: net.sf.jsqlparser.schema.Column =>
         val name = e.getColumnName
         Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
-      case e: SignedExpression => convertValue(e.getExpression)
+      case e: SignedExpression =>
+        val inner = convertValue(e.getExpression)
+        e.getSign match {
+          case '+' => inner
+          case '-' => negate(inner)
+          case other => throw new IllegalArgumentException(s"not supported sign <$other>")
+        }
       case e: ArrayConstructor =>
         if (containsPlaceholder(e)) {
           throw new StructuredParameterException("a document or array parameter is not supported as an element of an array literal, pass the whole array as one parameter")
@@ -405,6 +411,16 @@ class MongoSqlQueryHolder {
       case _ =>
         throw new IllegalArgumentException("not supported value type")
     }
+  }
+
+  // the sign of a number literal (`-5`) is a SignedExpression around the number; a value that is no number keeps its old behaviour (the sign is ignored)
+  private def negate(value: Any): Any = value match {
+    case l: Long                  => -l
+    case i: Int                   => -i
+    case d: Double                => -d
+    case d: java.math.BigDecimal  => d.negate()
+    case d: scala.math.BigDecimal => -d
+    case other                    => other
   }
 
   // a document or array parameter inside an array literal (`[?, 2]`, `[[?], 2]`)
