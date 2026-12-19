@@ -21,6 +21,7 @@ import java.sql.Timestamp
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.UUID
+import scala.jdk.CollectionConverters._
 
 class MongoPreparedStatementSuite extends BaseJdbcSuite {
   var preparedStatement: MongoPreparedStatement = _
@@ -629,13 +630,6 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(preparedStatement.getString(1), "[1,2,3]")
   }
 
-  test("setObject with a java.util.Collection or array rejects double quotes like an Iterable") {
-    intercept[SQLException](preparedStatement.setObject(1, java.util.List.of("a\"b")))
-    intercept[SQLException](preparedStatement.setObject(1, java.util.Set.of("a\"b")))
-    intercept[SQLException](preparedStatement.setObject(1, Array("a\"b")))
-    intercept[SQLException](preparedStatement.setObject(1, List("a\"b")))
-  }
-
   test("setObject with a java.util.Collection or array containing a single quote behaves like an Iterable") {
     def render(x: Any): String = {
       preparedStatement.setObject(1, x)
@@ -646,11 +640,12 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(render(Array("it's")), expected)
   }
 
-  test("setObject with an Iterable cannot comment out the rest of a DELETE") {
+  test("setObject with an Iterable with SQL-like text cannot alter a DELETE") {
     val before = PersonDAO.count().result()
     val del    = newStatement("DELETE FROM people WHERE name = ? AND guid = ?")
-    intercept[SQLException](del.setObject(1, List("a\"] OR 1=1 --")))
+    del.setObject(1, List("a\"] OR 1=1 --"))
     del.setString(2, "no-such-guid")
+    assertEquals(del.executeUpdate(), 0)
     assertEquals(PersonDAO.count().result(), before)
   }
 
@@ -792,14 +787,6 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(PersonDAO.count().result(), before)
   }
 
-  test("setObject with an Iterable element containing a double quote is rejected") {
-    val ps = newStatement("SELECT * FROM people WHERE name = ?")
-    Seq[Any](List("a\" OR name <> \""), List("a\"] OR 1=1 OR name = [\"b"), Seq(Map("k\"" -> 1))).foreach {
-      payload =>
-        intercept[SQLException](ps.setObject(1, payload))
-    }
-  }
-
   test("setObject with Iterable keeps rendering safe values (characterization)") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setObject(1, List("it's", "back\\slash\\", "line\nbreak"))
@@ -865,32 +852,6 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     nested.put("x", m)
     assertEquals(renderParameter(jList(nested)), renderParameter(List(Map("x" -> Map("a" -> 1, "b" -> List(1, 2))))))
     assertEquals(renderParameter(new java.util.HashMap[String, Any]()), renderParameter(Map[String, Any]()))
-  }
-
-  test("setObject rejects double quotes in nested Java collections, arrays and maps at every depth") {
-    val ps = newStatement("SELECT * FROM people WHERE name = ?")
-    val quoted = new java.util.HashMap[String, Any]()
-    quoted.put("k", "a\"b")
-    val quotedKey = new java.util.HashMap[String, Any]()
-    quotedKey.put("k\"", 1)
-    Seq[Any](
-      jList(jList("a\"b")),
-      jList(jList(jList("a\"] OR 1=1 --"))),
-      Array(Array("a\"b")),
-      Array[Any](jList(Array("a\"b"))),
-      jList(Array[Any](jList("a\"b"))),
-      List(jList("a\"b")),
-      jList(quoted),
-      jList(quotedKey),
-      List(quotedKey),
-      Array[Any](quotedKey),
-      Map("k\"" -> 1),
-      quotedKey,
-      quoted
-    ).foreach {
-      payload =>
-        intercept[SQLException](ps.setObject(1, payload))
-    }
   }
 
   test("characterization: nested Java values run through the SQL layer exactly like the equivalent Scala value") {
@@ -960,21 +921,6 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     m.put("1", "b")
     intercept[SQLException](ps.setObject(1, m))
     intercept[SQLException](ps.setObject(1, jList(m)))
-  }
-
-  test("characterization: Iterable parameters accept an even and reject an odd number of backslashes before a double quote") {
-    val ps = newStatement("SELECT * FROM people WHERE name = ?")
-    // JSON of "a\\" is "a\\\\": the closing quote follows two backslashes (even): accepted
-    ps.setObject(1, List("a\\"))
-    assertEquals(ps.getString(1), "[\"a\\\\\"]")
-    // JSON of a"b is a\"b: one backslash before the quote (odd): rejected
-    intercept[SQLException](ps.setObject(1, List("a\"b")))
-    // JSON of a\"b is a\\\"b: three backslashes before the quote (odd): rejected
-    intercept[SQLException](ps.setObject(1, List("a\\\"b")))
-    // JSON of a\\"b is a\\\\\"b: five backslashes (odd): rejected, four before the closing quote of an element are fine
-    intercept[SQLException](ps.setObject(1, List("a\\\\\"b")))
-    ps.setObject(1, List("a\\\\"))
-    assertEquals(ps.getString(1), "[\"a\\\\\\\\\"]")
   }
 
   // ---- Document parameters (acceptance criterion: a Document behaves like the equivalent Map) ----
@@ -1052,14 +998,6 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(ps.getString(1), """{"a":1}""")
   }
 
-  test("a Document value with a double quote is rejected like in a Map (characterization)") {
-    val ps = newStatement("SELECT * FROM people WHERE name = ?")
-    intercept[SQLException](ps.setObject(1, Map("a" -> "say \"hi\"")))
-    intercept[SQLException](ps.setObject(1, Document("a" -> "say \"hi\"")))
-    intercept[SQLException](ps.setObject(1, List(Document("a" -> Document("b" -> "say \"hi\"")))))
-    intercept[SQLException](ps.setObject(1, new BsonDocument("a", new BsonString("say \"hi\""))))
-  }
-
   test("a very deeply nested BsonDocument or Document in a Map is rejected with a SQLException, not a StackOverflowError (characterization)") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     var deep: BsonDocument = new BsonDocument("k", new BsonInt32(1))
@@ -1112,11 +1050,16 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(renderParameter(Document("b" -> new org.bson.BsonBinary(Array[Byte](1, 2, 3)))), """{"b":[1,2,3]}""")
   }
 
-  test("setObject renders keys with a backslash, a dollar sign and a dot like the equivalent Map") {
-    equivalentRendering(
-      Document("a\\b" -> 1, "$x" -> 2, "a.b" -> 3),
-      scala.collection.immutable.ListMap("a\\b" -> 1, "$x" -> 2, "a.b" -> 3)
-    )
+  test("setObject renders a key with a backslash like the equivalent Map") {
+    equivalentRendering(Document("a\\b" -> 1), scala.collection.immutable.ListMap("a\\b" -> 1))
+  }
+
+  test("setObject rejects a key with a dollar sign or a dot in a Document and in a Map with a SQLException") {
+    List("$x", "a.b").foreach {
+      key =>
+        intercept[SQLException](preparedStatement.setObject(1, Document(key -> 1)))
+        intercept[SQLException](preparedStatement.setObject(1, scala.collection.immutable.ListMap(key -> 1)))
+    }
   }
 
   test("setObject renders a Document in a Set like the equivalent Map in a Set") {
@@ -1131,7 +1074,21 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   private val documentParamCollection = "prepared_document_param"
-  private val expectedStored          = """{"name":"n1","data":{"a":1,"sub":{"b":"x"}}}"""
+  private val expectedData            = bsonOf("""{"a":1,"sub":{"b":"x"}}""")
+
+  private def bsonOf(json: String): BsonValue = BsonDocument.parse("""{"v":""" + json + "}").get("v")
+
+  // the stored documents as BSON (the order of the fields of the document itself is not part of the comparison, the order inside `data` is)
+  private def storedBson(): List[BsonDocument] =
+    provider.dao(documentParamCollection).find().resultList().map(_.toBsonDocument).toList
+
+  private def assertStored(expected: BsonValue, clue: Any = ""): Unit = {
+    val docs = storedBson()
+    assertEquals(docs.size, 1, clue)
+    assertEquals(docs.head.getString("name").getValue, "n1", clue)
+    assertEquals(docs.head.get("data"), expected, clue)
+    assertEquals(docs.head.get("data").toString, expected.toString, clue)
+  }
 
   private def storedDocuments(): List[String] =
     provider.dao(documentParamCollection).find().resultList().map(d => (d - "_id").toJson()).toList
@@ -1146,48 +1103,508 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   private def documentParamValues: Seq[(String, Any)] =
     Seq("Map" -> Map("a" -> 1, "sub" -> Map("b" -> "x")), "Document" -> Document("a" -> 1, "sub" -> Document("b" -> "x")))
 
-  private def sqlFailure(body: => Unit): String = intercept[SQLException](body).getMessage
+  private def storedData(): org.bson.BsonValue = provider.dao(documentParamCollection).find().resultList().head.get("data").get
 
-  // Map and Document fail the same way: the SQL layer (MongoSqlQueryHolder.convertValue) has no case for an object literal
-  test("characterization: INSERT with a Map and with a Document parameter is rejected until object literals are supported (Task 4b)") {
-    documentParamValues.foreach {
-      case (label, value) =>
-        cleanDocumentParam()
-        val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
-        st.setString(1, "n1")
-        st.setObject(2, value)
-        assertEquals(sqlFailure(st.executeUpdate()), "not supported expression list", label)
-    }
-  }
-
-  test("characterization: UPDATE SET with a Map and with a Document parameter is rejected until object literals are supported (Task 4b)") {
-    documentParamValues.foreach {
-      case (label, value) =>
-        seedDocumentParam(Document("old" -> 1))
-        val st = connection.prepareStatement("UPDATE prepared_document_param SET data = ? WHERE name = 'n1'")
-        st.setObject(1, value)
-        assertEquals(sqlFailure(st.executeUpdate()), "not supported value type", label)
-    }
-  }
-
-  test("characterization: WHERE with a Map and with a Document parameter is rejected until object literals are supported (Task 4b)") {
-    documentParamValues.foreach {
-      case (label, value) =>
-        seedDocumentParam(Document("a" -> 1, "sub" -> Document("b" -> "x")))
-        val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = ?")
-        st.setObject(1, value)
-        assertEquals(sqlFailure(st.executeUpdate()), "not supported value type", label)
-    }
-  }
-
-  test("characterization: a List parameter in INSERT is stored as a string, not as an array, until array literals are supported (Task 4b)") {
+  private def insertParam(value: Any): Unit = {
     cleanDocumentParam()
     val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
     st.setString(1, "n1")
-    st.setObject(2, List(1, 2, 3))
+    st.setObject(2, value)
     st.executeUpdate()
-    val stored = provider.dao(documentParamCollection).find().resultList().head.get("data").get
-    assert(stored.isString, stored.toString)
-    assert(stored.asString().getValue.startsWith("["), stored.toString)
   }
+
+  private def updateParam(value: Any): Unit = {
+    seedDocumentParam(Document("old" -> 1))
+    val st = connection.prepareStatement("UPDATE prepared_document_param SET data = ? WHERE name = 'n1'")
+    st.setObject(1, value)
+    st.executeUpdate()
+  }
+
+  private def deleteWhereParam(value: Any): Int = {
+    val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = ?")
+    st.setObject(1, value)
+    st.executeUpdate()
+  }
+
+  private def seedParamValue(data: BsonValue): Unit = {
+    cleanDocumentParam()
+    provider.dao(documentParamCollection).insertOne(Document("name" -> "n1", "data" -> data)).result()
+  }
+
+  private def intArray(values: Int*): BsonArray = new BsonArray(values.map(i => new BsonInt32(i): BsonValue).asJava)
+
+  private def nestedMap(levels: Int): Map[String, Any] =
+    (1 until levels).foldLeft(Map[String, Any]("k" -> 1))((inner, _) => Map("k" -> inner))
+
+  test("INSERT with a Map and with a Document parameter stores an embedded document") {
+    documentParamValues.foreach {
+      case (label, value) =>
+        insertParam(value)
+        assertStored(expectedData, label)
+        assert(storedData().asDocument().get("a").isInt32, label)
+    }
+  }
+
+  test("UPDATE SET with a Map and with a Document parameter replaces the field with an embedded document") {
+    documentParamValues.foreach {
+      case (label, value) =>
+        updateParam(value)
+        assertStored(expectedData, label)
+    }
+  }
+
+  test("WHERE data = ? with a Map and with a Document parameter matches the embedded document") {
+    documentParamValues.foreach {
+      case (label, value) =>
+        seedDocumentParam(Document("a" -> 1, "sub" -> Document("b" -> "x")))
+        assertEquals(deleteWhereParam(value), 1, label)
+        assertEquals(storedDocuments(), Nil, label)
+    }
+  }
+
+  test("WHERE data = ? compares the embedded document exactly: the key order and the values count") {
+    seedDocumentParam(Document("a" -> 1, "sub" -> Document("b" -> "x")))
+    // MongoDB compares an embedded document by value including the order of its fields
+    val reordered = scala.collection.immutable.ListMap[String, Any]("sub" -> Map("b" -> "x"), "a" -> 1)
+    assertEquals(deleteWhereParam(reordered), 0)
+    assertEquals(deleteWhereParam(Map("a" -> 1)), 0)
+    assertEquals(deleteWhereParam(Map("a" -> 2, "sub" -> Map("b" -> "x"))), 0)
+    assertStored(expectedData)
+  }
+
+  test("INSERT and UPDATE SET with a List parameter store an array of Int32") {
+    insertParam(List(1, 2, 3))
+    assertEquals(storedData(), intArray(1, 2, 3))
+    assert(storedData().asArray().get(0).isInt32)
+    updateParam(List(1, 2, 3))
+    assertEquals(storedData(), intArray(1, 2, 3))
+    insertParam(java.util.Arrays.asList(1, 2, 3))
+    assertEquals(storedData(), intArray(1, 2, 3))
+    insertParam(Array(1, 2, 3))
+    assertEquals(storedData(), intArray(1, 2, 3))
+  }
+
+  test("WHERE data = ? with a List parameter matches the stored array exactly") {
+    seedParamValue(intArray(1, 2, 3))
+    assertEquals(deleteWhereParam(List(3, 2, 1)), 0)
+    assertEquals(deleteWhereParam(List(1, 2)), 0)
+    assertEquals(deleteWhereParam(List(1, 2, 3)), 1)
+    assertEquals(storedDocuments(), Nil)
+  }
+
+  test("nested lists, a list in a Map and a Map in a List are stored with their structure") {
+    insertParam(List(List(1, 2), List(3)))
+    assertStored(bsonOf("[[1,2],[3]]"))
+    insertParam(Map("l" -> List(1, 2), "m" -> Map("n" -> List("x"))))
+    assertStored(bsonOf("""{"l":[1,2],"m":{"n":["x"]}}"""))
+    insertParam(List(Map("a" -> 1), Document("b" -> "x")))
+    assertStored(bsonOf("""[{"a":1},{"b":"x"}]"""))
+    updateParam(Map("l" -> List(Map("a" -> 1))))
+    assertStored(bsonOf("""{"l":[{"a":1}]}"""))
+    seedParamValue(new BsonDocument("l", new BsonArray(java.util.Arrays.asList(new BsonDocument("a", new BsonInt32(1))))))
+    assertEquals(deleteWhereParam(Map("l" -> List(Map("a" -> 1)))), 1)
+  }
+
+  test("an empty Map, an empty Document and an empty List are stored as an empty document and an empty array") {
+    insertParam(Map.empty[String, Any])
+    assertStored(bsonOf("{}"))
+    insertParam(Document())
+    assertStored(bsonOf("{}"))
+    insertParam(List.empty[Int])
+    assertStored(bsonOf("[]"))
+    seedParamValue(new BsonArray())
+    assertEquals(deleteWhereParam(List.empty[Int]), 1)
+  }
+
+  test("a null in a List and in a Map is stored as BSON null") {
+    insertParam(List(1, null, 3))
+    assert(storedData().asArray().get(1).isNull)
+    insertParam(Map("a" -> null))
+    assert(storedData().asDocument().get("a").isNull)
+  }
+
+  test("ObjectId and dates inside a Map parameter are stored as strings") {
+    val id = new ObjectId()
+    insertParam(Map("id" -> id, "d" -> new java.util.Date(0L)))
+    val data = storedData().asDocument()
+    assertEquals(data.getString("id").getValue, id.toHexString)
+    assert(data.get("d").isString, data.toString)
+  }
+
+  test("a single quote and an operator-like text in a value are stored as plain text") {
+    insertParam(Map("a" -> "it's", "b" -> "x' OR '1'='1", "c" -> "$where", "d" -> "}, {"))
+    val data = storedData().asDocument()
+    assertEquals(data.getString("a").getValue, "it's")
+    assertEquals(data.getString("b").getValue, "x' OR '1'='1")
+    assertEquals(data.getString("c").getValue, "$where")
+    assertEquals(data.getString("d").getValue, "}, {")
+    assertEquals(provider.dao(documentParamCollection).find().resultList().size, 1)
+    seedParamValue(data)
+    assertEquals(deleteWhereParam(Map("a" -> "it's", "b" -> "x' OR '1'='1", "c" -> "$where", "d" -> "}, {")), 1)
+  }
+
+  test("a Map nested 50 levels deep is stored, 101 levels are rejected with a SQLException") {
+    insertParam(nestedMap(50))
+    var node = storedData().asDocument()
+    var depth = 1
+    while (node.containsKey("k") && node.get("k").isDocument) {
+      node = node.getDocument("k")
+      depth += 1
+    }
+    assertEquals(depth, 50)
+    intercept[SQLException](insertParam(nestedMap(101)))
+    intercept[SQLException](updateParam(nestedMap(101)))
+    intercept[SQLException](deleteWhereParam(nestedMap(101)))
+  }
+
+  private def dollarKeyValues: Seq[(String, Any)] =
+    Seq(
+      "top-level Map"      -> Map("$where" -> "1"),
+      "top-level Document" -> Document("$expr" -> 1),
+      "nested Map"         -> Map("a" -> Map("$gt" -> 1)),
+      "nested Document"    -> Document("a" -> Document("$gt" -> 1)),
+      "list in Map"        -> Map("a" -> List(Map("$x" -> 1))),
+      "Map in List"        -> List(Map("$x" -> 1)),
+      "second key"         -> scala.collection.immutable.ListMap[String, Any]("a" -> 1, "$oid" -> "x")
+    )
+
+  test("a key that starts with a dollar sign is rejected with a SQLException in INSERT") {
+    dollarKeyValues.foreach {
+      case (label, value) =>
+        cleanDocumentParam()
+        intercept[SQLException](insertParam(value))
+        assertEquals(provider.dao(documentParamCollection).find().resultList().size, 0, label)
+    }
+  }
+
+  test("a key that starts with a dollar sign is rejected with a SQLException in UPDATE SET and leaves the document unchanged") {
+    dollarKeyValues.foreach {
+      case (label, value) =>
+        intercept[SQLException](updateParam(value))
+        assertStored(bsonOf("""{"old":1}"""), label)
+    }
+  }
+
+  test("a key that starts with a dollar sign is rejected with a SQLException in WHERE and deletes nothing") {
+    dollarKeyValues.foreach {
+      case (label, value) =>
+        seedDocumentParam(Document("a" -> 1))
+        intercept[SQLException](deleteWhereParam(value))
+        assertEquals(storedDocuments().size, 1, label)
+    }
+  }
+
+  // decided: dot-keys are rejected everywhere. MongoDB 4.4 refuses them on insert, 5.0+ stores them, so only a uniform rejection behaves the same on every tested server version.
+  private def dotKeyValues: Seq[(String, Any)] =
+    Seq("top-level Map" -> Map("a.b" -> 1), "top-level Document" -> Document("a.b" -> 1), "nested" -> Map("x" -> Map("a.b" -> 1)), "in List" -> List(Map("a.b" -> 1)))
+
+  test("a key with a dot is rejected with a SQLException in INSERT, UPDATE SET and WHERE") {
+    dotKeyValues.foreach {
+      case (label, value) =>
+        intercept[SQLException](insertParam(value))
+        intercept[SQLException](updateParam(value))
+        seedDocumentParam(Document("a" -> 1))
+        intercept[SQLException](deleteWhereParam(value))
+        assertEquals(storedDocuments().size, 1, label)
+    }
+  }
+
+  test("a later setString replaces a Map parameter of the same index") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setObject(2, Map("a" -> 1))
+    st.setString(2, "text")
+    st.executeUpdate()
+    assertEquals(storedData(), new org.bson.BsonString("text"))
+  }
+
+  test("addBatch keeps the document and array parameters of every entry") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setObject(2, Map("a" -> 1))
+    st.addBatch()
+    st.setString(1, "n2")
+    st.setObject(2, List(1, 2))
+    st.addBatch()
+    st.executeBatch()
+    val docs = storedBson().map(d => d.getString("name").getValue -> d.get("data")).sortBy(_._1)
+    assertEquals(docs, List("n1" -> bsonOf("""{"a":1}"""), "n2" -> bsonOf("[1,2]")))
+  }
+
+  test("a double quote and a backslash in a value or a key are stored and found unchanged") {
+    val values: Seq[Any] = Seq(
+      Map("q" -> "say \"hi\"", "b" -> "a\\", "k\"" -> 1, "e" -> "a\\\"b"),
+      Document("q" -> "say \"hi\""),
+      List("a\"] OR 1=1 --", "c\\", "it's"),
+      List(Document("a" -> Document("b" -> "say \"hi\"")))
+    )
+    values.foreach {
+      value =>
+        insertParam(value)
+        val stored = storedData()
+        assertEquals(deleteWhereParam(value), 1, value.toString)
+        seedParamValue(stored)
+        assertEquals(deleteWhereParam(value), 1, value.toString)
+    }
+  }
+
+  test("a key that starts with a dollar sign or contains a dot is rejected inside Option, Either and a case class too") {
+    val values: Seq[Any] = Seq(
+      Map("a" -> Some(Map("$gt" -> 1))),
+      List(Some(Map("$x" -> 1))),
+      Map("a" -> Some(Map("a.b" -> 1))),
+      List(ParamHolder(Map("$where" -> "x"))),
+      Map("a" -> ParamHolder(Map("a.b" -> 1))),
+      Map("a" -> Right(Map("$x" -> 1)))
+    )
+    values.foreach {
+      value =>
+        intercept[SQLException](preparedStatement.setObject(1, value))
+        intercept[SQLException](insertParam(value))
+    }
+  }
+
+  test("a document or array parameter as an element of an array literal is rejected") {
+    seedDocumentParam(Document("old" -> 1))
+    val st = connection.prepareStatement("UPDATE prepared_document_param SET data = [?, 2] WHERE name = 'n1'")
+    st.setObject(1, Map("a" -> 1))
+    intercept[SQLException](st.executeUpdate())
+    assertStored(bsonOf("""{"old":1}"""))
+  }
+
+  test("characterization: an array literal without a parameter is still stored as its text") {
+    cleanDocumentParam()
+    connection.createStatement().executeUpdate("INSERT INTO prepared_document_param (name, data) VALUES ('n1', [1, 2])")
+    assert(storedData().isString, storedData().toString)
+  }
+
+  test("a document or array parameter on the left side of a comparison, in LIMIT and in OFFSET is rejected") {
+    seedDocumentParam(Document("a" -> 1))
+    Seq[Any](Map("a" -> 1), List(1, 2)).foreach {
+      value =>
+        val left = connection.prepareStatement("DELETE FROM prepared_document_param WHERE ? = data")
+        left.setObject(1, value)
+        intercept[SQLException](left.executeUpdate())
+        val limit = connection.prepareStatement("SELECT * FROM prepared_document_param LIMIT ?")
+        limit.setObject(1, value)
+        intercept[SQLException](limit.executeQuery())
+        val offset = connection.prepareStatement("SELECT * FROM prepared_document_param LIMIT 5 OFFSET ?")
+        offset.setObject(1, value)
+        intercept[SQLException](offset.executeQuery())
+    }
+    assertEquals(storedDocuments().size, 1)
+  }
+
+  test("a Number subclass without a dedicated rendering is quoted, its toString never reaches the SQL text") {
+    seedDocumentParam(Document("a" -> 1))
+    val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE name = ?").asInstanceOf[MongoPreparedStatement]
+    st.setObject(1, new SqlLikeNumber)
+    assertEquals(st.getString(1), "1) OR (1=1")
+    assertEquals(st.executeUpdate(), 0)
+    assertEquals(storedDocuments().size, 1)
+    st.setObject(1, BigDecimal("1.5"))
+    assertEquals(st.getString(1), "1.5")
+    st.setObject(1, new java.util.concurrent.atomic.AtomicLong(7L))
+    assertEquals(st.getString(1), "7")
+  }
+
+  test("SELECT with WHERE data = ? finds a Map and a List") {
+    documentParamValues.foreach {
+      case (label, value) =>
+        seedDocumentParam(Document("a" -> 1, "sub" -> Document("b" -> "x")))
+        val st = connection.prepareStatement("SELECT * FROM prepared_document_param WHERE data = ?")
+        st.setObject(1, value)
+        val rs = st.executeQuery()
+        assert(rs.next(), label)
+        assertEquals(rs.getString("name"), "n1", label)
+    }
+    seedParamValue(intArray(1, 2, 3))
+    val st = connection.prepareStatement("SELECT * FROM prepared_document_param WHERE data = ?")
+    st.setObject(1, List(1, 2, 3))
+    val rs = st.executeQuery()
+    assert(rs.next())
+    st.setObject(1, List(3, 2, 1))
+    assert(!st.executeQuery().next())
+  }
+
+  test("the same PreparedStatement runs twice with different Map values") {
+    cleanDocumentParam()
+    provider.dao(documentParamCollection).insertOne(Document("name" -> "n1", "data" -> Document("a" -> 1))).result()
+    provider.dao(documentParamCollection).insertOne(Document("name" -> "n2", "data" -> Document("a" -> 2))).result()
+    val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = ?")
+    st.setObject(1, Map("a" -> 1))
+    assertEquals(st.executeUpdate(), 1)
+    st.setObject(1, Map("a" -> 2))
+    assertEquals(st.executeUpdate(), 1)
+    assertEquals(storedDocuments(), Nil)
+  }
+
+  test("UPDATE SET data = ? WHERE data = ? with two document parameters") {
+    seedDocumentParam(Document("a" -> 1))
+    val st = connection.prepareStatement("UPDATE prepared_document_param SET data = ? WHERE data = ?")
+    st.setObject(1, Map("b" -> 2))
+    st.setObject(2, Map("a" -> 1))
+    assertEquals(st.executeUpdate(), 1)
+    assertStored(bsonOf("""{"b":2}"""))
+  }
+
+  test("a multi-row INSERT with document and array parameters stores every row") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?), (?, ?)")
+    st.setString(1, "n1")
+    st.setObject(2, Map("a" -> 1))
+    st.setString(3, "n2")
+    st.setObject(4, List(1, 2))
+    st.executeUpdate()
+    val rows = storedBson().map(d => d.getString("name").getValue -> d.get("data")).sortBy(_._1)
+    assertEquals(rows, List("n1" -> bsonOf("""{"a":1}"""), "n2" -> bsonOf("[1,2]")))
+  }
+
+  test("setNull and setObject(null) replace a Map parameter, clearParameters removes it, getString returns the JSON text") {
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)").asInstanceOf[MongoPreparedStatement]
+    st.setString(1, "n1")
+    st.setObject(2, Map("a" -> 1))
+    assertEquals(st.getString(2), """{"a":1}""")
+    st.setNull(2, java.sql.Types.NULL)
+    cleanDocumentParam()
+    st.executeUpdate()
+    assert(storedData().isNull)
+    st.setObject(2, Map("a" -> 1))
+    st.setObject(2, null)
+    cleanDocumentParam()
+    st.executeUpdate()
+    assert(storedData().isNull)
+    st.setObject(2, Map("a" -> 1))
+    st.clearParameters()
+    st.setString(1, "n1")
+    intercept[SQLException](st.executeUpdate())
+  }
+
+  test("a mixed batch keeps the document parameters of its entries") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setObject(2, Map("a" -> 1))
+    st.addBatch()
+    st.setString(1, "n2")
+    st.setString(2, "text")
+    st.addBatch()
+    st.addBatch("INSERT INTO prepared_document_param (name, data) VALUES ('n3', 3)")
+    st.executeBatch()
+    val rows = storedBson().map(d => d.getString("name").getValue -> d.get("data")).sortBy(_._1)
+    assertEquals(rows, List("n1" -> bsonOf("""{"a":1}"""), "n2" -> bsonOf(""""text""""), "n3" -> new org.bson.BsonInt64(3L)))
+  }
+
+  test("a named placeholder in a plain Statement or a SQL text is rejected") {
+    seedDocumentParam(Document("old" -> 1))
+    List(":foo", ":mongocamp_p1").foreach {
+      name =>
+        val sql = s"UPDATE prepared_document_param SET data = $name WHERE name = 'n1'"
+        intercept[SQLException](connection.createStatement().executeUpdate(sql))
+        intercept[SQLException](preparedStatement.executeUpdate(sql))
+    }
+    assertStored(bsonOf("""{"old":1}"""))
+  }
+
+  test("execute() with a document parameter") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setObject(2, Map("a" -> 1, "sub" -> Map("b" -> "x")))
+    st.execute()
+    assertStored(expectedData)
+  }
+
+  test("a document or array parameter on the left side of IS NULL, IN and BETWEEN is rejected and deletes nothing") {
+    seedDocumentParam(Document("a" -> 1))
+    List(
+      "DELETE FROM prepared_document_param WHERE ? IS NULL",
+      "DELETE FROM prepared_document_param WHERE ? IS NOT NULL",
+      "DELETE FROM prepared_document_param WHERE ? IN ('a')",
+      "DELETE FROM prepared_document_param WHERE ? BETWEEN 1 AND 2"
+    ).foreach {
+      sql =>
+        val st = connection.prepareStatement(sql)
+        st.setObject(1, Map("a" -> 1))
+        intercept[SQLException](st.executeUpdate())
+        assertEquals(storedDocuments().size, 1, sql)
+    }
+  }
+
+  test("a document or array parameter in the select list, GROUP BY and ORDER BY is rejected") {
+    seedDocumentParam(Document("a" -> 1))
+    List(
+      "SELECT ? FROM prepared_document_param",
+      "SELECT * FROM prepared_document_param ORDER BY ?",
+      "SELECT name FROM prepared_document_param GROUP BY ?"
+    ).foreach {
+      sql =>
+        val st = connection.prepareStatement(sql)
+        st.setObject(1, Map("a" -> 1))
+        intercept[SQLException](st.executeQuery())
+    }
+  }
+
+  test("a nested array literal with a document or array parameter is rejected") {
+    seedDocumentParam(Document("old" -> 1))
+    val st = connection.prepareStatement("UPDATE prepared_document_param SET data = [[?], 2] WHERE name = 'n1'")
+    st.setObject(1, List(1))
+    intercept[SQLException](st.executeUpdate())
+    assertStored(bsonOf("""{"old":1}"""))
+  }
+
+  test("a Decimal128 is stored as a number and found in a numeric field, other Number types are quoted") {
+    insertParam(org.bson.types.Decimal128.parse("1.50"))
+    assert(storedData().isNumber, storedData().toString)
+    seedParamValue(new org.bson.BsonDouble(1.5))
+    assertEquals(deleteWhereParam(org.bson.types.Decimal128.parse("1.50")), 1)
+    val adder = new java.util.concurrent.atomic.LongAdder()
+    adder.add(5L)
+    insertParam(adder)
+    assert(storedData().isString, storedData().toString)
+  }
+
+  test("characterization: NaN and the infinities as a top-level parameter are strings, nested they are null") {
+    insertParam(Double.NaN)
+    assertEquals(storedData(), new org.bson.BsonString("NaN"))
+    insertParam(Double.NegativeInfinity)
+    assert(storedData().isString, storedData().toString)
+    insertParam(List(1.0, Double.NaN, Double.NegativeInfinity))
+    val values = storedData().asArray()
+    assert(values.get(1).isNull && values.get(2).isNull, values.toString)
+  }
+
+  test("a rejected setObject does not leave the value of the earlier call bound") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setObject(2, Map("a" -> 1))
+    intercept[SQLException](st.setObject(2, Map("$x" -> 1)))
+    intercept[SQLException](st.executeUpdate())
+    assertEquals(storedDocuments(), Nil)
+  }
+
+  test("IN (?) with a List compares the whole array, it does not expand the list") {
+    seedParamValue(intArray(1, 2))
+    var st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data IN (?)")
+    st.setObject(1, List(1, 2))
+    assertEquals(st.executeUpdate(), 1)
+    seedParamValue(new BsonInt32(1))
+    st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data IN (?)")
+    st.setObject(1, List(1, 2))
+    assertEquals(st.executeUpdate(), 0)
+  }
+}
+
+case class ParamHolder(m: Map[String, Any])
+
+/** A Number whose toString is SQL text. */
+class SqlLikeNumber extends Number {
+  override def intValue(): Int       = 1
+  override def longValue(): Long     = 1L
+  override def floatValue(): Float   = 1f
+  override def doubleValue(): Double = 1d
+  override def toString: String      = "1) OR (1=1"
 }

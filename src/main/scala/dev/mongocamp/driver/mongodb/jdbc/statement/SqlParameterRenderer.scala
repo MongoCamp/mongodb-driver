@@ -13,6 +13,12 @@ private[jdbc] object SqlParameterRenderer {
     if (s == null) "NULL" else "'" + s.replace("'", "''") + "'"
   }
 
+  /** Name of the named placeholder of a document or array parameter (1-based index); the value travels as BSON beside the SQL text. */
+  def placeholderName(index: Int): String = s"mongocamp_p$index"
+
+  /** SQL text of the placeholder of a document or array parameter. */
+  def placeholder(index: Int): String = ":" + placeholderName(index)
+
   /** Replaces `?` placeholders (1-based, in order) outside of quoted text, quoted identifiers (`"x"`, backticks) and comments. Missing parameters keep the `?`. */
   def bind(sql: String, params: Map[Int, String]): String = {
     val out   = new mutable.StringBuilder(sql.length + 16)
