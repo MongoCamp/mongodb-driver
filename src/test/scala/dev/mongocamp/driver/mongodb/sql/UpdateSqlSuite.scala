@@ -438,4 +438,23 @@ class UpdateSqlSuite extends FunSuite {
     ).foreach(sql => assertRejected(sql, "in WHERE are not supported"))
     assertEquals(storedStudent(1), before)
   }
+
+  test("update with a schema-qualified column is the column of the table") {
+    val dao = TestDatabase.provider.dao("db:update_schema")
+    dao.drop().resultList()
+    try {
+      dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("x" -> 1, "y" -> 0)).result()
+      val result = MongoSqlQueryHolder("UPDATE db.update_schema SET db.update_schema.y = 5 WHERE DB.Update_Schema.x = 1").run(TestDatabase.provider).resultList().head
+      assertEquals(result.getLong("modifiedCount").toInt, 1)
+      assertEquals(dao.find().result().toBsonDocument.getInt64("y").getValue, 5L)
+    }
+    finally dao.drop().resultList()
+  }
+
+
+  test("update where a literal or a parameter on the left is rejected and changes nothing") {
+    assertRejected("UPDATE universityGrades SET classId = 1 WHERE 1 = studentId", "must be a column")
+    assertRejected("UPDATE universityGrades SET classId = 1 WHERE NULL IS NULL", "must be a column")
+    intercept[Exception](MongoSqlQueryHolder("UPDATE universityGrades SET classId = 1 WHERE ? = studentId"))
+  }
 }
