@@ -488,7 +488,7 @@ class MongoSqlQueryHolder {
     case other                                          => other
   }
 
-  // `path` maps the left-hand side to the document path (the column resolver of a SELECT); UPDATE and DELETE use the plain text
+  // `rawPath` maps the left-hand side to the document path (the column resolver of the statement)
   private def parseWhere(
     ex: Expression,
     queryMap: mutable.Map[String, Any],
@@ -675,7 +675,7 @@ class MongoSqlQueryHolder {
         sqlTable = convertFromItemToTable(plainSelect.getFromItem)
         alias = Option(plainSelect.getFromItem.getAlias).map(
           alias => {
-            val aliasName = alias.getName
+            val aliasName = unquoteName(alias.getName)
             aliasList += aliasName
             aggregatePipeline += Map("$project" -> Map("_id" -> 0, aliasName -> "$$ROOT"))
             aliasName
@@ -684,14 +684,14 @@ class MongoSqlQueryHolder {
         val baseAliased = alias.nonEmpty
         // an unaliased base table of a join is addressed by its table name like an alias
         if (alias.isEmpty && Option(plainSelect.getJoins).exists(!_.isEmpty)) {
-          val tableAlias = sqlTable.getName.trim
+          val tableAlias = unquoteName(sqlTable.getName.trim)
           alias = Some(tableAlias)
           aliasList += tableAlias
           aggregatePipeline += Map("$project" -> Map("_id" -> 0, tableAlias -> "$$ROOT"))
         }
         val matchedJoinStatements                  = ArrayBuffer[Expression]()
         val joinNames                              = ArrayBuffer[String]()
-        val baseTableName                          = sqlTable.getName.trim
+        val baseTableName                          = unquoteName(sqlTable.getName.trim)
         // table names that have an alias are no qualifiers any more
         val aliasedTableNames = ArrayBuffer[String]()
         if (baseAliased) aliasedTableNames += baseTableName
@@ -705,18 +705,22 @@ class MongoSqlQueryHolder {
         // - a dotted name whose prefix is no table or alias is a nested field (`address.city`)
         // - a table name used after it got an alias is an error
         def resolveColumn(name: String, tables: Seq[String]): (String, Boolean) = {
-          val dot       = name.indexOf('.')
-          val qualifier = if (dot > 0) name.substring(0, dot) else ""
+          // every part is unquoted ("people".name, "address"."city"); only the first part is compared with a table or alias
+          val parts     = splitName(name).map(unquoteName)
+          val dot       = parts.size > 1
+          val qualifier = if (dot) parts.head else ""
+          val rest      = parts.tail.mkString(".")
+          val plain     = parts.mkString(".")
           tables.find(_.equalsIgnoreCase(qualifier)) match {
-            case Some(table) => (table + name.substring(dot), true)
+            case Some(table) => (table + "." + rest, true)
             case None =>
-              if (dot > 0 && alias.isEmpty && qualifier.equalsIgnoreCase(baseTableName)) (name.substring(dot + 1), true)
-              else if (dot > 0 && aliasedTableNames.exists(_.equalsIgnoreCase(qualifier))) throw new IllegalArgumentException(s"unknown table or alias $qualifier")
-              else if (alias.isEmpty) (name, false)
-              else if (joinNames.isEmpty) (alias.get + "." + name, false)
+              if (dot && alias.isEmpty && qualifier.equalsIgnoreCase(baseTableName)) (rest, true)
+              else if (dot && aliasedTableNames.exists(_.equalsIgnoreCase(qualifier))) throw new IllegalArgumentException(s"unknown table or alias $qualifier")
+              else if (alias.isEmpty) (plain, false)
+              else if (joinNames.isEmpty) (alias.get + "." + plain, false)
               else {
                 usesMergedRow = true
-                (MergedRowField + "." + name, false)
+                (MergedRowField + "." + plain, false)
               }
           }
         }
@@ -733,14 +737,14 @@ class MongoSqlQueryHolder {
               var lookupMap = Map[String, Any]()
               join.getRightItem.getAlias match {
                 case null =>
-                  lookupMap += "from" -> join.getRightItem.toString
-                  lookupMap += "as"   -> join.getRightItem.toString
+                  lookupMap += "from" -> unquoteParts(join.getRightItem.toString.trim)
+                  lookupMap += "as"   -> unquoteParts(join.getRightItem.toString.trim)
                 case _ =>
-                  lookupMap += "from" -> join.getRightItem.toString.replace(join.getRightItem.getAlias.toString, "")
-                  lookupMap += "as"   -> join.getRightItem.getAlias.getName
+                  lookupMap += "from" -> unquoteParts(join.getRightItem.toString.replace(join.getRightItem.getAlias.toString, "").trim)
+                  lookupMap += "as"   -> unquoteName(join.getRightItem.getAlias.getName)
                   aliasedTableNames += (join.getFromItem match {
-                    case t: Table => t.getName.trim
-                    case _        => lookupMap("from").toString.trim
+                    case t: Table => unquoteName(t.getName.trim)
+                    case _        => unquoteName(lookupMap("from").toString.trim)
                   })
               }
               val joinName             = lookupMap("as").toString
@@ -849,11 +853,11 @@ class MongoSqlQueryHolder {
         def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(_.getName).getOrElse(labelOf(itemExpression(se)))
         // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
         def expandTable(qualifier: String): Any = {
-          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(qualifier))
+          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(unquoteName(qualifier)))
           joined match {
             case Some(name) => "$" + name
             case None =>
-              if (qualifier.equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
+              if (unquoteName(qualifier).equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
               else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
           }
         }
@@ -1302,6 +1306,9 @@ class MongoSqlQueryHolder {
     parts.toList
   }
 
+  // a dotted name without the quotes of its parts
+  private def unquoteParts(name: String): String = splitName(name).map(unquoteName).mkString(".")
+
   private def unquoteName(part: String): String =
     if (part.length >= 2 && ((part.head == '"' && part.last == '"') || (part.head == '`' && part.last == '`') || (part.head == '[' && part.last == ']'))) part.substring(1, part.length - 1)
     else part
@@ -1367,13 +1374,18 @@ class MongoSqlQueryHolder {
   }
 
   private def convertUpdateStatement(update: Update): Unit = {
+    if (update.getStartJoins != null && !update.getStartJoins.isEmpty) throw new InvalidStatementException("UPDATE with a JOIN is not supported")
+    if (update.getJoins != null && !update.getJoins.isEmpty) throw new InvalidStatementException("UPDATE with a JOIN is not supported")
+    if (update.getFromItem != null) throw new InvalidStatementException("UPDATE ... FROM is not supported")
+    if (update.getLimit != null) throw new InvalidStatementException("LIMIT in UPDATE is not supported")
+    if (update.getOrderByElements != null && !update.getOrderByElements.isEmpty) throw new InvalidStatementException("ORDER BY in UPDATE is not supported")
     updateTableName = Option(update.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
     updateTableAlias = Option(update.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
     val filter = Option(update.getWhere)
       .map {
         where =>
           val filterQuery = mutable.Map[String, Any]()
-          parseWhere(where, filterQuery, List.empty)
+          parseWhere(where, filterQuery, List.empty, whereColumnPath)
           filterQuery.toMap
       }
       .getOrElse(Map.empty)
@@ -1433,12 +1445,27 @@ class MongoSqlQueryHolder {
     sqlTable = update.getTable
   }
 
+  // the left side of a comparison in the WHERE of UPDATE and DELETE: a column is resolved like the target of SET, every other expression keeps its text
+  private def whereColumnPath(expression: Expression): String = expression match {
+    case c: net.sf.jsqlparser.schema.Column => updateColumnPath(c)
+    case other                              => other.toString
+  }
+
   private def convertDeleteStatement(delete: Delete): Unit = {
+    if (delete.getJoins != null && !delete.getJoins.isEmpty) throw new InvalidStatementException("DELETE with a JOIN is not supported")
+    if (delete.getUsingFromItemList != null && !delete.getUsingFromItemList.isEmpty) throw new InvalidStatementException("DELETE ... USING is not supported")
+    if (delete.getTables != null && !delete.getTables.isEmpty && !(delete.getTables.size == 1 && delete.getTable != null && delete.getTables.get(0).toString == delete.getTable.toString)) {
+      throw new InvalidStatementException("DELETE of several tables is not supported")
+    }
+    if (delete.getLimit != null) throw new InvalidStatementException("LIMIT in DELETE is not supported")
+    if (delete.getOrderByElements != null && !delete.getOrderByElements.isEmpty) throw new InvalidStatementException("ORDER BY in DELETE is not supported")
+    updateTableName = Option(delete.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
+    updateTableAlias = Option(delete.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
     val filter = Option(delete.getWhere)
       .map {
         where =>
           val filterQuery = mutable.Map[String, Any]()
-          parseWhere(where, filterQuery, List.empty)
+          parseWhere(where, filterQuery, List.empty, whereColumnPath)
           filterQuery.toMap
       }
       .getOrElse(Map.empty)

@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.sql
 
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.model.Grade
 import dev.mongocamp.driver.mongodb.model.Score
 import dev.mongocamp.driver.mongodb.test.TestDatabase
@@ -164,4 +165,70 @@ class DeleteSqlSuite extends munit.FunSuite {
     assert(error.getMessage.contains("is not an aggregate function"), error.getMessage)
   }
 
+  private def gradesDeletedCount(sql: String): Long = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().head.getLong("deletedCount").toLong
+
+  test("delete WHERE resolves the table qualifier") {
+    prepareDatabase()
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades WHERE universityGrades.studentId = 1"), 1L)
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades WHERE UNIVERSITYGRADES.studentId = 2"), 1L)
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades WHERE \"universityGrades\".\"studentId\" = 3"), 1L)
+    assertEquals(GradeDAO.count().result(), 0L)
+  }
+
+  test("delete WHERE resolves the alias and rejects the table name after an alias") {
+    prepareDatabase()
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades g WHERE g.studentId = 1"), 1L)
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades g WHERE G.studentId = 2 AND g.classId IN (4, 5)"), 1L)
+    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder("DELETE FROM universityGrades g WHERE universityGrades.studentId = 3"))
+    assert(error.getMessage.contains("unknown table or alias universityGrades"), error.getMessage)
+    assertEquals(GradeDAO.count().result(), 1L)
+  }
+
+  test("delete WHERE keeps a nested path and resolves quotes") {
+    prepareDatabase()
+    TestDatabase.provider.dao("universityGrades").updateOne(Map("studentId" -> 1), Map("$set" -> Map("address" -> Map("city" -> "Old")))).result()
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades WHERE \"address\".\"city\" = 'Old'"), 1L)
+    TestDatabase.provider.dao("universityGrades").updateOne(Map("studentId" -> 2), Map("$set" -> Map("address" -> Map("city" -> "Old")))).result()
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades WHERE address.city = 'Old'"), 1L)
+  }
+
+  test("delete WHERE rejects an operator in a column") {
+    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder("DELETE FROM universityGrades g WHERE g.$x = 1"))
+    assert(error.getMessage.contains("not a valid field path"), error.getMessage)
+  }
+
+  private def assertDeleteRejected(sql: String, message: String): Unit = {
+    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+    assert(error.getMessage.contains(message), error.getMessage)
+  }
+
+  test("delete WHERE with a quoted table, OR, NOT and the other forms resolves the qualifier") {
+    prepareDatabase()
+    assertEquals(gradesDeletedCount("DELETE FROM \"universityGrades\" WHERE universityGrades.studentId = 1"), 1L)
+    assertEquals(gradesDeletedCount("DELETE FROM universityGrades g WHERE g.studentId = 2 OR g.studentId = 99"), 1L)
+    prepareDatabase()
+    assertEquals(
+      gradesDeletedCount("DELETE FROM universityGrades g WHERE NOT g.studentId = 1 AND g.studentId NOT IN (1) AND g.classId IS NOT NULL AND g.studentId NOT BETWEEN 5 AND 9"),
+      2L
+    )
+    assertDeleteRejected("DELETE FROM universityGrades g WHERE g.studentId = 1 OR universityGrades.studentId = 2", "unknown table or alias universityGrades")
+  }
+
+  test("delete WHERE rejects an empty part and a concatenation on the left side") {
+    assertDeleteRejected("DELETE FROM universityGrades WHERE \"\".studentId = 1", "not a valid field path")
+    assertDeleteRejected("DELETE FROM universityGrades g WHERE 'a' || 'b' = g.label", "only supported on the right side")
+  }
+
+  test("delete WHERE with a schema prefix is a nested path") {
+    prepareDatabase()
+    assertEquals(gradesDeletedCount("DELETE FROM db.universityGrades WHERE db.universityGrades.studentId = 1"), 0L)
+  }
+
+  test("delete with a JOIN, USING, several tables, LIMIT or ORDER BY is rejected") {
+    assertDeleteRejected("DELETE g FROM universityGrades g JOIN other o ON g.id = o.id WHERE g.studentId = 1", "not supported")
+    assertDeleteRejected("DELETE FROM universityGrades USING other WHERE universityGrades.studentId = 1", "not supported")
+    assertDeleteRejected("DELETE universityGrades, other FROM universityGrades, other WHERE universityGrades.id = other.id", "not supported")
+    assertDeleteRejected("DELETE FROM universityGrades WHERE studentId = 1 LIMIT 1", "LIMIT")
+    assertDeleteRejected("DELETE FROM universityGrades WHERE studentId = 1 ORDER BY classId", "ORDER BY")
+  }
 }

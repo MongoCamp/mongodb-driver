@@ -1694,6 +1694,13 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val error = intercept[SQLException](statement.executeUpdate("DELETE FROM jdbc_where_concat WHERE name = 'a' || name"))
     assert(error.getMessage.contains("only supported for literals"), error.getMessage)
   }
+
+  test("a prepared DELETE resolves the table qualifier in WHERE") {
+    preparedStatement.executeUpdate("INSERT INTO table_name (column1, column2) VALUES ('qualifier', 987654);")
+    val del = newStatement("DELETE FROM table_name WHERE table_name.column2 = ?")
+    del.setInt(1, 987654)
+    assertEquals(del.executeUpdate(), 1)
+  }
 }
 
 case class ParamHolder(m: Map[String, Any])
@@ -1705,4 +1712,5 @@ class SqlLikeNumber extends Number {
   override def floatValue(): Float   = 1f
   override def doubleValue(): Double = 1d
   override def toString: String      = "1) OR (1=1"
+
 }

@@ -337,4 +337,54 @@ class UpdateSqlSuite extends FunSuite {
     assertRejected("UPDATE universityGrades SET (address, address.city) = ('a', 'b') WHERE studentId = 1", "overlapping")
   }
 
+  test("update WHERE resolves the table qualifier like SET") {
+    runUpdate("UPDATE universityGrades SET universityGrades.classId = 11 WHERE universityGrades.studentId = 1")
+    assertEquals(storedStudent(1).getInt64("classId").getValue, 11L)
+    runUpdate("UPDATE universityGrades SET classId = 12 WHERE UNIVERSITYGRADES.studentId = 1")
+    assertEquals(storedStudent(1).getInt64("classId").getValue, 12L)
+    runUpdate("UPDATE universityGrades SET classId = 13 WHERE \"universityGrades\".\"studentId\" = 1")
+    assertEquals(storedStudent(1).getInt64("classId").getValue, 13L)
+  }
+
+  test("update WHERE resolves the alias and rejects the table name after an alias") {
+    runUpdate("UPDATE universityGrades g SET g.classId = 21 WHERE g.studentId = 1")
+    assertEquals(storedStudent(1).getInt64("classId").getValue, 21L)
+    runUpdate("UPDATE universityGrades g SET classId = 22 WHERE G.studentId = 1 AND g.classId IN (21, 99) AND g.studentId BETWEEN 0 AND 5 AND g.label IS NULL")
+    assertEquals(storedStudent(1).getInt64("classId").getValue, 22L)
+    assertRejected("UPDATE universityGrades g SET classId = 1 WHERE universityGrades.studentId = 1", "unknown table or alias universityGrades")
+  }
+
+  test("update WHERE keeps a nested path and resolves quotes") {
+    insertAddress()
+    runUpdate("UPDATE universityGrades SET label = 'n' WHERE address.city = 'Old'")
+    assertEquals(storedStudent(1).getString("label").getValue, "n")
+    runUpdate("UPDATE universityGrades SET label = 'q' WHERE \"address\".\"city\" = 'Old'")
+    assertEquals(storedStudent(1).getString("label").getValue, "q")
+    runUpdate("UPDATE universityGrades g SET label = 'r' WHERE g.address.city LIKE 'Ol%'")
+    assertEquals(storedStudent(1).getString("label").getValue, "r")
+  }
+
+  test("update WHERE rejects an operator or an empty segment in a column") {
+    assertRejected("UPDATE universityGrades g SET classId = 1 WHERE g.$x = 1", "not a valid field path")
+    assertRejected("UPDATE universityGrades SET classId = 1 WHERE address.$x = 1", "not a valid field path")
+  }
+
+  test("update WHERE with OR, NOT and the other forms resolves the qualifier") {
+    runUpdate("UPDATE universityGrades g SET label = 'a' WHERE g.studentId = 1 OR g.studentId = 99")
+    assertEquals(storedStudent(1).getString("label").getValue, "a")
+    runUpdate("UPDATE universityGrades g SET label = 'b' WHERE NOT g.studentId = 2 AND g.studentId NOT IN (2, 3) AND g.label IS NOT NULL AND g.studentId NOT BETWEEN 5 AND 9")
+    assertEquals(storedStudent(1).getString("label").getValue, "b")
+    assertRejected("UPDATE universityGrades g SET label = 'x' WHERE g.studentId = 1 OR universityGrades.studentId = 2", "unknown table or alias universityGrades")
+  }
+
+  test("update WHERE with a concatenation on the left side is still rejected") {
+    assertRejected("UPDATE universityGrades g SET label = 'x' WHERE 'a' || 'b' = g.label", "only supported on the right side")
+  }
+
+  test("update with a JOIN, FROM, LIMIT or ORDER BY is rejected") {
+    assertRejected("UPDATE universityGrades g JOIN other o ON g.id = o.id SET g.label = 'x'", "JOIN")
+    assertRejected("UPDATE universityGrades SET label = 'x' FROM other WHERE studentId = 1", "FROM")
+    assertRejected("UPDATE universityGrades SET label = 'x' WHERE studentId = 1 LIMIT 1", "LIMIT")
+    assertRejected("UPDATE universityGrades SET label = 'x' WHERE studentId = 1 ORDER BY classId", "ORDER BY")
+  }
 }
