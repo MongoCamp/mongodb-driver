@@ -8,6 +8,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * Three case classes gained fields (`ChangeObserver`, `MongoConfig`, `MongoSyncOperation`). Recompile all dependents, and add wildcards to fixed-arity pattern matches.
 * The JDBC driver and the SQL layer are stricter and closer to the JDBC specification (see [SQL and JDBC](#sql-and-jdbc)).
 * Relationship caching is opt-in.
+* **Breaking:** MongoDB 4.4 (and older) is no longer supported or tested. 4.0.0 is tested against MongoDB 6.0, 7.0, 8.0, 8.3 and 9.0 (all versions supported by MongoDB plus the major version before the oldest supported one).
 * Dependencies changed, see [Dependency changes](#dependency-changes).
 * Every item under *Breaking changes by area* (except *Deprecations*, which still work), *Connection and statements*, *ResultSet* and *DatabaseMetaData* can change the behaviour of code that worked on 3.3.7. In the two *SQL* sections, items marked **Breaking** change the result of queries that ran without error on 3.3.7; the unmarked SQL items repair queries that failed or returned wrong results on 3.3.7.
 
