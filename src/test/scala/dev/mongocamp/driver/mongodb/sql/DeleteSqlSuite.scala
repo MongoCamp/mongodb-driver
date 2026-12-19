@@ -234,12 +234,30 @@ class DeleteSqlSuite extends munit.FunSuite {
     finally dao.drop().resultList()
   }
 
+  test("delete WHERE with a constant comparison of two literals") {
+    prepareDatabase()
+    val before = GradeDAO.count().result()
+    val none   = MongoSqlQueryHolder("DELETE FROM universityGrades WHERE 2 <> 2").run(TestDatabase.provider).resultList().head
+    assertEquals(none.getLong("deletedCount").toInt, 0)
+    assertEquals(GradeDAO.count().result(), before)
+  }
+
+  test("delete WHERE 1 = 1 deletes every document") {
+    val dao = TestDatabase.provider.dao("db:delete_constant")
+    dao.drop().resultList()
+    try {
+      List(1, 2, 3).foreach(x => dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("x" -> x)).result())
+      val all = MongoSqlQueryHolder("DELETE FROM db.delete_constant WHERE 1 = 1").run(TestDatabase.provider).resultList().head
+      assertEquals(all.getLong("deletedCount").toInt, 3)
+      assertEquals(dao.count().result(), 0L)
+    }
+    finally dao.drop().resultList()
+  }
+
   test("delete WHERE rejects a literal on the left side and deletes nothing") {
     prepareDatabase()
     val before = GradeDAO.count().result()
     List(
-      "DELETE FROM universityGrades WHERE 2 <> 2",
-      "DELETE FROM universityGrades WHERE 1 = 1",
       "DELETE FROM universityGrades WHERE 'a' IS NULL OR studentId = 1",
       "DELETE FROM universityGrades WHERE NULL IS NULL"
     ).foreach(sql => assertDeleteRejected(sql, "the left side of a comparison in WHERE must be a column"))
@@ -275,7 +293,7 @@ class DeleteSqlSuite extends munit.FunSuite {
 
   test("delete where a non-column on the left is rejected") {
     concatCollection()
-    List("1 = 1", "NULL = name", "[1, 2] = name", "(name, other) = ('a', 'x')", "(SELECT 1) = 1").foreach(
+    List("NULL = name", "[1, 2] = name", "(name, other) = ('a', 'x')", "(SELECT 1) = 1").foreach(
       condition => assertInvalid(s"DELETE FROM delete_concat WHERE $condition", "must be a column")
     )
     intercept[Exception](MongoSqlQueryHolder("DELETE FROM delete_concat WHERE ? = 1"))

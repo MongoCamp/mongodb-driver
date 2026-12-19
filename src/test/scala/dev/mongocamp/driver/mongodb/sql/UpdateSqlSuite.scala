@@ -38,6 +38,12 @@ class UpdateSqlSuite extends FunSuite {
     assertEquals(documents.getStringValue("column1"), "hello")
   }
 
+  test("update with a constant false comparison modifies nothing") {
+    val selectResponse = MongoSqlQueryHolder("UPDATE universityGrades SET classId = 47 WHERE 1 = 0").run(TestDatabase.provider).resultList()
+    assertEquals(selectResponse.head.getLong("modifiedCount").toInt, 0)
+    assertEquals(selectResponse.head.getLong("matchedCount").toInt, 0)
+  }
+
   test("update all") {
     val queryConverter = MongoSqlQueryHolder("UPDATE universityGrades SET column1 = 'hello', classId = 47;")
     val selectResponse = queryConverter.run(TestDatabase.provider).resultList()
