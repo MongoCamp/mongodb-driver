@@ -651,11 +651,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     val row = connection.createStatement().executeQuery("select count(*) as cnt from people having count(*) > 1")
     assert(row.next())
     assertEquals(row.getLong("cnt"), 200L)
-    val error = intercept[java.sql.SQLException] {
-      connection.createStatement().executeQuery("select name, count(*) as cnt from people group by name order by lower(name)")
-    }
-    assert(error.getCause.isInstanceOf[IllegalArgumentException], error.getCause)
-    assert(error.getMessage.contains("not an aggregate function"), error.getMessage)
+    val sortedNames = stringRows("select name, count(*) as cnt from people group by name order by lower(name)", "name")
+    assert(sortedNames.nonEmpty)
+    assertEquals(sortedNames.map(_.toLowerCase), sortedNames.map(_.toLowerCase).sorted)
     val having = intercept[java.sql.SQLException] {
       connection.createStatement().executeQuery("select name, count(*) as cnt from people group by name having lower(name) = 'x'")
     }
@@ -713,19 +711,26 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("ORDER BY expressions over group keys or aggregates work with GROUP BY") {
+    val ages = longRows("select age, count(*) as cnt from people group by age order by age + 1 desc", "age", "cnt").map(_.head)
+    assert(ages.size > 1)
+    assertEquals(ages, ages.sorted.reverse)
+    val sums = longRows("select age, sum(age) as s from people group by age order by sum(age) + 1 desc", "age", "s").map(_(1))
+    assert(sums.size > 1)
+    assertEquals(sums, sums.sorted.reverse)
+  }
+
   test("ORDER BY and HAVING expressions that are no group key or aggregate are rejected with GROUP BY") {
     List(
-      "select age, count(*) as cnt from people group by age order by age + 1",
-      "select age, count(*) as cnt from people group by age order by sum(age) + 1",
-      "select age, count(*) as cnt from people group by age order by case when age > 1 then 1 else 2 end",
-      "select age, count(*) as cnt from people group by age having sum(age) + 1 > 3",
-      "select age, count(*) as cnt from people group by age order by name",
-      "select age, count(*) as cnt from people group by age having name = 'x'"
+      ("select age, count(*) as cnt from people group by age order by case when age > 1 then 1 else 2 end", "is not supported in ORDER BY"),
+      ("select age, count(*) as cnt from people group by age having sum(age) + 1 > 3", "is not supported in ORDER BY or HAVING"),
+      ("select age, count(*) as cnt from people group by age order by name", "is not supported in ORDER BY or HAVING"),
+      ("select age, count(*) as cnt from people group by age having name = 'x'", "is not supported in ORDER BY or HAVING"),
+      ("select age, count(*) as cnt from people group by age order by lower(name)", "not in GROUP BY")
     ).foreach {
-      sql =>
+      case (sql, message) =>
         val error = intercept[java.sql.SQLException](connection.createStatement().executeQuery(sql))
-        assert(error.getCause.isInstanceOf[IllegalArgumentException], sql)
-        assert(error.getMessage.contains("is not supported in ORDER BY or HAVING"), error.getMessage)
+        assert(error.getMessage.contains(message), s"$sql: ${error.getMessage}")
     }
   }
 
@@ -871,6 +876,45 @@ class SelectJDBCSuite extends BaseJdbcSuite {
         val e = intercept[java.sql.SQLException](connection.createStatement().executeQuery(sql))
         assert(e.getCause.isInstanceOf[IllegalArgumentException], sql)
     }
+  }
+
+  test("functions and arithmetic of the select list are columns of the ResultSet, by label") {
+    val rs = connection.createStatement().executeQuery("select lower(name) as n, upper(gender) || '!', age + 1 as next, coalesce(stringNumber, 'none') as sn from people where id = 1")
+    val md = rs.getMetaData
+    assertEquals((1 to md.getColumnCount).map(md.getColumnLabel).toList, List("n", "upper(gender) || '!'", "next", "sn"))
+    assertEquals((1 to md.getColumnCount).map(md.getColumnName).toList, List("n", "upper(gender) || '!'", "next", "sn"))
+    assert(rs.next())
+    assertEquals(rs.getString("n"), "bowen leon")
+    assertEquals(rs.getString("upper(gender) || '!'"), "MALE!")
+    assertEquals(rs.getLong("next"), 26L)
+    assertEquals(rs.getString("sn"), "none")
+    assert(!rs.next())
+  }
+
+  test("an expression over aggregates of an empty collection is one row") {
+    TestDatabase.provider.dao("jdbc_empty_calc").drop().result()
+    val m = connection.createStatement().executeQuery("select coalesce(max(age), 0) as m from jdbc_empty_calc")
+    assert(m.next())
+    assertEquals(m.getLong("m"), 0L)
+    assert(!m.next())
+    val c = connection.createStatement().executeQuery("select count(*) * 2 as c, 1 as one from jdbc_empty_calc")
+    assert(c.next())
+    assertEquals(c.getLong("c"), 0L)
+    val t = connection.createStatement().executeQuery("select concat('n=', count(*)) as t from jdbc_empty_calc")
+    assert(t.next())
+    assertEquals(t.getString("t"), "n=0")
+  }
+
+  test("literals and constant functions next to aggregates of an empty collection are one row with values") {
+    TestDatabase.provider.dao("jdbc_empty_literal").drop().result()
+    val one = connection.createStatement().executeQuery("select 1 as one, count(*) as c from jdbc_empty_literal")
+    assert(one.next())
+    assertEquals(one.getLong("one"), 1L)
+    assertEquals(one.getLong("c"), 0L)
+    assert(!one.next())
+    val lower = connection.createStatement().executeQuery("select count(*) as c, lower('X') as l from jdbc_empty_literal")
+    assert(lower.next())
+    assertEquals(lower.getString("l"), "x")
   }
 
 }

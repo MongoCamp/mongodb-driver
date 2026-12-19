@@ -1140,4 +1140,454 @@ class SelectSqlSuite extends BasePersonSuite {
       assertEquals(rows("select name, count(*) as \"c\"\"d\" from select_doubled_quote group by name having \"c\"\"d\" > 1").size, 0)
     }
   }
+
+  // --- functions and arithmetic in the select list ---
+
+  // the value of one expression for the person with this id (id 0 has a stringNumber, id 1 has none)
+  private def calc(expression: String, id: Int = 0): org.bson.BsonValue = {
+    val result = rows(s"select $expression as r from people where id = $id")
+    assertEquals(result.size, 1, expression)
+    result.head("r")
+  }
+
+  private def calcText(expression: String, id: Int = 0): String = calc(expression, id).asString().getValue
+
+  private def calcLong(expression: String, id: Int = 0): Long = calc(expression, id).asNumber().longValue()
+
+
+  // the keys of the first row without the _id that a projection keeps
+  private def labels(sql: String): List[String] = rows(sql).head.keys.toList.filterNot(_ == "_id")
+
+  private def calcDouble(expression: String, id: Int = 0): Double = calc(expression, id).asNumber().doubleValue()
+
+  test("select list: CONCAT and || of columns, literals and numbers") {
+    assertEquals(calcText("concat(name, ' <', email, '>')"), "Cheryl Hoffman <cherylhoffman@melbacor.com>")
+    assertEquals(calcText("name || '-' || gender"), "Cheryl Hoffman-female")
+    assertEquals(calcText("concat(name, age)"), "Cheryl Hoffman25")
+    assertEquals(calcText("concat('a', 1, 2.5)"), "a12.5")
+    // a literal that starts with a dollar sign stays text
+    assertEquals(calcText("concat('$name', name)"), "$nameCheryl Hoffman")
+  }
+
+  test("select list: CONCAT with a NULL or missing argument is NULL") {
+    assert(calc("concat(name, stringNumber)", 1).isNull)
+    assert(calc("name || stringNumber", 1).isNull)
+    assert(calc("concat(name, null)").isNull)
+    assertEquals(calcText("concat(name, stringNumber)"), "Cheryl Hoffman123")
+  }
+
+  test("select list: LOWER and UPPER") {
+    assertEquals(calcText("lower(name)"), "cheryl hoffman")
+    assertEquals(calcText("upper(gender)"), "FEMALE")
+    assertEquals(calcText("upper(stringNumber)"), "123")
+    // NULL in, NULL out (MongoDB would return an empty string)
+    assert(calc("lower(stringNumber)", 1).isNull)
+    assert(calc("upper(stringNumber)", 1).isNull)
+  }
+
+  test("select list: LENGTH and CHAR_LENGTH count characters and are NULL for NULL") {
+    assertEquals(calcLong("length(name)"), 14L)
+    assertEquals(calcLong("char_length(gender)"), 6L)
+    assertEquals(calcLong("length(age)"), 2L)
+    assert(calc("length(stringNumber)", 1).isNull)
+    assert(calc("char_length(stringNumber)", 1).isNull)
+  }
+
+  test("select list: SUBSTRING is 1-based, with and without length") {
+    assertEquals(calcText("substring(name, 1, 6)"), "Cheryl")
+    assertEquals(calcText("substring(name, 8)"), "Hoffman")
+    assertEquals(calcText("substring(name from 8 for 3)"), "Hof")
+    assertEquals(calcText("substring(name from 8)"), "Hoffman")
+    assertEquals(calcText("substring(name, 100)"), "")
+    assertEquals(calcText("substring(name, 1 + 7, 1 + 2)"), "Hof")
+    // standard SQL: the positions start .. start + length - 1, a start below 1 cuts the length
+    assertEquals(calcText("substring(name, 0, 3)"), "Ch")
+    assertEquals(calcText("substring(name, -1, 3)"), "C")
+    assertEquals(calcText("substring(name, -5, 2)"), "")
+    assertEquals(calcText("substring(name, 0)"), "Cheryl Hoffman")
+    assert(calc("substring(stringNumber, 1)", 1).isNull)
+    assert(calc("substring(stringNumber, 1, 2)", 1).isNull)
+  }
+
+  test("select list: TRIM, LTRIM and RTRIM") {
+    assertEquals(calcText("trim('  ab  ')"), "ab")
+    assertEquals(calcText("ltrim('  ab  ')"), "ab  ")
+    assertEquals(calcText("rtrim('  ab  ')"), "  ab")
+    assertEquals(calcText("trim(both 'x' from 'xxaxx')"), "a")
+    assertEquals(calcText("trim(leading 'x' from 'xxaxx')"), "axx")
+    assertEquals(calcText("trim(trailing 'x' from 'xxaxx')"), "xxa")
+    assertEquals(calcText("trim(name)"), "Cheryl Hoffman")
+    assert(calc("trim(stringNumber)", 1).isNull)
+  }
+
+  test("select list: COALESCE and IFNULL take the first value that is not NULL") {
+    assertEquals(calcText("coalesce(stringNumber, 'none')"), "123")
+    assertEquals(calcText("coalesce(stringNumber, 'none')", 1), "none")
+    assertEquals(calcText("coalesce(stringNumber, noSuchField, 'last')", 1), "last")
+    assertEquals(calcText("coalesce(noSuchField, stringNumber, name)", 1), "Bowen Leon")
+    assertEquals(calcText("ifnull(stringNumber, 'n/a')", 1), "n/a")
+    assertEquals(calcText("ifnull(stringNumber, 'n/a')"), "123")
+    assert(calc("coalesce(stringNumber, noSuchField)", 1).isNull)
+    assertEquals(calcText("coalesce(name)"), "Cheryl Hoffman")
+  }
+
+  test("select list: ABS and ROUND") {
+    assertEquals(calcLong("abs(age - 100)"), 75L)
+    assertEquals(calcLong("abs(-age)"), 25L)
+    assertEquals(calcDouble("round(balance / 7, 2)"), 478.43)
+    assertEquals(calcLong("round(balance, -2)"), 3300L)
+    assertEquals(calcLong("round(age)"), 25L)
+    // MongoDB rounds half to even
+    assertEquals(calcDouble("round(2.5)"), 2.0)
+    assertEquals(calcDouble("round(3.5)"), 4.0)
+    assert(calc("abs(noSuchField)").isNull)
+    assert(calc("round(noSuchField, 1)").isNull)
+  }
+
+  test("select list: arithmetic with precedence, parentheses and unary minus") {
+    assertEquals(calcLong("age + 1"), 26L)
+    assertEquals(calcLong("age + 2 * 3"), 31L)
+    assertEquals(calcLong("(age + 2) * 3"), 81L)
+    assertEquals(calcLong("age - 5 - 5"), 15L)
+    assertEquals(calcLong("-age + 10"), -15L)
+    assertEquals(calcLong("- 5 + age"), 20L)
+    assertEquals(calcLong("-(age + 5)"), -30L)
+    assertEquals(calcDouble("balance - age"), 3324.0)
+    assertEquals(calcDouble("age * 1.5"), 37.5)
+    assert(calc("age + noSuchField").isNull)
+  }
+
+  test("select list: the division always gives a double") {
+    assert(calc("age / 5").isDouble)
+    assertEquals(calcDouble("age / 5"), 5.0)
+    assertEquals(calcDouble("age / 2"), 12.5)
+    assertEquals(calcDouble("(age + 5) / (1 + 1)"), 15.0)
+  }
+
+  test("select list: text in arithmetic is rejected") {
+    val e = intercept[InvalidStatementException](MongoSqlQueryHolder("select 'a' + 1 from people"))
+    assert(e.getMessage.contains("needs numbers"), e.getMessage)
+  }
+
+  test("select list: functions inside functions") {
+    assertEquals(calcText("lower(concat(name, '-', gender))"), "cheryl hoffman-female")
+    assertEquals(calcText("upper(substring(name, 1, 3))"), "CHE")
+    assertEquals(calcLong("length(lower(name))"), 14L)
+    assertEquals(calcText("coalesce(lower(stringNumber), upper(gender))", 1), "MALE")
+    assertEquals(calcDouble("round(abs(age - 100) / 7, 1)"), 10.7)
+    assertEquals(calcText("concat(upper(name), ':', length(name) * 2)"), "CHERYL HOFFMAN:28")
+    assert(calc("lower(upper(stringNumber))", 1).isNull)
+  }
+
+  test("select list: the label is the alias or the text of the expression") {
+    assertEquals(labels("select lower(name) from people where id = 0"), List("lower(name)"))
+    assertEquals(labels("select lower(name) as n from people where id = 0"), List("n"))
+    assertEquals(labels("select name || '!' from people where id = 0"), List("name || '!'"))
+    assertEquals(labels("select (age + 1) * 2 from people where id = 0"), List("(age + 1) * 2"))
+    assertEquals(MongoSqlQueryHolder("select lower(name), upper(name) as u, age + 1 from people").getSelectColumns, List("lower(name)", "u", "age + 1"))
+    assertEquals(MongoSqlQueryHolder("select lower(name) as n from people").getKeysFromSelect, List("n"))
+  }
+
+  test("select list: a label with a dot is a flat field, not a nested document") {
+    val qualified = rows("select lower(p.name) from people p where p.id = 0").head
+    assertEquals(qualified.keys.toList.filterNot(_ == "_id"), List("lower(p.name)"))
+    assertEquals(qualified.getString("lower(p.name)"), "cheryl hoffman")
+    val number = rows("select age * 1.5 from people where id = 0").head
+    assertEquals(number.keys.toList.filterNot(_ == "_id"), List("age * 1.5"))
+    val aliased = rows("select lower(name) as \"a.b\" from people where id = 0").head
+    assertEquals(aliased.keys.toList.filterNot(_ == "_id"), List("a.b"))
+    assertEquals(aliased.getString("a.b"), "cheryl hoffman")
+  }
+
+  test("select list: the same expression with two labels, next to plain columns") {
+    val doc = rows("select name, lower(name) as a, lower(name) as b, age + 1 as next from people where id = 0").head
+    assertEquals(doc.keys.toList.filterNot(_ == "_id").sorted, List("a", "b", "name", "next"))
+    assertEquals(doc.getString("a"), "cheryl hoffman")
+    assertEquals(doc.getString("b"), "cheryl hoffman")
+    assertEquals(doc.getString("name"), "Cheryl Hoffman")
+    // an alias that is the name of a source column does not change the other expressions
+    val shadow = rows("select upper(name) as name, lower(name) as l from people where id = 0").head
+    assertEquals(shadow.getString("name"), "CHERYL HOFFMAN")
+    assertEquals(shadow.getString("l"), "cheryl hoffman")
+  }
+
+  test("select list: columns with a table qualifier or alias inside a function") {
+    val aliased = rows("select lower(p.name) as n, upper(p.gender) || '!' as g, p.age + 1 as a from people p where p.id = 0").head
+    assertEquals(aliased.getString("n"), "cheryl hoffman")
+    assertEquals(aliased.getString("g"), "FEMALE!")
+    assertEquals(num(aliased, "a"), 26L)
+    assertEquals(rows("select lower(people.name) as n from people where people.id = 0").head.getString("n"), "cheryl hoffman")
+    assertEquals(rows("select lower(\"p\".\"name\") as n from people \"p\" where p.id = 0").head.getString("n"), "cheryl hoffman")
+  }
+
+  test("select list: ORDER BY the alias of a function or arithmetic expression") {
+    val upper = rows("select upper(name) as u from people order by u").map(_.getString("u"))
+    assertEquals(upper.size, 200)
+    assertEquals(upper, upper.sorted)
+    assertEquals(upper.head, "ADELE MELTON")
+    val longest = rows("select name, length(name) as len from people order by len desc, name limit 3")
+    assertEquals(longest.map(num(_, "len")), longest.map(num(_, "len")).sorted.reverse)
+    assertEquals(num(rows("select age * -1 as neg from people order by neg limit 1").head, "neg"), num(rows("select max(age) as m from people").head, "m") * -1)
+  }
+
+  test("select list: a function does not group the rows and does not make an aggregate query") {
+    assert(MongoSqlQueryHolder("select lower(name) from people").hasFunctionCallInSelect)
+    assert(!MongoSqlQueryHolder("select lower(name) from people").hasAggregateInSelect)
+    assert(!MongoSqlQueryHolder("select age + 1 from people").hasFunctionCallInSelect)
+    assert(MongoSqlQueryHolder("select round(avg(age)) from people").hasFunctionCallInSelect)
+    assert(MongoSqlQueryHolder("select round(avg(age)) from people").hasAggregateInSelect)
+    assertEquals(rows("select lower(name) as n from people").size, 200)
+  }
+
+  test("select list: a function with LIMIT and WHERE") {
+    val result = rows("select lower(name) as n from people where age > 30 and gender = 'male' order by name limit 5")
+    assertEquals(result.size, 5)
+    assert(result.forall(r => r.getString("n") == r.getString("n").toLowerCase))
+  }
+
+  test("select list: functions of a GROUP BY column and of aggregates") {
+    assertEquals(
+      rows("select lower(gender) as g, count(*) as c from people group by gender order by g").map(r => (r.getString("g"), num(r, "c"))),
+      List(("female", 98L), ("male", 102L))
+    )
+    assertEquals(rows("select round(avg(age), 1) as a from people group by gender order by gender").map(_.getDouble("a").toDouble), List(29.3, 30.3))
+    assertEquals(rows("select upper(gender) || '/' || favoriteFruit as k from people group by gender, favoriteFruit").size, 6)
+    assert(rows("select upper(gender) || '/' || favoriteFruit as k from people group by gender, favoriteFruit").map(_.getString("k")).contains("MALE/apple"))
+    assertEquals(rows("select lower(p.gender) as g, count(*) as c from people p group by p.gender order by c desc").head.getString("g"), "male")
+    assertEquals(labels("select lower(gender) from people group by gender order by gender"), List("lower(gender)"))
+    assertEquals(rows("select lower(gender) as g, count(*) as c from people group by gender having g = 'male'").map(_.getString("g")), List("male"))
+    assertEquals(rows("select lower(gender) as g, count(*) * 2 as c2 from people group by gender order by g").map(num(_, "c2")), List(196L, 204L))
+  }
+
+  test("select list: a function of an aggregate query without GROUP BY") {
+    assertEquals(rows("select round(avg(age)) as a from people").head.getDouble("a").toDouble, 30.0)
+    assertEquals(num(rows("select count(*) * 2 as c from people").head, "c"), 400L)
+    val range = rows("select max(age) - min(age) as span, max(age) as hi, min(age) as lo from people").head
+    assertEquals(num(range, "span"), num(range, "hi") - num(range, "lo"))
+    assertEquals(rows("select upper('x') || count(*) as c from people").head.getString("c"), "X200")
+    assertEquals(rows("select round(sum(balance) / count(*), 2) as avgBalance from people").head.getDouble("avgBalance").toDouble, rows("select round(avg(balance), 2) as a from people").head.getDouble("a").toDouble)
+  }
+
+  test("select list: a column that is not in GROUP BY is rejected in a function") {
+    List(
+      "select lower(name), count(*) from people group by gender",
+      "select lower(name), count(*) from people",
+      "select age + 1 from people group by gender",
+      "select round(avg(age) + age) from people group by gender"
+    ).foreach {
+      sql =>
+        val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("which is not in GROUP BY"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("select list: a function that is not in the supported set is rejected with its name") {
+    List("select foo(name) from people", "select foo(gender), count(*) from people group by gender", "select lower(foo(name)) from people").foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("function foo is not supported in the select list"), s"$sql: ${e.getMessage}")
+    }
+    val arity = intercept[InvalidStatementException](MongoSqlQueryHolder("select lower(name, 'x') from people"))
+    assert(arity.getMessage.contains("function lower needs 1 argument"), arity.getMessage)
+  }
+
+  test("select list: DISTINCT with a function is rejected") {
+    val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select distinct lower(gender) from people"))
+    assert(e.getMessage.contains("DISTINCT is not supported with functions or arithmetic"), e.getMessage)
+  }
+
+  test("select list: a function in HAVING that is not selected keeps its rejection") {
+    val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select gender, count(*) as c from people group by gender having lower(gender) = 'male'"))
+    assert(e.getMessage.contains("not an aggregate function"), e.getMessage)
+  }
+
+  test("select list: HAVING on an unaliased selected computed expression") {
+    assertEquals(rows("select lower(gender), count(*) as c from people group by gender having lower(gender) = 'male'").size, 1)
+  }
+
+  test("select list: an expression over aggregates of an empty collection is one row, computed on the empty aggregate") {
+    TestDatabase.provider.dao("select_empty_calc").drop().result()
+    assertEquals(num(rows("select coalesce(max(age), 0) as m from select_empty_calc").head, "m"), 0L)
+    assertEquals(num(rows("select count(*) * 2 as c from select_empty_calc").head, "c"), 0L)
+    assertEquals(rows("select concat('n=', count(*)) as c from select_empty_calc").head.getString("c"), "n=0")
+    assert(rows("select round(avg(age), 1) as a from select_empty_calc").head("a").isNull)
+    assertEquals(rows("select lower(gender) as g, count(*) as c from select_empty_calc group by gender").size, 0)
+  }
+
+  test("select list: literals, modulo and unsupported items of a non-grouped select list") {
+    assertEquals(calcLong("1"), 1L)
+    assertEquals(calcText("'x'"), "x")
+    assert(calc("null").isNull)
+    assertEquals(calcLong("age % 7"), 4L)
+    assertEquals(rows("select 'x' as k from people").size, 200)
+    List(
+      "select cast(age as varchar) from people"   -> "CAST",
+      "select case when age > 1 then 1 else 2 end from people" -> "CASE",
+      "select row_number() over (order by age) from people" -> "window function"
+    ).foreach {
+      case (sql, construct) =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains(construct) && e.getMessage.contains("not supported in the select list"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("select list: ORDER BY a function or arithmetic expression that is not selected") {
+    val byLower = rows("select name from people order by lower(name)").map(_.getString("name"))
+    assertEquals(byLower, byLower.sortBy(_.toLowerCase))
+    assert(!rows("select name from people order by lower(name)").head.keys.toList.exists(_.startsWith("_mongocamp")))
+    assertEquals(rows("select name, age from people order by -age, name").map(num(_, "age")).head, rows("select max(age) as m from people").map(num(_, "m")).head)
+    assertEquals(rows("select age from people order by age + 1 limit 1").map(num(_, "age")), List(rows("select min(age) as m from people").map(num(_, "m")).head))
+    // the same expression, selected with other case, is one computed field
+    assertEquals(rows("select LOWER(name) as n from people order by lower(name)").map(_.getString("n")), byLower.map(_.toLowerCase).sorted)
+    assertEquals(rows("select gender, count(*) as c from people group by gender order by lower(gender)").map(_.getString("gender")), List("female", "male"))
+    val star = rows("select * from people order by lower(name) limit 2")
+    assert(star.forall(d => !d.keys.toList.exists(_.startsWith("_mongocamp"))))
+    List("select name from people order by case when age > 1 then 1 else 2 end", "select name, count(*) from people group by name order by cast(name as varchar)").foreach {
+      sql => intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+    }
+    val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select gender, count(*) from people group by gender order by lower(name)"))
+    assert(e.getMessage.contains("which is not in GROUP BY"), e.getMessage)
+  }
+
+  test("select list: a computed item with ORDER BY a plain column and LIMIT") {
+    val plain    = rows("select name, age from people order by age desc, name limit 5 offset 2").map(_.getString("name"))
+    val computed = rows("select name, age + 1 as next, lower(name) as l from people order by age desc, name limit 5 offset 2")
+    assertEquals(computed.map(_.getString("name")), plain)
+    assertEquals(computed.map(num(_, "next")), computed.map(d => num(d, "next")).sorted.reverse)
+    assertEquals(computed.map(d => d.getString("l")), plain.map(_.toLowerCase))
+  }
+
+  test("select list: a function in WHERE is rejected") {
+    List("select name from people where lower(name) = 'x'", "select name from people where length(name) > 3", "select name from people where trim(name) = 'x'").foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("functions in WHERE are not supported"), e.getMessage)
+    }
+    assertEquals(rows("select name from people where name = concat('Cheryl', ' ', 'Hoffman')").size, 1)
+    assertEquals(rows("select name from people where name like 'Cheryl%' and age in (25, 26)").size, 1)
+  }
+
+  test("select list: SUBSTRING with a negative literal length is rejected, a computed one is empty") {
+    val e = intercept[InvalidStatementException](MongoSqlQueryHolder("select substring(name, 1, -2) from people"))
+    assert(e.getMessage.contains("length that is not negative"), e.getMessage)
+    assertEquals(calcText("substring(name, 1, age - 30)"), "")
+  }
+
+  test("select list: GROUP BY a function is rejected") {
+    val e = intercept[InvalidStatementException](MongoSqlQueryHolder("select lower(city), count(*) from people group by lower(city)"))
+    assert(e.getMessage.contains("expressions in GROUP BY are not supported"), e.getMessage)
+  }
+
+  test("select list: DISTINCT with a parenthesized function is rejected, a parenthesized item has the label of its expression") {
+    intercept[IllegalArgumentException](MongoSqlQueryHolder("select distinct (lower(gender)) from people"))
+    assertEquals(MongoSqlQueryHolder("select (age + 1) from people").getKeysFromSelect, List("age + 1"))
+    assertEquals(MongoSqlQueryHolder("select (age + 1) from people").getSelectColumns, List("age + 1"))
+  }
+
+  test("select list: labels of TRIM and SUBSTRING FROM FOR are the text of the parser") {
+    assertEquals(labels("select trim(name) from people where id = 0"), List("Trim( name )"))
+    assertEquals(labels("select trim(both 'x' from name) from people where id = 0"), List("Trim( BOTH 'x' FROM name )"))
+    assertEquals(labels("select substring(name from 2 for 3) from people where id = 0"), List("substring(name from 2 for 3)"))
+  }
+
+  test("select list: * next to a function is rejected") {
+    intercept[IllegalArgumentException](MongoSqlQueryHolder("select *, lower(name) from people"))
+    intercept[IllegalArgumentException](MongoSqlQueryHolder("select p.*, lower(p.name) from people p"))
+  }
+
+  test("select list: functions over the columns of a join") {
+    withOrders {
+      val explicit = rows("select lower(p.name) as n, o.total * 2 as t from people p join t11_orders o on p.id = o.pid where p.id = 1").head
+      assertEquals(explicit.getString("n"), "bowen leon")
+      assertEquals(num(explicit, "t"), 20L)
+      val comma = rows("select upper(o.note) as n from people p, t11_orders o where p.id = o.pid").head
+      assertEquals(comma.getString("n"), "FIRST")
+      // an unqualified column of a join is read from the merged row
+      assertEquals(rows("select upper(note) as n from people p join t11_orders o on p.id = o.pid").head.getString("n"), "FIRST")
+    }
+  }
+
+  test("select list: Unicode code points count as one character in LENGTH and SUBSTRING") {
+    assertEquals(calcLong("length('a\uD83D\uDE00b')"), 3L)
+    assertEquals(calcText("substring('a\uD83D\uDE00b', 2, 1)"), "\uD83D\uDE00")
+  }
+
+  test("select list: a division by zero raises an exception") {
+    // the server error (MongoCommandException, possibly wrapped) names the division by zero
+    val error = intercept[Exception](rows("select age / 0 as r from people"))
+    val messages = Iterator.iterate[Throwable](error)(_.getCause).takeWhile(_ != null).map(_.getMessage).mkString(" | ")
+    assert(messages.toLowerCase.contains("by zero"), messages)
+    val modulo = intercept[Exception](rows("select age % 0 as r from people"))
+    val moduloMessages = Iterator.iterate[Throwable](modulo)(_.getCause).takeWhile(_ != null).map(_.getMessage).mkString(" | ")
+    assert(moduloMessages.toLowerCase.contains("zero"), moduloMessages)
+  }
+
+  test("select list: CONCAT converts a date, a boolean and an ObjectId to text") {
+    val doc = rows("select _id, isActive, registered, concat(_id) as i, concat(isActive) as b, concat(registered) as d from people where id = 0").head
+    assertEquals(doc.getString("i"), doc("_id").asObjectId().getValue.toHexString)
+    assertEquals(doc.getString("b"), doc("isActive").asBoolean().getValue.toString)
+    val iso = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(java.time.ZoneOffset.UTC)
+    assertEquals(doc.getString("d"), iso.format(java.time.Instant.ofEpochMilli(doc("registered").asDateTime().getValue)))
+  }
+
+  test("select list: items that differ only in the case of a literal or a quoted name are separate fields") {
+    val doc = rows("select concat(name, ' FROM ') as a, concat(name, ' from ') as b from people where id = 0").head
+    assert(doc.getString("a").endsWith(" FROM "), doc.toString)
+    assert(doc.getString("b").endsWith(" from "), doc.toString)
+    val quoted = rows("select lower(\"Name\") as a, lower(\"name\") as b from people where id = 0").head
+    assert(quoted("a").isNull, quoted.toString)
+    assert(!quoted("b").isNull, quoted.toString)
+  }
+
+  test("select list: functions and expressions on the left side of WHERE are rejected") {
+    List(
+      "select name from people where age + 1 = 30",
+      "select name from people where age - 1 = 30",
+      "select name from people where age * 2 = 30",
+      "select name from people where age / 2 = 30",
+      "select name from people where age % 2 = 1",
+      "select name from people where -age = 5",
+      "select name from people where cast(age as varchar) = '5'",
+      "select name from people where case when age > 1 then 1 else 0 end = 1"
+    ).foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("expressions in WHERE are not supported"), s"$sql: ${e.getMessage}")
+    }
+    List("select name from people where lower(name) = 'x'", "select name from people where 'x' = lower(name)").foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("functions in WHERE are not supported"), s"$sql: ${e.getMessage}")
+    }
+    MongoSqlQueryHolder("select name from people where 1 = 1")
+  }
+
+  test("select list: a literal or a position in GROUP BY is rejected") {
+    List("select gender, count(*) from people group by 1", "select count(*) from people group by 'gender'").foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("positions and literals are not supported in GROUP BY"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("select list: an aggregate function in ORDER BY needs grouping") {
+    List("select name from people order by count(*)", "select name from people order by count(*) + 1").foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("an aggregate function in ORDER BY needs GROUP BY or an aggregate select list"), s"$sql: ${e.getMessage}")
+    }
+    assertEquals(rows("select count(*) as c from people order by count(*)").size, 1)
+    assertEquals(rows("select gender, count(*) as c from people group by gender order by count(*) + 1").size, 2)
+  }
+
+  test("select list: literals and constant functions next to aggregates of an empty collection are one row") {
+    TestDatabase.provider.dao("select_empty_literal").drop().result()
+    val one = rows("select 1 as one, count(*) as c from select_empty_literal")
+    assertEquals(one.size, 1)
+    assertEquals(num(one.head, "one"), 1L)
+    assertEquals(num(one.head, "c"), 0L)
+    val lower = rows("select count(*) as c, lower('X') as l from select_empty_literal")
+    assertEquals(lower.size, 1)
+    assertEquals(lower.head.getString("l"), "x")
+  }
 }
