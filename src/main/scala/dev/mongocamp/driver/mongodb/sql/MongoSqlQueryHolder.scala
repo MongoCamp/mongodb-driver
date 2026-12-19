@@ -1059,9 +1059,16 @@ class MongoSqlQueryHolder {
         // ORDER BY that is not selected is computed too (the final $project drops its field); the same expression (by its normalized text) is one field.
         val orderTargets: List[Expression] =
           Option(plainSelect.getOrderByElements).filterNot(_ => singleRow).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))
+        // a signed literal (ORDER BY -1, -(-1), -'x') is a position like ORDER BY 1; checked here, not in isLiteralValue, so SELECT -1 stays a constant column
+        def isSignedNumber(e: Expression): Boolean = e match {
+          case s: SignedExpression =>
+            val inner = unwrapSingle(s.getExpression)
+            isLiteralValue(inner) || isSignedNumber(inner)
+          case _ => false
+        }
         // a position (ORDER BY 1) or a literal (also NULL) sorts by no field: it is rejected instead of ignored (also when the ORDER BY of an aggregate query is not used);
         // the raw element is checked, a label that stands for a literal (SELECT 'x' AS k ... ORDER BY k) is a column
-        Option(plainSelect.getOrderByElements).map(_.asScala.toList).getOrElse(List.empty).map(e => unwrapSingle(e.getExpression)).find(isLiteralValue).foreach {
+        Option(plainSelect.getOrderByElements).map(_.asScala.toList).getOrElse(List.empty).map(e => unwrapSingle(e.getExpression)).find(e => isLiteralValue(e) || isSignedNumber(e)).foreach {
           _ => selectReject("positions and literals are not supported in ORDER BY, order by a column")
         }
         // an aggregate needs a group: without grouping it would sort by a field named like the call
@@ -1275,7 +1282,7 @@ class MongoSqlQueryHolder {
               val label = labelOfItem(se)
               // the same resolved column twice is one column, different columns with the same label are ambiguous
               val source = itemExpression(se) match {
-                case c: Column => columnPath(c).toLowerCase
+                case c: Column => columnPath(c)
                 case other     => expressionKey(other)
               }
               seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
