@@ -167,7 +167,7 @@ object BsonConverter {
       case _: org.bson.types.MinKey     => new org.bson.BsonMinKey()
       case _: org.bson.types.MaxKey     => new org.bson.BsonMaxKey()
       case s: org.bson.types.Symbol     => new org.bson.BsonSymbol(s.getSymbol)
-      case c: org.bson.types.CodeWithScope => new org.bson.BsonJavaScriptWithScope(c.getCode, toBson(c.getScope).asDocument())
+      case c: org.bson.types.CodeWithScope => new org.bson.BsonJavaScriptWithScope(c.getCode, Option(c.getScope).map(scope => toBson(scope).asDocument()).getOrElse(new org.bson.BsonDocument()))
       case c: org.bson.types.Code       => new org.bson.BsonJavaScript(c.getCode)
       case doc: Document            => BsonDocument(doc)
       case e: java.lang.Enum[_]     => BsonString(e.name())
