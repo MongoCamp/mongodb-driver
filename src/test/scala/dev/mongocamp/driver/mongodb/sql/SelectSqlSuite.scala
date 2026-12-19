@@ -11,6 +11,41 @@ class SelectSqlSuite extends BasePersonSuite {
 
   private def likeCount(sql: String): Int = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().size
 
+  test("WHERE with a constant comparison of two literals") {
+    // 1=0 is the schema probe of JDBC tools: no rows
+    assertEquals(likeCount("SELECT * FROM people WHERE 1 = 0"), 0)
+    val all = likeCount("SELECT * FROM people")
+    assertEquals(likeCount("SELECT * FROM people WHERE 1 = 1"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE NOT (1 = 0)"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE 'a' <> 'a'"), 0)
+    assertEquals(likeCount("SELECT * FROM people WHERE 2 > 1.5"), all)
+    // a number and a string are different types and never equal
+    assertEquals(likeCount("SELECT * FROM people WHERE 1 = '1'"), 0)
+    // dynamic query builders
+    val named = likeCount("SELECT * FROM people WHERE name = 'Bowen Leon'")
+    assert(named > 0)
+    // signed numbers and numbers beyond the Long range
+    assertEquals(likeCount("SELECT * FROM people WHERE -1 = -1"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE 0 > -1"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE -2 > -1"), 0)
+    assertEquals(likeCount("SELECT * FROM people WHERE 99999999999999999999 > 1"), all)
+    // strings compare by their UTF-8 bytes
+    assertEquals(likeCount("SELECT * FROM people WHERE 'b' > 'a'"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE 'a' > 'b'"), 0)
+    // U+FFFD is above U+1F600 in UTF-16 but below it in UTF-8 (the order of MongoDB)
+    val emoji = new String(Character.toChars(0x1f600))
+    val bmp   = new String(Character.toChars(0xfffd))
+    assertEquals(likeCount(s"SELECT * FROM people WHERE '$emoji' > '$bmp'"), all)
+    assertEquals(likeCount(s"SELECT * FROM people WHERE '$bmp' > '$emoji'"), 0)
+    // a double beyond the double range is folded (or rejected), never a NumberFormatException
+    // doubles fold from their source text: as doubles both sides of 1e400 > 1e399 would be Infinity
+    assertEquals(likeCount("SELECT * FROM people WHERE 1e400 > 1"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE 1e400 > 1e399"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE -1e400 < 1"), all)
+    assertEquals(likeCount("SELECT * FROM people WHERE 1 = 1 AND name = 'Bowen Leon'"), named)
+    assertEquals(likeCount("SELECT * FROM people WHERE 1 = 0 OR name = 'Bowen Leon'"), named)
+  }
+
   test("LIKE matches with percent wildcard") {
     assertEquals(likeCount("select * from people where name like 'Massey%'"), 1)
   }
@@ -647,6 +682,13 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(values("select p.age, count(*) as cnt from people p group by p.age order by p.age", "age", "cnt"), ascending)
     assertEquals(values("select p.age, count(*) as cnt from people p group by p.age order by p.age desc", "age", "cnt"), ascending.reverse)
     assertEquals(values("select people.age, count(*) as cnt from people group by people.age order by people.age desc", "age", "cnt"), ascending.reverse)
+  }
+
+  test("HAVING with a constant comparison of two literals") {
+    val groups = likeCount("select age, count(*) as cnt from people group by age")
+    assert(groups > 0)
+    assertEquals(likeCount("select age, count(*) as cnt from people group by age having 1 = 0"), 0)
+    assertEquals(likeCount("select age, count(*) as cnt from people group by age having 1 = 1"), groups)
   }
 
   test("HAVING with a qualified or unqualified group key") {
@@ -1559,7 +1601,7 @@ class SelectSqlSuite extends BasePersonSuite {
         assert(e.getMessage.contains("functions in WHERE are not supported"), s"$sql: ${e.getMessage}")
     }
     // a literal on the left side is rejected, it would be a field named like the literal
-    val literal = intercept[InvalidStatementException](MongoSqlQueryHolder("select name from people where 1 = 1"))
+    val literal = intercept[InvalidStatementException](MongoSqlQueryHolder("select name from people where 'x' = name"))
     assert(literal.getMessage.contains("the left side of a comparison in WHERE must be a column"), literal.getMessage)
   }
 
@@ -1594,7 +1636,6 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("WHERE: a literal, NULL, a date or a value on the left side of a comparison is rejected") {
     List(
-      "select name from people where 1 = 1",
       "select name from people where 'x' = name",
       "select name from people where null is null",
       "select name from people where 'a' in ('a', 'b')",

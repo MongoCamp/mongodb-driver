@@ -20,6 +20,13 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(countRows(stmt.executeQuery("select * from people")), 3)
   }
 
+  test("WHERE 1=0 is a schema probe: no row and the metadata of the selected columns") {
+    val rs = connection.createStatement().executeQuery("select name, age from people where 1=0")
+    assertEquals(rs.getMetaData.getColumnCount, 2)
+    assertEquals((1 to 2).map(rs.getMetaData.getColumnLabel).toList, List("name", "age"))
+    assertEquals(countRows(rs), 0)
+  }
+
   test("setMaxRows(0) means unlimited") {
     val stmt = connection.createStatement()
     stmt.setMaxRows(0)
@@ -230,6 +237,29 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     val ps = connection.prepareStatement("select name from people where name = ?")
     ps.setString(1, "a\\'")
     intercept[java.sql.SQLException](ps.executeQuery())
+  }
+
+
+  test("a comparison of two bound parameters is a constant condition") {
+    def count(sql: String, bind: java.sql.PreparedStatement => Unit): Int = {
+      val ps = connection.prepareStatement(sql)
+      bind(ps)
+      val rs = ps.executeQuery()
+      var n  = 0
+      while (rs.next()) n += 1
+      n
+    }
+    val all = {
+      val rs = connection.createStatement().executeQuery("select name, age from people")
+      var n  = 0
+      while (rs.next()) n += 1
+      n
+    }
+    assert(all > 0)
+    val sql = "select name, age from people where ? = ?"
+    assertEquals(count(sql, ps => { ps.setInt(1, 1); ps.setInt(2, 0) }), 0)
+    assertEquals(count(sql, ps => { ps.setInt(1, 1); ps.setInt(2, 1) }), all)
+    assertEquals(count(sql, ps => { ps.setLong(1, -1L); ps.setLong(2, -1L) }), all)
   }
 
 
