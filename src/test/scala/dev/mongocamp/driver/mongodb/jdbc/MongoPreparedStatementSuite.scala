@@ -925,6 +925,12 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   // ---- Document parameters (acceptance criterion: a Document behaves like the equivalent Map) ----
 
+  test("a document parameter in the ON condition of a JOIN is rejected with an SQLException") {
+    val ps = newStatement("SELECT p.name FROM people p JOIN people q ON p.id = ?")
+    ps.setObject(1, Map("a" -> 1))
+    intercept[SQLException](ps.executeQuery())
+  }
+
   test("a date parameter in CONCAT is rejected with an SQLException") {
     val ps = newStatement("INSERT INTO insert_concat_date (v) VALUES (CONCAT('a', ?))")
     ps.setTimestamp(1, new Timestamp(0L))
