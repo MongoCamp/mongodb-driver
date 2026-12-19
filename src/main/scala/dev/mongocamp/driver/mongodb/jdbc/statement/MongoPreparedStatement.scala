@@ -138,7 +138,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
         )
         Vector(Converter.toDocument(emptyDocument.toMap))
       }
-      val emptyAggregate = queryHolder.hasFunctionCallInSelect && !queryHolder.hasGroupingColumns
+      val emptyAggregate = queryHolder.hasAggregateInSelect && !queryHolder.hasGroupingColumns
       val source: RowSource =
         if (streaming) {
           val stream = new ObservableRowSource(observable, _fetchSize, clientWait)
