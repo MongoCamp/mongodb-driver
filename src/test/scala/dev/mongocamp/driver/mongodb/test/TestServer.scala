@@ -31,16 +31,6 @@ object TestServer {
   val jdbcUrl: String =
     s"jdbc:mongodb://$hostAndPort/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000"
 
-  /** Version of the running server as (major, minor), read from buildInfo. */
-  def serverVersion: (Int, Int) = {
-    import dev.mongocamp.driver.mongodb._
-    import org.mongodb.scala.bson.collection.immutable.Document
-    import scala.jdk.CollectionConverters._
-    val buildInfo: Document = TestDatabase.provider.runCommand(Document("buildInfo" -> 1)).result()
-    val parts = buildInfo("versionArray").asArray().getValues.asScala.map(_.asNumber().intValue()).toList
-    (parts.head, parts(1))
-  }
-
   /** Expected server version from MONGODB_VERSION as (major, minor, optional patch). */
   val expectedVersion: Option[(Int, Int, Option[Int])] = env("MONGODB_VERSION").map { value =>
     value.split('.').toList.map(_.takeWhile(_.isDigit)) match {

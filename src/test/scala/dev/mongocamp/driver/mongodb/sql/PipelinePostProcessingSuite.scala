@@ -217,6 +217,8 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
     "$concatArrays", // 3.2
     "$filter",       // 3.2
     "$map",          // 2.6
+    "$reduce",       // 3.4
+    "$replaceAll",   // 4.4
     "$isArray",      // 3.2
     "$toString",     // 4.0
     "$toInt",        // 4.0
@@ -252,6 +254,7 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
 
   private val allowListStatements: List[String] = List(
     "select * from people",
+    "select concat('t:', tags) as t from people",
     "select * from people where id = 1",
     "select * from people p where p.id = 1",
     "select * from people where age is not null",

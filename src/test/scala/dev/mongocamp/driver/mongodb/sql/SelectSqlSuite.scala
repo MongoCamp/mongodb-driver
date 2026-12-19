@@ -4,6 +4,7 @@ import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.GenericObservable
 import java.util.TimeZone
+import scala.jdk.CollectionConverters._
 import org.mongodb.scala.bson.BsonDocument
 import org.mongodb.scala.documentToUntypedDocument
 
@@ -1569,6 +1570,13 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(doc.getString("b"), doc("isActive").asBoolean().getValue.toString)
     val iso = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(java.time.ZoneOffset.UTC)
     assertEquals(doc.getString("d"), iso.format(java.time.Instant.ofEpochMilli(doc("registered").asDateTime().getValue)))
+  }
+
+  test("select list: CONCAT renders an array field as JSON text on every server version") {
+    val doc = rows("select tags, concat('t:', tags) as t from people where id = 0").head
+    val tags = doc("tags").asArray().getValues.asScala.map(_.asString().getValue)
+    assert(tags.nonEmpty)
+    assertEquals(doc.getString("t"), "t:[" + tags.map(tag => "\"" + tag.replace("\\", "\\\\").replace("\"", "\\\"") + "\"").mkString(",") + "]")
   }
 
   test("select list: items that differ only in the case of a literal or a quoted name are separate fields") {
