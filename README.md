@@ -16,7 +16,7 @@ We support all MongoDB Server versions that are currently supported by MongoDB, 
 | 8.0     | October 2024   | October 31, 2029   |
 | 7.0     | August 2023    | August 31, 2027    |
 
-The CI runs the full test suite against each of these versions and additionally against the major version before the oldest supported one, currently MongoDB 6.0 (end of life July 31, 2025). Older versions (4.4 and earlier) are not supported and not tested.
+The CI runs the full test suite against each of these versions and additionally against the major version before the oldest supported one, currently MongoDB 6.0 (end of life July 31, 2025). Versions older than 6.0 (5.0 and earlier) are not supported and not tested.
 
 ## Features
 
