@@ -468,6 +468,26 @@ class MongoSqlQueryHolder {
     Date.from(instant)
   }
 
+  // the value of a comparison in WHERE and HAVING: `||` and CONCAT(...) of literals are the concatenated text (3.3.7 compared with the document {"$concat": [...]}
+  // and never matched), a column or placeholder is rejected; every other value is converted as before
+  private def convertFilterValue(expression: Expression): Any = expression match {
+    case c if isConcat(c)                               => concatFilterText(c)
+    case p: ParenthesedExpressionList[?] if p.size == 1 => convertFilterValue(p.get(0).asInstanceOf[Expression])
+    case other                                          => convertValue(other)
+  }
+
+  // the text of a concatenation in WHERE and HAVING; a NULL argument is rejected (`code = ? || '-x'` with a null parameter would match every document without the field)
+  private def concatFilterText(expression: Expression): String =
+    convertStoredValue(expression, columnsAllowed = false) match {
+      case text: String => text
+      case _            => throw new InvalidStatementException("CONCAT or || in WHERE/HAVING evaluates to NULL (a NULL argument); use IS NULL")
+    }
+
+  private def unwrapSingle(expression: Expression): Expression = expression match {
+    case p: ParenthesedExpressionList[?] if p.size == 1 => unwrapSingle(p.get(0).asInstanceOf[Expression])
+    case other                                          => other
+  }
+
   // `path` maps the left-hand side to the document path (the column resolver of a SELECT); UPDATE and DELETE use the plain text
   private def parseWhere(
     ex: Expression,
@@ -481,6 +501,9 @@ class MongoSqlQueryHolder {
         if (e.isInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter]) {
           throw new StructuredParameterException("a document or array parameter is only supported as the value on the right side of a comparison (column = ?)")
         }
+        if (isConcat(e)) {
+          throw new InvalidStatementException("CONCAT and || are only supported on the right side of a comparison")
+        }
         rawPath(e)
     }
     if (!statementToIgnore.exists(_ eq ex)) {
@@ -491,23 +514,23 @@ class MongoSqlQueryHolder {
       }
       ex match {
         case e: EqualsTo =>
-          queryMap.put(path(e.getLeftExpression), Map("$eq" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$eq" -> convertFilterValue(e.getRightExpression)))
         case e: NotEqualsTo =>
-          queryMap.put(path(e.getLeftExpression), Map("$ne" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$ne" -> convertFilterValue(e.getRightExpression)))
         case e: GreaterThan =>
-          queryMap.put(path(e.getLeftExpression), Map("$gt" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$gt" -> convertFilterValue(e.getRightExpression)))
         case e: GreaterThanEquals =>
-          queryMap.put(path(e.getLeftExpression), Map("$gte" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$gte" -> convertFilterValue(e.getRightExpression)))
         case e: MinorThan =>
-          queryMap.put(path(e.getLeftExpression), Map("$lt" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$lt" -> convertFilterValue(e.getRightExpression)))
         case e: Between =>
           val fieldName = path(e.getLeftExpression)
           if (e.isNot) {
             queryMap.put(
               "$or",
               List(
-                Map(fieldName -> Map("$lte" -> convertValue(e.getBetweenExpressionStart))),
-                Map(fieldName -> Map("$gte" -> convertValue(e.getBetweenExpressionEnd)))
+                Map(fieldName -> Map("$lte" -> convertFilterValue(e.getBetweenExpressionStart))),
+                Map(fieldName -> Map("$gte" -> convertFilterValue(e.getBetweenExpressionEnd)))
               )
             )
           }
@@ -515,13 +538,13 @@ class MongoSqlQueryHolder {
             queryMap.put(
               "$and",
               List(
-                Map(fieldName -> Map("$gte" -> convertValue(e.getBetweenExpressionStart))),
-                Map(fieldName -> Map("$lte" -> convertValue(e.getBetweenExpressionEnd)))
+                Map(fieldName -> Map("$gte" -> convertFilterValue(e.getBetweenExpressionStart))),
+                Map(fieldName -> Map("$lte" -> convertFilterValue(e.getBetweenExpressionEnd)))
               )
             )
           }
         case e: MinorThanEquals =>
-          queryMap.put(path(e.getLeftExpression), Map("$lte" -> convertValue(e.getRightExpression)))
+          queryMap.put(path(e.getLeftExpression), Map("$lte" -> convertFilterValue(e.getRightExpression)))
         case e: OrExpression =>
           val left  = mutable.Map[String, Any]()
           val right = mutable.Map[String, Any]()
@@ -546,14 +569,15 @@ class MongoSqlQueryHolder {
           )
         case e: InExpression =>
           val value = e.getRightExpression match {
-            case l: ParenthesedExpressionList[Expression] => l.asScala.map(convertValue)
+            case l: ParenthesedExpressionList[Expression] => l.asScala.map(convertFilterValue)
             case i: Any                                   => throw new IllegalArgumentException(s"${i.getClass.getSimpleName} not supported")
           }
           val functionName = if (e.isNot) "$nin" else "$in"
           queryMap.put(path(e.getLeftExpression), Map(functionName -> value))
         case e: LikeExpression =>
-          val pattern = e.getRightExpression match {
+          val pattern = unwrapSingle(e.getRightExpression) match {
             case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
+            case c if isConcat(c)                             => concatFilterText(c)
             case other =>
               throw new IllegalArgumentException(
                 s"LIKE requires a string literal on the right-hand side, but found ${other.getClass.getSimpleName} '$other'; columns, functions and other expressions are not supported"
@@ -884,6 +908,8 @@ class MongoSqlQueryHolder {
         // the aggregate functions of a HAVING condition
         def functionsIn(expression: Expression): List[net.sf.jsqlparser.expression.Function] =
           aliasTarget(expression) match {
+            case f: net.sf.jsqlparser.expression.Function if isConcat(f) =>
+              Option(f.getParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty).flatMap(a => functionsIn(a))
             case f: net.sf.jsqlparser.expression.Function                    => List(f)
             case b: net.sf.jsqlparser.expression.BinaryExpression           => functionsIn(b.getLeftExpression) ++ functionsIn(b.getRightExpression)
             case n: NotExpression                                           => functionsIn(n.getExpression)
@@ -1202,7 +1228,7 @@ class MongoSqlQueryHolder {
       concatPiece(p.get(0).asInstanceOf[Expression], columnsAllowed)
     case c: net.sf.jsqlparser.schema.Column =>
       if (!columnsAllowed) {
-        concatReject("CONCAT and || in INSERT are only supported for literals, not for columns")
+        concatReject("CONCAT and || are only supported for literals here; columns are only allowed in UPDATE ... SET")
       }
       // $convert without onError: an array, document or binary field is an error of the server (the update is not atomic), a missing or null field is null
       ExpressionPiece(Map("$convert" -> Map[String, Any]("input" -> ("$" + updateColumnPath(c)), "to" -> "string", "onNull" -> null)))
