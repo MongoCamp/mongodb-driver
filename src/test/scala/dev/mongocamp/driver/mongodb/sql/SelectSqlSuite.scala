@@ -975,4 +975,28 @@ class SelectSqlSuite extends BasePersonSuite {
       sql => intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
     }
   }
+
+  test("a table name in quotes is a qualifier of the select list and WHERE") {
+    val rows = MongoSqlQueryHolder("select people.name from \"people\" where people.name = 'Massey Sears'").run(TestDatabase.provider).resultList()
+    assertEquals(rows.size, 1)
+    assertEquals(rows.head.getString("name"), "Massey Sears")
+  }
+
+  test("a quoted qualifier and quoted columns are resolved") {
+    assertEquals(rows("select \"people\".name from \"people\" where id = 1").head.getString("name"), "Bowen Leon")
+    assertEquals(rows("select \"people\".\"name\" from people where \"id\" = 1").head.getString("name"), "Bowen Leon")
+    assertEquals(rows("select * from people where \"id\" = 1").size, 1)
+    assertEquals(rows("select \"people\".* from \"people\" where id = 1").head.keys.toList.sorted, personFields.sorted)
+  }
+
+  test("a quoted alias is the alias") {
+    assertEquals(rows("select a.name from people \"a\" where a.id = 1").head.getString("name"), "Bowen Leon")
+  }
+
+  test("a quoted table in a join is a qualifier and a collection") {
+    withOrders {
+      assertEquals(rows("select \"people\".name from \"people\" join t11_orders o on \"people\".id = o.pid where \"people\".id = 1").head.getString("name"), "Bowen Leon")
+      assertEquals(rows("select p.name from people p join \"t11_orders\" o on p.id = o.pid where p.id = 1").head.getString("name"), "Bowen Leon")
+    }
+  }
 }
