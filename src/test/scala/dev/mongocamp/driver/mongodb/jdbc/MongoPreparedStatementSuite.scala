@@ -925,6 +925,21 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   // ---- Document parameters (acceptance criterion: a Document behaves like the equivalent Map) ----
 
+  test("a date parameter in CONCAT is rejected with an SQLException") {
+    val ps = newStatement("INSERT INTO insert_concat_date (v) VALUES (CONCAT('a', ?))")
+    ps.setTimestamp(1, new Timestamp(0L))
+    intercept[SQLException](ps.executeUpdate())
+  }
+
+  test("UPDATE ... SET c = a || ' ' || b merges two columns of stored data (Liquibase mergeColumns)") {
+    newStatement("DELETE FROM merge_columns_jdbc").executeUpdate()
+    assertEquals(newStatement("INSERT INTO merge_columns_jdbc (a, b) VALUES ('Main', 12), ('Side', 7)").executeUpdate(), 2)
+    newStatement("UPDATE merge_columns_jdbc SET c = a || ' ' || b").executeUpdate()
+    val rs = newStatement("SELECT c FROM merge_columns_jdbc ORDER BY c").executeQuery()
+    val values = Iterator.continually(rs.next()).takeWhile(identity).map(_ => rs.getString("c")).toList
+    assertEquals(values, List("Main 12", "Side 7"))
+  }
+
   test("setObject renders a Document like the equivalent Map") {
     assertEquals(renderParameter(Map("a" -> 1, "b" -> "x")), """{"a":1,"b":"x"}""")
     assertEquals(renderParameter(Document("a" -> 1, "b" -> "x")), renderParameter(Map("a" -> 1, "b" -> "x")))
