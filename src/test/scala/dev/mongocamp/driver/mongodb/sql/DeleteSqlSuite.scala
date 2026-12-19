@@ -159,10 +159,11 @@ class DeleteSqlSuite extends munit.FunSuite {
     }
   }
 
-  test("characterization: CONCAT in the select list is not supported (unchanged by the WHERE evaluation)") {
+  test("CONCAT in the select list is computed") {
     concatCollection()
-    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder("SELECT CONCAT(name, 'x') AS c FROM delete_concat WHERE name = 'ab'"))
-    assert(error.getMessage.contains("is not an aggregate function"), error.getMessage)
+    val result = MongoSqlQueryHolder("SELECT CONCAT(name, 'x') AS c FROM delete_concat WHERE name = 'ab'").run(TestDatabase.provider).resultList()
+    assert(result.nonEmpty)
+    assert(result.forall(_.getString("c") == "abx"), result.toString)
   }
 
   private def gradesDeletedCount(sql: String): Long = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().head.getLong("deletedCount").toLong
@@ -230,5 +231,18 @@ class DeleteSqlSuite extends munit.FunSuite {
     assertDeleteRejected("DELETE universityGrades, other FROM universityGrades, other WHERE universityGrades.id = other.id", "not supported")
     assertDeleteRejected("DELETE FROM universityGrades WHERE studentId = 1 LIMIT 1", "LIMIT")
     assertDeleteRejected("DELETE FROM universityGrades WHERE studentId = 1 ORDER BY classId", "ORDER BY")
+  }
+
+  test("delete WHERE rejects functions and expressions on the left side and deletes nothing") {
+    prepareDatabase()
+    val before = GradeDAO.count().result()
+    List(
+      "DELETE FROM universityGrades WHERE lower(label) IS NULL",
+      "DELETE FROM universityGrades WHERE lower(label) = 'x'",
+      "DELETE FROM universityGrades WHERE studentId + 1 = 2",
+      "DELETE FROM universityGrades WHERE CAST(studentId AS VARCHAR) = '1'",
+      "DELETE FROM universityGrades WHERE CASE WHEN studentId = 1 THEN 1 ELSE 0 END = 1"
+    ).foreach(sql => assertDeleteRejected(sql, "in WHERE are not supported"))
+    assertEquals(GradeDAO.count().result(), before)
   }
 }
