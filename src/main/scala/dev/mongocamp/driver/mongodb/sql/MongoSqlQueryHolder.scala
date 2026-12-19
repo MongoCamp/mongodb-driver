@@ -1152,19 +1152,19 @@ class MongoSqlQueryHolder {
     val baseExpressionList: ExpressionList[_] = insert.getSelect.getValues.getExpressions
     baseExpressionList.asScala.foreach {
       case e: ParenthesedExpressionList[Expression] =>
-        val document = mutable.Map[String, Any]()
+        val document = mutable.LinkedHashMap[String, Any]()
         columns.foreach(
           colName => document += colName -> convertValue(e.get(columns.indexOf(colName)))
         )
-        documentsToInsert += document.toMap
+        documentsToInsert += Converter.toDocument(document)
       case _ =>
         try {
           if (!singleDocumentCreated) {
-            val document = mutable.Map[String, Any]()
+            val document = mutable.LinkedHashMap[String, Any]()
             columns.foreach(
               colName => document += colName -> convertValue(baseExpressionList.get(columns.indexOf(colName)).asInstanceOf[Expression])
             )
-            documentsToInsert += document.toMap
+            documentsToInsert += Converter.toDocument(document)
           }
           singleDocumentCreated = true
         }
