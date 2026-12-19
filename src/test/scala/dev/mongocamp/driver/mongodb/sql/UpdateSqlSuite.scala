@@ -4,7 +4,6 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.model.Grade
 import dev.mongocamp.driver.mongodb.model.Score
 import dev.mongocamp.driver.mongodb.test.TestDatabase
-import dev.mongocamp.driver.mongodb.test.TestServer
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase.GradeDAO
 import munit.FunSuite
 import org.bson.types.ObjectId
@@ -214,17 +213,86 @@ class UpdateSqlSuite extends FunSuite {
     assert(label.matches("""1 \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"""), label)
   }
 
-  test("CONCAT of an array field is an error of the server before MongoDB 8.3 and JSON text since 8.3") {
-    val sql = "UPDATE universityGrades SET label = 'x' || scores WHERE studentId = 1"
-    val (major, minor) = TestServer.serverVersion
-    if (major > 8 || (major == 8 && minor >= 3)) {
-      runUpdate(sql)
-      val label = storedStudent(1).getString("label").getValue
-      assert(label.startsWith("x[") && label.endsWith("]"), label)
-    }
-    else {
-      intercept[Exception](runUpdate(sql))
-    }
+  private def setField(studentId: Int, field: String, value: Any): Unit =
+    TestDatabase.provider.dao("universityGrades").updateOne(Map("studentId" -> studentId), Map("$set" -> Map(field -> value))).result()
+
+  private def concatText(field: String): String = {
+    runUpdate(s"UPDATE universityGrades SET label = 'x' || $field WHERE studentId = 1")
+    storedStudent(1).getString("label").getValue
+  }
+
+  test("CONCAT renders an array field as JSON text on every server version") {
+    assertEquals(concatText("scores"), """x[{"score":1.2,"type":"test"},{"score":120,"type":"test1"}]""")
+    setField(1, "arr", List(1, 2.5, "s", true, null, List(1)))
+    assertEquals(concatText("arr"), """x[1,2.5,"s",true,null,[1]]""")
+  }
+
+  test("CONCAT renders a nested document with a quote and a backslash in a string") {
+    setField(1, "doc", Map("x" -> "q\"t\\b\n", "y" -> Map("z" -> 1)))
+    assertEquals(concatText("doc"), """x{"x":"q\"t\\b\n","y":{"z":1}}""")
+  }
+
+  test("CONCAT renders a date and an ObjectId inside of an array as quoted text") {
+    setField(1, "arr", List(new java.util.Date(0), new ObjectId("000000000000000000000000")))
+    assertEquals(concatText("arr"), """x["1970-01-01T00:00:00.000Z","000000000000000000000000"]""")
+  }
+
+  test("CONCAT renders an empty array and an empty document") {
+    setField(1, "arr", List())
+    setField(1, "doc", Map())
+    assertEquals(concatText("arr"), "x[]")
+    assertEquals(concatText("doc"), "x{}")
+  }
+
+  test("CONCAT of a binary field is an error of the server") {
+    setField(1, "bin", new org.bson.types.Binary(Array[Byte](1, 2, 3)))
+    val error = intercept[Exception](runUpdate("UPDATE universityGrades SET label = 'x' || bin WHERE studentId = 1"))
+    assert(error.getMessage.contains("does not support the type"), error.getMessage)
+  }
+
+  test("CONCAT renders a long and a decimal in an array as they are") {
+    setField(1, "arr", List(5L, new org.bson.types.Decimal128(new java.math.BigDecimal("1.50"))))
+    assertEquals(concatText("arr"), "x[5,1.50]")
+  }
+
+  test("CONCAT writes a key with a quote and a backslash as valid JSON") {
+    setField(1, "doc", Map("a\"b\\c" -> 1))
+    assertEquals(concatText("doc"), "x{\"a\\\"b\\\\c\":1}")
+  }
+
+  test("CONCAT escapes control characters of a string in an array") {
+    setField(1, "arr", List("\b\f\u0001\t/"))
+    assertEquals(concatText("arr"), "x[\"\\b\\f\\u0001\\t/\"]")
+  }
+
+  test("CONCAT quotes NaN and Infinity in an array") {
+    setField(1, "arr", List(Double.NaN, Double.PositiveInfinity, Double.NegativeInfinity))
+    assertEquals(concatText("arr"), "x[\"NaN\",\"Infinity\",\"-Infinity\"]")
+  }
+
+  test("CONCAT renders a document in an array") {
+    setField(1, "arr", List(Map("a" -> 1), Map("b" -> List(true))))
+    assertEquals(concatText("arr"), "x[{\"a\":1},{\"b\":[true]}]")
+  }
+
+  test("CONCAT accepts 8 levels of nesting and rejects 9") {
+    setField(1, "eight", List(List(List(List(List(List(List(List(1)))))))))
+    assertEquals(concatText("eight"), "x[[[[[[[[1]]]]]]]]")
+    setField(1, "nine", List(List(List(List(List(List(List(List(List(1))))))))))
+    val error = intercept[Exception](runUpdate("UPDATE universityGrades SET label = 'x' || nine WHERE studentId = 1"))
+    assert(error.getMessage.contains("CONCAT supports at most 8 levels of nesting"), error.getMessage)
+  }
+
+  test("select list CONCAT renders a document and an array with null") {
+    setField(1, "doc", Map("a" -> 1, "b" -> Map("c" -> "d")))
+    setField(1, "arr", List(1, null, "s"))
+    val row = MongoSqlQueryHolder("select concat('t:', doc) as d, concat('t:', arr) as a from universityGrades where studentId = 1")
+      .run(TestDatabase.provider)
+      .resultList()
+      .head
+      .toBsonDocument
+    assertEquals(row.getString("d").getValue, "t:{\"a\":1,\"b\":{\"c\":\"d\"}}")
+    assertEquals(row.getString("a").getValue, "t:[1,null,\"s\"]")
   }
 
   private def insertAddress(): Unit = {
