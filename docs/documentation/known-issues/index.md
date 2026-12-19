@@ -1,7 +1,6 @@
 # Known Issues
 
 * [Json Converter](json-converter.md)
-* [SQL Parameters](sql-parameters.md)
 
 ## Sync and memory
 

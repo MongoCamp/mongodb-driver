@@ -60,6 +60,9 @@ import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
+/** A document or array parameter used where it is not supported, or a placeholder without a value. Not masked by the generic messages of the INSERT conversion. */
+private[mongodb] class StructuredParameterException(message: String) extends IllegalArgumentException(message)
+
 class MongoSqlQueryHolder {
   private val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
   private var sqlTable: Table                                = _
@@ -95,10 +98,13 @@ class MongoSqlQueryHolder {
   )
   // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
   private var groupsByColumns: Boolean                            = false
+  // structured JDBC parameters (document, array) by the name of their placeholder; set before the statement is converted
+  private var structuredParameters: Map[String, org.bson.BsonValue] = Map.empty
   private val countLabels: mutable.ListBuffer[String]             = mutable.ListBuffer.empty
 
-  def this(statement: net.sf.jsqlparser.statement.Statement) = {
+  private[mongodb] def this(statement: net.sf.jsqlparser.statement.Statement, parameters: Map[String, org.bson.BsonValue]) = {
     this()
+    this.structuredParameters = parameters
 
     if (classOf[Select].isAssignableFrom(statement.getClass)) {
       val select = statement.asInstanceOf[Select]
@@ -173,6 +179,10 @@ class MongoSqlQueryHolder {
       throw new SqlCommandNotSupportedException(s"not supported sql command type <${statement.getClass.getSimpleName}>")
     }
     ""
+  }
+
+  def this(statement: net.sf.jsqlparser.statement.Statement) = {
+    this(statement, Map.empty[String, org.bson.BsonValue])
   }
 
   def getCollection: String = {
@@ -385,9 +395,43 @@ class MongoSqlQueryHolder {
         val name = e.getColumnName
         Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
       case e: SignedExpression => convertValue(e.getExpression)
-      case e: ArrayConstructor => e.toString
+      case e: ArrayConstructor =>
+        if (containsPlaceholder(e)) {
+          throw new StructuredParameterException("a document or array parameter is not supported as an element of an array literal, pass the whole array as one parameter")
+        }
+        e.toString
+      case e: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+        structuredParameters.getOrElse(e.getName, throw new StructuredParameterException(s"unknown parameter <:${e.getName}>"))
       case _ =>
         throw new IllegalArgumentException("not supported value type")
+    }
+  }
+
+  // a document or array parameter inside an array literal (`[?, 2]`, `[[?], 2]`)
+  private def containsPlaceholder(expression: Expression): Boolean = expression match {
+    case _: net.sf.jsqlparser.expression.JdbcNamedParameter => true
+    case a: ArrayConstructor                                => a.getExpressions.asScala.exists(e => containsPlaceholder(e.asInstanceOf[Expression]))
+    case _                                                  => false
+  }
+
+  // a placeholder of a document or array parameter in a clause that cannot take it (select list, GROUP BY, ORDER BY, JOIN) would become a field name
+  private def rejectPlaceholders(clause: String, text: Option[String]): Unit = {
+    if (structuredParameters.nonEmpty) {
+      text.foreach {
+        t =>
+          if (structuredParameters.keys.exists(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(t).isDefined)) {
+            throw new StructuredParameterException(s"a document or array parameter is not supported in $clause")
+          }
+      }
+    }
+  }
+
+  // LIMIT and OFFSET take a number: a document or array parameter is rejected with a clear message
+  private def convertScalarValue(expression: Expression): Any = {
+    expression match {
+      case _: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+        throw new StructuredParameterException("a document or array parameter is not supported in LIMIT or OFFSET")
+      case _ => convertValue(expression)
     }
   }
 
@@ -406,9 +450,22 @@ class MongoSqlQueryHolder {
     ex: Expression,
     queryMap: mutable.Map[String, Any],
     statementToIgnore: List[Expression],
-    path: Expression => String = _.toString
+    rawPath: Expression => String = _.toString
   ): Unit = {
+    // a document or array parameter as the left side (column) would become a field name
+    val path: Expression => String = {
+      e =>
+        if (e.isInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter]) {
+          throw new StructuredParameterException("a document or array parameter is only supported as the value on the right side of a comparison (column = ?)")
+        }
+        rawPath(e)
+    }
     if (!statementToIgnore.exists(_ eq ex)) {
+      ex match {
+        case b: net.sf.jsqlparser.expression.BinaryExpression if b.getLeftExpression.isInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter] =>
+          throw new StructuredParameterException("a document or array parameter is only supported as the value on the right side of a comparison (column = ?)")
+        case _ =>
+      }
       ex match {
         case e: EqualsTo =>
           queryMap.put(path(e.getLeftExpression), Map("$eq" -> convertValue(e.getRightExpression)))
@@ -534,6 +591,10 @@ class MongoSqlQueryHolder {
       case plainSelect: PlainSelect =>
         val selectItems   = Option(plainSelect.getSelectItems).map(_.asScala).getOrElse(List.empty)
         val maybeDistinct = Option(plainSelect.getDistinct)
+        rejectPlaceholders("the select list", Option(plainSelect.getSelectItems).map(_.toString))
+        rejectPlaceholders("GROUP BY", Option(plainSelect.getGroupBy).map(_.toString))
+        rejectPlaceholders("ORDER BY", Option(plainSelect.getOrderByElements).map(_.toString))
+        rejectPlaceholders("JOIN", Option(plainSelect.getJoins).map(_.toString))
 
         selectItems.foreach(
           sI => {
@@ -1037,11 +1098,11 @@ class MongoSqlQueryHolder {
         }
         Option(plainSelect.getOffset).foreach {
           offset =>
-            aggregatePipeline += Map("$skip" -> convertValue(offset.getOffset))
+            aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset))
         }
         Option(plainSelect.getLimit).foreach {
           limit =>
-            aggregatePipeline += Map("$limit" -> convertValue(limit.getRowCount))
+            aggregatePipeline += Map("$limit" -> convertScalarValue(limit.getRowCount))
         }
       case _ => throw new IllegalArgumentException("not supported sql command type")
     }
@@ -1092,6 +1153,7 @@ class MongoSqlQueryHolder {
           singleDocumentCreated = true
         }
         catch {
+          case e: StructuredParameterException => throw e
           case t: Throwable =>
             throw new IllegalArgumentException("not supported expression list")
         }
@@ -1255,6 +1317,17 @@ object MongoSqlQueryHolder {
 
   /** Parses a SQL text without using the parse cache (one-off texts, e.g. JDBC batch entries). */
   private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(parse(sql))
+
+  /**
+    * Like `apply(sql)`, the placeholders named `:name` of the SQL text are resolved with the structured values (documents and arrays of JDBC parameters), the
+    * parsed statement is shared through the parse cache.
+    */
+  private[mongodb] def withParameters(sql: String, parameters: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
+    new MongoSqlQueryHolder(cachedStatement(sql), parameters)
+
+  /** Like `parseUncached`, with structured parameter values. */
+  private[mongodb] def parseUncached(sql: String, parameters: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
+    new MongoSqlQueryHolder(parse(sql), parameters)
 
   /** Parses the SQL text without the parse cache and returns a fresh statement every time. */
   def stringToStatement(sql: String): Statement = parse(sql)
