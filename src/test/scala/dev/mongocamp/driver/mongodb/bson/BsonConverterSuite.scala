@@ -368,4 +368,14 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(BsonConverter.toBson(new org.bson.types.Symbol("s")), new org.bson.BsonSymbol("s"))
     assertEquals(BsonConverter.toBson(new org.bson.types.Code("x = 1")), new org.bson.BsonJavaScript("x = 1"))
   }
+
+  test("BsonConverter converts a CodeWithScope and keeps the subtype of a Binary") {
+    assertEquals(
+      BsonConverter.toBson(new org.bson.types.CodeWithScope("x", new org.bson.Document("a", 1))),
+      new org.bson.BsonJavaScriptWithScope("x", new org.bson.BsonDocument("a", new org.bson.BsonInt32(1)))
+    )
+    assertEquals(BsonConverter.toBson(new org.bson.types.CodeWithScope("x", null)), new org.bson.BsonJavaScriptWithScope("x", new org.bson.BsonDocument()))
+    val uuid = new org.bson.types.Binary(org.bson.BsonBinarySubType.UUID_STANDARD, new Array[Byte](16))
+    assertEquals(BsonConverter.toBson(uuid).asBinary().getType, org.bson.BsonBinarySubType.UUID_STANDARD.getValue)
+  }
 }
