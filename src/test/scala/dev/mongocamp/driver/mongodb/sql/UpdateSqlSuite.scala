@@ -427,4 +427,15 @@ class UpdateSqlSuite extends FunSuite {
     runUpdate("UPDATE universityGrades SET label = \"true\" WHERE studentId = 1")
     assertEquals(stored().asString().getValue, "true")
   }
+
+  test("update WHERE rejects functions and expressions on the left side and changes nothing") {
+    val before = storedStudent(1)
+    List(
+      "UPDATE universityGrades SET label = 'x' WHERE lower(label) IS NULL",
+      "UPDATE universityGrades SET label = 'x' WHERE lower(label) = 'y'",
+      "UPDATE universityGrades SET label = 'x' WHERE studentId + 1 = 2",
+      "UPDATE universityGrades SET label = 'x' WHERE CAST(studentId AS VARCHAR) = '1'"
+    ).foreach(sql => assertRejected(sql, "in WHERE are not supported"))
+    assertEquals(storedStudent(1), before)
+  }
 }

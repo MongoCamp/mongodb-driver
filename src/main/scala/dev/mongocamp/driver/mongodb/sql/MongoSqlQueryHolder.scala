@@ -18,7 +18,12 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import java.util.Date
+import net.sf.jsqlparser.expression.operators.arithmetic.Addition
 import net.sf.jsqlparser.expression.operators.arithmetic.Concat
+import net.sf.jsqlparser.expression.operators.arithmetic.Division
+import net.sf.jsqlparser.expression.operators.arithmetic.Modulo
+import net.sf.jsqlparser.expression.operators.arithmetic.Multiplication
+import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression
 import net.sf.jsqlparser.expression.operators.relational._
@@ -26,6 +31,7 @@ import net.sf.jsqlparser.expression.ArrayConstructor
 import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.expression.NotExpression
 import net.sf.jsqlparser.expression.SignedExpression
+import net.sf.jsqlparser.expression.TrimFunction
 import net.sf.jsqlparser.parser.CCJSqlParser
 import net.sf.jsqlparser.parser.StringProvider
 import net.sf.jsqlparser.schema.Column
@@ -78,6 +84,7 @@ class MongoSqlQueryHolder {
   private var indexOptions: Option[IndexOptions]             = None
   private var callFunction: Option[String]                   = None
   private var keepOneDocument: Boolean                       = false
+  private var functionInSelect: Boolean                      = false
   private val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
   private val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
   private var selectsAllColumns: Boolean                      = false
@@ -85,6 +92,7 @@ class MongoSqlQueryHolder {
   private val MergedRowField = "_mongocamp_row"
   private val GroupKeyPrefix = "_mongocamp_group_"
   private val AggregatePrefix = "_mongocamp_aggregate_"
+  private val ComputedPrefix = "_mongocamp_computed_"
   // the functions that are $group accumulators; every other function is rejected after grouping
   // lower case SQL name -> the $group accumulator (MongoDB operators are case sensitive); also the whitelist of the aggregate functions
   private val AggregateAccumulators: Map[String, String] = Map(
@@ -345,7 +353,17 @@ class MongoSqlQueryHolder {
       key => key.equalsIgnoreCase(name) || key.substring(key.lastIndexOf('.') + 1).equalsIgnoreCase(name)
     )
 
-  def hasFunctionCallInSelect: Boolean = keepOneDocument
+  /**
+    * The select list contains a function call: an aggregate function or another function like `lower(name)`, also inside a function or arithmetic.
+    * Always false with DISTINCT.
+    */
+  def hasFunctionCallInSelect: Boolean = functionInSelect
+
+  /**
+    * The select list contains an aggregate function (`count(*)`, `max(age)`), also inside a function or arithmetic (`round(avg(age))`). Without
+    * GROUP BY and DISTINCT such a query is one row. Always false with DISTINCT.
+    */
+  def hasAggregateInSelect: Boolean = keepOneDocument
 
   /** The statement is an INSERT. */
   private[mongodb] def isInsert: Boolean = sqlCommandType == SQLCommandType.Insert
@@ -475,6 +493,7 @@ class MongoSqlQueryHolder {
   // and never matched), a column or placeholder is rejected; every other value is converted as before
   private def convertFilterValue(expression: Expression): Any = expression match {
     case c if isConcat(c)                               => concatFilterText(c)
+    case _: SqlFunction | _: TrimFunction               => throw new InvalidStatementException("functions in WHERE are not supported, compare a column with a value")
     case p: ParenthesedExpressionList[?] if p.size == 1 => convertFilterValue(p.get(0).asInstanceOf[Expression])
     case other                                          => convertValue(other)
   }
@@ -646,9 +665,18 @@ class MongoSqlQueryHolder {
         rejectPlaceholders("ORDER BY", Option(plainSelect.getOrderByElements).map(_.toString))
         rejectPlaceholders("JOIN", Option(plainSelect.getJoins).map(_.toString))
 
+        // DISTINCT groups by the selected columns: a computed expression cannot be such a key
+        if (maybeDistinct.nonEmpty && selectItems.exists(sI => isComputedExpression(unwrapSingle(sI.getExpression.asInstanceOf[Expression])))) {
+          throw new IllegalArgumentException("DISTINCT is not supported with functions or arithmetic in the select list")
+        }
         selectItems.foreach(
           sI => {
-            if (classOf[net.sf.jsqlparser.expression.Function].isAssignableFrom(sI.getExpression.getClass)) {
+            val item = unwrapSingle(sI.getExpression.asInstanceOf[Expression])
+            if (containsFunctionCall(item)) {
+              functionInSelect = maybeDistinct.isEmpty
+            }
+            // an aggregate function (also inside a function or arithmetic) makes the query one group
+            if (aggregatesIn(item).nonEmpty) {
               keepOneDocument = maybeDistinct.isEmpty
             }
             sI match {
@@ -657,8 +685,9 @@ class MongoSqlQueryHolder {
                 Option(se.getAlias).map(a => unquoteName(a.getName)).filter(_.startsWith("$")).foreach {
                   _ => throw new InvalidStatementException("an output label must not start with $")
                 }
+                // the same label as labelOfItem (a parenthesis around the item is no part of it)
                 val keyFromSelect =
-                  Option(se.getAlias).map(a => unquoteName(a.getName)).getOrElse(if (se.getExpression.isInstanceOf[Column]) unquoteParts(expressionName) else expressionName)
+                  Option(se.getAlias).map(a => unquoteName(a.getName)).getOrElse(if (item.isInstanceOf[Column]) unquoteParts(item.toString) else item.toString)
                 if (keyFromSelect != "*" && !keyFromSelect.endsWith(".*")) {
                   keysFromSelect += keyFromSelect
                 }
@@ -833,10 +862,15 @@ class MongoSqlQueryHolder {
           )
         // a merged row of all tables is added here when an unqualified column of a join is used (see resolveColumn)
         val rowStageIndex = aggregatePipeline.size
+        // a function on the left side of a WHERE comparison would be a field named like the call and match nothing
+        def wherePath(expression: Expression): String = {
+          rejectExpressionInWhere(expression)
+          columnPath(expression)
+        }
         Option(plainSelect.getWhere).foreach {
           where =>
             val filterQuery = mutable.Map[String, Any]()
-            parseWhere(where, filterQuery, matchedJoinStatements.toList, columnPath)
+            parseWhere(where, filterQuery, matchedJoinStatements.toList, wherePath)
             aggregatePipeline += Map("$match" -> filterQuery)
         }
         val maybeGroupByElement = Option(plainSelect.getGroupBy)
@@ -854,6 +888,7 @@ class MongoSqlQueryHolder {
           }
         def itemExpression(se: SelectItem[?]): Expression = unwrap(se.getExpression.asInstanceOf[Expression])
         def isFunction(expression: Expression): Boolean = expression.isInstanceOf[net.sf.jsqlparser.expression.Function]
+        def isComputedItem(se: SelectItem[?]): Boolean = isComputedExpression(itemExpression(se))
         // GROUP BY, DISTINCT (grouped by the selected columns) and aggregate functions without GROUP BY group the rows
         val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument || plainSelect.getHaving != null
         // no fallback row in the JDBC statement: a HAVING decides about the single group of an aggregate query (see the $facet below)
@@ -866,6 +901,17 @@ class MongoSqlQueryHolder {
             se => throw new IllegalArgumentException(s"expression '${se.getExpression}' next to * is not supported, select columns or aliased columns only")
           }
           throw new IllegalArgumentException("* cannot be combined with GROUP BY, DISTINCT or aggregate functions")
+        }
+        // without grouping every item is a column, a function or arithmetic expression, or a literal (the grouped items are checked below)
+        if (!grouped) {
+          selectItems.filterNot(isStar(_)).foreach {
+            se =>
+              itemExpression(se) match {
+                case _: Column => ()
+                case e if isComputedExpression(e) => ()
+                case other => selectReject(s"${constructName(other)} is not supported in the select list")
+              }
+          }
         }
         def labelOf(expression: Expression): String =
           if (expression.isInstanceOf[Column]) selectLabel(unquoteParts(expression.toString), qualifiers) else expression.toString
@@ -889,6 +935,14 @@ class MongoSqlQueryHolder {
         // the keys: the GROUP BY columns, with DISTINCT the selected columns (DISTINCT with GROUP BY and without aggregates:
         // the selected GROUP BY columns, so an unselected GROUP BY column does not split the rows)
         val selectedColumns = selectItems.toList.map(itemExpression).filterNot(isFunction).distinctBy(columnPath)
+        maybeGroupByElement.foreach {
+          groupBy =>
+            groupBy.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrap(e)).foreach {
+              case _: Column => ()
+              case e if isLiteralValue(e) => selectReject("positions and literals are not supported in GROUP BY, group by a column")
+              case _ => selectReject("expressions in GROUP BY are not supported, group by a column")
+            }
+        }
         val keyExpressions: List[Expression] = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrap(e))) match {
           case Some(groupBy) if maybeDistinct.nonEmpty && !selectItems.exists(se => isFunction(itemExpression(se))) =>
             selectedColumns.foreach {
@@ -929,6 +983,19 @@ class MongoSqlQueryHolder {
             case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(unquoteName(c.toString).toLowerCase, c)
             case other                                  => other
           }
+        // The functions and the arithmetic of the select list are computed in one $addFields stage (after $group): every distinct
+        // expression gets an internal field, the output column is a copy of it under its label. A function or arithmetic expression of
+        // ORDER BY that is not selected is computed too (the final $project drops its field); the same expression (by its normalized text) is one field.
+        val orderTargets: List[Expression] =
+          Option(plainSelect.getOrderByElements).filterNot(_ => singleRow).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))
+        // an aggregate needs a group: without grouping it would sort by a field named like the call
+        orderTargets.find(e => aggregatesIn(e).nonEmpty).foreach {
+          e => if (!grouped) selectReject(s"an aggregate function in ORDER BY needs GROUP BY or an aggregate select list, '$e' is not supported here")
+        }
+        def isOrderComputed(e: Expression): Boolean = isComputedExpression(e) && !isLiteralValue(e)
+        val computedExpressions: List[Expression] = (selectItems.toList.map(itemExpression).filter(isComputedExpression) ++ orderTargets.filter(isOrderComputed)).distinctBy(expressionKey)
+        val computedFields: Map[String, String] = computedExpressions.zipWithIndex.map { case (e, i) => expressionKey(e) -> s"$ComputedPrefix$i" }.toMap
+        def computedField(expression: Expression): Option[String] = if (isComputedExpression(expression)) computedFields.get(expressionKey(expression)) else None
         // the aggregate functions of a HAVING condition
         def functionsIn(expression: Expression): List[net.sf.jsqlparser.expression.Function] =
           aliasTarget(expression) match {
@@ -948,12 +1015,12 @@ class MongoSqlQueryHolder {
         val aggregates: List[net.sf.jsqlparser.expression.Function] =
           if (!grouped) List.empty
           else
-            (selectItems.toList.map(itemExpression) ++
-              Option(plainSelect.getHaving).toList.flatMap(functionsIn) ++
-              Option(plainSelect.getOrderByElements).filterNot(_ => singleRow).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))).collect {
-              case f: net.sf.jsqlparser.expression.Function => f
-            }.distinctBy(_.toString.toLowerCase)
-        // only aggregate functions can be evaluated after grouping, other functions (lower(name), ...) are rejected
+            (selectItems.toList.map(itemExpression).flatMap(aggregatesIn) ++ orderTargets.filter(isOrderComputed).flatMap(aggregatesIn) ++
+              (Option(plainSelect.getHaving).toList.flatMap(functionsIn) ++ orderTargets).collect {
+                // a selected function or arithmetic expression (also by its alias) is computed, not an aggregate
+                case f: net.sf.jsqlparser.expression.Function if computedField(f).isEmpty => f
+              }).distinctBy(_.toString.toLowerCase)
+        // only aggregate functions can be evaluated after grouping, other functions of HAVING and ORDER BY (lower(name), ...) are rejected
         aggregates.find(f => !AggregateAccumulators.contains(f.getName.toLowerCase)).foreach {
           f => throw new IllegalArgumentException(s"function '$f' is not an aggregate function and is not supported with GROUP BY, DISTINCT, HAVING or aggregate functions")
         }
@@ -963,9 +1030,11 @@ class MongoSqlQueryHolder {
         def aggregateField(expressionName: String): String = aggregateFields.getOrElse(expressionName.toLowerCase, expressionName)
         // the field of a group key or an aggregate after $group
         def groupedField(expression: Expression): Option[String] =
-          groupKeyOf(expression).orElse(if (isFunction(expression)) Some(aggregateField(expression.toString)) else None)
+          groupKeyOf(expression).orElse(if (isAggregateFunction(expression)) Some(aggregateField(expression.toString)) else None)
         def outputPath(se: SelectItem[?]): String =
-          if (grouped) groupedField(itemExpression(se)).getOrElse(columnPath(itemExpression(se))) else columnPath(itemExpression(se))
+          computedField(itemExpression(se)).getOrElse(
+            if (grouped) groupedField(itemExpression(se)).getOrElse(columnPath(itemExpression(se))) else columnPath(itemExpression(se))
+          )
         // an aggregate function as $group accumulator, plus the value computed from the collected set for DISTINCT (SQL: NULL is no value):
         // count(*) / count(1) count rows, count(x) the rows where x is not NULL, sum/avg/min/max/... are the accumulator of the same name
         def accumulator(f: net.sf.jsqlparser.expression.Function, field: String): (Any, Option[Any]) = {
@@ -1003,7 +1072,9 @@ class MongoSqlQueryHolder {
                   if (groupKeyOf(c).isEmpty) {
                     throw new IllegalArgumentException(s"column '$c' must be in GROUP BY or inside an aggregate function")
                   }
-                case _: net.sf.jsqlparser.expression.Function =>
+                case e if isAggregateFunction(e) =>
+                // functions and arithmetic are checked when they are computed
+                case e if isComputedExpression(e) =>
                 case other =>
                   throw new IllegalArgumentException(s"expression '$other' is not supported with GROUP BY, DISTINCT or aggregate functions")
               }
@@ -1016,9 +1087,10 @@ class MongoSqlQueryHolder {
           val distinctValues = computed.collect { case (field, (_, Some(value))) => field -> value }
           val groupStages: List[Map[String, Any]] =
             List(Map[String, Any]("$group" -> groupMap)) ++ (if (distinctValues.nonEmpty) List(Map[String, Any]("$addFields" -> ListMap.from(distinctValues))) else Nil)
-          if (maybeGroupByElement.isEmpty && maybeDistinct.isEmpty && plainSelect.getHaving != null) {
+          if (singleRow && (plainSelect.getHaving != null || computedExpressions.nonEmpty)) {
             // HAVING without GROUP BY: an empty input is one group of the empty aggregate (count 0, every other aggregate NULL) that
-            // the HAVING condition decides about; $facet always outputs one document, so the group falls back to that row
+            // the HAVING condition decides about; $facet always outputs one document, so the group falls back to that row.
+            // The same for a function or arithmetic expression over aggregates (`coalesce(max(age), 0)`, `count(*) * 2`): it is computed on the empty aggregate
             val emptyAggregate = ListMap.from(aggregates.map(f => aggregateField(f.toString) -> (if (f.getName.equalsIgnoreCase("count")) 0 else null)))
             aggregatePipeline += Map("$facet" -> Map("g" -> groupStages))
             aggregatePipeline += Map("$unwind" -> Map("path" -> "$g", "preserveNullAndEmptyArrays" -> true))
@@ -1028,10 +1100,42 @@ class MongoSqlQueryHolder {
             groupStages.foreach(stage => aggregatePipeline += stage)
           }
         }
-        // before $group the resolved path, after $group the field of the group key or aggregate
+        // functions and arithmetic: columns are the resolved path before $group, with $group only a group key (a column outside GROUP BY is
+        // not defined for the group), an aggregate function is its accumulator field
+        val computedStage: Option[Map[String, Any]] = if (computedExpressions.isEmpty) None
+        else {
+          val stage = computedExpressions.map {
+            item =>
+              def column(c: Column): String = {
+                if (grouped) {
+                  "$" + groupKeyOf(c).getOrElse(selectReject(s"'$item' uses the column '$c' which is not in GROUP BY"))
+                }
+                else {
+                  val path = columnPath(c)
+                  // a numeric part is no array index in an aggregation expression
+                  if (path.split('.').exists(part => part.nonEmpty && part.forall(ch => ch >= '0' && ch <= '9'))) {
+                    selectReject("an array index is not supported in a column of a function or arithmetic in the select list")
+                  }
+                  "$" + path
+                }
+              }
+              // a number, a boolean or NULL as the whole expression is a literal ($addFields takes a text as a field path)
+              val expression = selectCalc(item, column, f => aggregateField(f.toString)).expression match {
+                case value if value == null || value.isInstanceOf[Number] || value.isInstanceOf[Boolean] => Map("$literal" -> value)
+                case other                                                                               => other
+              }
+              computedFields(expressionKey(item)) -> expression
+          }
+          Some(Map("$addFields" -> ListMap.from(stage)))
+        }
+        // without ORDER BY or HAVING on a computed field the non-grouped query computes the fields after $sort, $skip and $limit (only the returned rows)
+        val lateComputed = !grouped && !hasAllColumns && computedStage.nonEmpty && !orderTargets.exists(t => computedField(t).isDefined)
+        if (!lateComputed) computedStage.foreach(stage => aggregatePipeline += stage)
+        // before $group the resolved path, after $group the field of the group key or aggregate; a computed expression is its internal field
         def orderPath(expression: Expression): String = {
           val target = aliasTarget(expression)
-          if (grouped) {
+          if (computedField(target).isDefined) computedField(target).get
+          else if (grouped) {
             groupedField(target).getOrElse(
               throw new IllegalArgumentException(s"expression '$target' is not supported in ORDER BY or HAVING with GROUP BY, DISTINCT or aggregate functions, use a group column, an aggregate function or an alias")
             )
@@ -1069,9 +1173,20 @@ class MongoSqlQueryHolder {
               }
             }
             val elements = if (singleRow) List.empty else orderBy.asScala.toList
+            // a column, an aggregate function, a function or arithmetic expression (computed) or a literal; everything else would sort by no field
+            orderTargets.foreach {
+              case _: Column => ()
+              case e if isComputedExpression(e) || isAggregateFunction(e) || isLiteralValue(e) => ()
+              case other => selectReject(s"${constructName(other)} is not supported in ORDER BY")
+            }
             val keys = elements.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
             // in ORDER BY order, the first occurrence of a field decides
             if (keys.nonEmpty) aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
+        }
+        if (lateComputed) {
+          Option(plainSelect.getOffset).foreach(offset => aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset)))
+          Option(plainSelect.getLimit).foreach(limit => aggregatePipeline += Map("$limit" -> convertScalarValue(limit.getRowCount)))
+          computedStage.foreach(stage => aggregatePipeline += stage)
         }
         val seenLabels = mutable.Map[String, String]()
         selectItems.foreach {
@@ -1118,15 +1233,19 @@ class MongoSqlQueryHolder {
               }
           }
           aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
+          // the fields of an ORDER BY expression are no part of the output (`select * from people order by lower(name)`)
+          if (computedFields.nonEmpty) aggregatePipeline += Map("$project" -> ListMap.from(computedFields.values.toList.sorted.map(f => f -> 0)))
         }
         // an aggregate label with a dot (`sum(p.age)`) cannot be a field name of $addFields / $project: the row holds it under its
         // internal field, which the rename stage below renames to the label
-        def flatLabel(se: SelectItem[?]): Boolean = grouped && se.getAlias == null && isFunction(itemExpression(se)) && labelOfItem(se).contains(".")
+        def flatAggregateLabel(se: SelectItem[?]): Boolean = grouped && se.getAlias == null && isAggregateFunction(itemExpression(se)) && labelOfItem(se).contains(".")
+        // the label of a computed expression with a dot (also an alias) would create a nested document: its field is renamed like an aggregate
+        def flatLabel(se: SelectItem[?]): Boolean = flatAggregateLabel(se) || (isComputedItem(se) && labelOfItem(se).contains("."))
         val flatLabels = selectItems.toList.filter(flatLabel)
         if (selectItems.nonEmpty && !hasAllColumns) {
           // a column whose output field is not its label (alias, unqualified column of a nested row, renamed group key) is copied to the label
           def copied(se: SelectItem[?]): Boolean =
-            !flatLabel(se) && (se.getAlias != null || rowResolved(itemExpression(se)) || (grouped && groupedField(itemExpression(se)).exists(_ != labelOfItem(se))))
+            !flatLabel(se) && (se.getAlias != null || isComputedItem(se) || rowResolved(itemExpression(se)) || (grouped && groupedField(itemExpression(se)).exists(_ != labelOfItem(se))))
           val fields: Map[String, Any] = selectItems.toList
             .filter(copied)
             .map(
@@ -1160,8 +1279,8 @@ class MongoSqlQueryHolder {
         }
         // the internal field of a label with a dot is renamed to the label inside the pipeline (MongoDB 4.4 compatible, a missing field stays missing)
         if (flatLabels.nonEmpty) {
-          // a case variant of the same aggregate shares the internal field: only its first label is kept
-          aggregatePipeline += renameStage(flatLabels.map(se => outputPath(se) -> labelOfItem(se)).distinctBy(_._1))
+          // a case variant of the same aggregate or expression shares the internal field and label: only the first is kept
+          aggregatePipeline += renameStage(flatLabels.map(se => outputPath(se) -> labelOfItem(se)).distinctBy(pair => (pair._1, pair._2.toLowerCase)))
         }
         if (usesMergedRow) {
           aggregatePipeline.insert(
@@ -1169,13 +1288,15 @@ class MongoSqlQueryHolder {
             Map("$addFields" -> Map(MergedRowField -> Map("$mergeObjects" -> (alias.toList ++ joinNames).map("$" + _))))
           )
         }
-        Option(plainSelect.getOffset).foreach {
-          offset =>
-            aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset))
-        }
-        Option(plainSelect.getLimit).foreach {
-          limit =>
-            aggregatePipeline += Map("$limit" -> convertScalarValue(limit.getRowCount))
+        if (!lateComputed) {
+          Option(plainSelect.getOffset).foreach {
+            offset =>
+              aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset))
+          }
+          Option(plainSelect.getLimit).foreach {
+            limit =>
+              aggregatePipeline += Map("$limit" -> convertScalarValue(limit.getRowCount))
+          }
         }
       case _ => throw new IllegalArgumentException("not supported sql command type")
     }
@@ -1297,6 +1418,265 @@ class MongoSqlQueryHolder {
         case TextPiece(Some(text))                         => text
         case ExpressionPiece(result)                       => result
       }))
+    }
+  }
+
+  // --- functions and arithmetic in the select list ---
+
+  private type SqlFunction = net.sf.jsqlparser.expression.Function
+
+  private sealed trait CalcKind
+  private case object CalcText   extends CalcKind
+  private case object CalcNumber extends CalcKind
+  private case object CalcOther  extends CalcKind
+
+  // an aggregation expression with the kind of its value (a text or a number is known, a column can hold anything) and whether it can be NULL
+  private case class Calc(expression: Any, kind: CalcKind, nullable: Boolean)
+
+  private def selectReject(message: String): Nothing = throw new InvalidStatementException(message)
+
+  private def isAggregateFunction(expression: Expression): Boolean = expression match {
+    case f: SqlFunction => f.getName != null && AggregateAccumulators.contains(f.getName.toLowerCase)
+    case _              => false
+  }
+
+  private def isLiteralValue(expression: Expression): Boolean = expression match {
+    case _: net.sf.jsqlparser.expression.LongValue | _: net.sf.jsqlparser.expression.DoubleValue | _: net.sf.jsqlparser.expression.StringValue |
+        _: net.sf.jsqlparser.expression.BooleanValue | _: net.sf.jsqlparser.expression.NullValue =>
+      true
+    case _ => false
+  }
+
+  // a function that is no aggregate function, `||`, the arithmetic operators and a literal (a constant column) of the select list
+  private def isComputedExpression(expression: Expression): Boolean = expression match {
+    case _: SqlFunction => !isAggregateFunction(expression)
+    case _: TrimFunction | _: Concat | _: Addition | _: Subtraction | _: Multiplication | _: Division | _: Modulo | _: SignedExpression => true
+    case other => isLiteralValue(other)
+  }
+
+  // a function call (an aggregate or another function) anywhere in the expression
+  private def containsFunctionCall(expression: Expression): Boolean = expression match {
+    case _: SqlFunction | _: TrimFunction => true
+    case other                            => computedOperands(other).exists(containsFunctionCall)
+  }
+
+  // the construct of an expression that the select list, ORDER BY and GROUP BY do not support, for the message
+  private def constructName(expression: Expression): String = expression match {
+    case _: net.sf.jsqlparser.expression.CastExpression     => "CAST"
+    case _: net.sf.jsqlparser.expression.CaseExpression     => "CASE"
+    case _: net.sf.jsqlparser.expression.AnalyticExpression => "a window function (OVER)"
+    case other                                              => s"expression '$other'"
+  }
+
+  // the words that are no column names: the function names (before a parenthesis) and the keywords of TRIM and SUBSTRING are case insensitive
+  // (quoted text and quoted names are matched first and kept as they are)
+  private val KeywordPattern = "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b".r
+
+  // the text of an expression with lower case function names and keywords: `LOWER(name)` and `lower(name)` are the same computed field
+  private def expressionKey(expression: Expression): String =
+    KeywordPattern.replaceAllIn(expression.toString, (m: scala.util.matching.Regex.Match) => {
+      val text = m.matched
+      scala.util.matching.Regex.quoteReplacement(if (text.startsWith("'") || text.startsWith("\"") || text.startsWith("`")) text else text.toLowerCase)
+    })
+
+  private def functionArguments(f: SqlFunction): List[Expression] =
+    Option(f.getParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty) ++
+      Option(f.getNamedParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty)
+
+  // the operands of a computed expression (and of a parenthesis)
+  private def computedOperands(expression: Expression): List[Expression] = expression match {
+    case f: SqlFunction                                                       => functionArguments(f)
+    case t: TrimFunction                                                      => List(t.getExpression, t.getFromExpression).filter(_ != null)
+    case b: net.sf.jsqlparser.expression.BinaryExpression if isComputedExpression(b) => List(b.getLeftExpression, b.getRightExpression)
+    case s: SignedExpression                                                  => List(s.getExpression)
+    case p: ParenthesedExpressionList[?] if p.size == 1                       => List(p.get(0).asInstanceOf[Expression])
+    case _                                                                    => List.empty
+  }
+
+  // the aggregate functions of an expression, also inside functions and arithmetic (ROUND(AVG(age), 1))
+  private def aggregatesIn(expression: Expression): List[SqlFunction] =
+    expression match {
+      case f: SqlFunction if isAggregateFunction(f) => List(f)
+      case other                                    => computedOperands(other).flatMap(aggregatesIn)
+    }
+
+  // The aggregation expression of a function or an arithmetic expression of the select list. Columns and aggregate functions are
+  // resolved by the caller (`column` and `aggregate` return the field path with its leading $). SQL semantics: a NULL or missing operand gives
+  // NULL; MongoDB would return "" for $toLower, $toUpper and $substrCP and fail for $strLenCP, so these are wrapped. Everything that works on a text
+  // converts a number to its text first ($convert, an array or a document is an error of the server).
+  private def selectCalc(expression: Expression, column: Column => String, aggregate: SqlFunction => String): Calc = {
+    def calc(e: Expression): Calc = selectCalc(e, column, aggregate)
+    def number(c: Calc, what: String): Any = {
+      if (c.kind == CalcText) selectReject(s"$what needs numbers, not text")
+      c.expression
+    }
+    def asText(c: Calc): Any =
+      if (c.kind == CalcText) c.expression
+      else Map[String, Any]("$convert" -> Map[String, Any]("input" -> c.expression, "to" -> "string", "onNull" -> null))
+    // an integer literal that fits is Int32 (an Int32 column plus 1 stays Int32, MongoDB widens on overflow)
+    def integer(value: Long): Any = if (value.isValidInt) Int.box(value.toInt) else Long.box(value)
+    def isNull(variable: String): Any = Map("$eq" -> List(Map("$ifNull" -> List("$$" + variable, null)), null))
+    // a function of one text: NULL in, NULL out
+    def onText(argument: Expression, result: CalcKind)(build: Any => Any): Calc = {
+      val text = calc(argument)
+      if (!text.nullable) Calc(build(asText(text)), result, nullable = false)
+      else
+        Calc(
+          Map("$let" -> Map("vars" -> Map("v" -> asText(text)), "in" -> Map("$cond" -> List(isNull("v"), null, build("$$v"))))),
+          result,
+          nullable = true
+        )
+    }
+    def arithmetic(operator: String, operands: Expression*): Calc = {
+      val parts = operands.map(calc)
+      Calc(Map(operator -> parts.map(p => number(p, "arithmetic")).toList), CalcNumber, parts.exists(_.nullable))
+    }
+    def concatParts(e: Expression): List[Expression] = e match {
+      case c: Concat => concatParts(c.getLeftExpression) ++ concatParts(c.getRightExpression)
+      case other     => List(other)
+    }
+    def concat(arguments: List[Expression]): Calc = {
+      if (arguments.isEmpty) selectReject("CONCAT needs at least one argument")
+      val parts = arguments.map(calc)
+      Calc(Map("$concat" -> parts.map(asText)), CalcText, parts.exists(_.nullable))
+    }
+    def trim(operator: String, input: Expression, chars: Option[Expression]): Calc = {
+      val text      = calc(input)
+      val charsCalc = chars.map(calc)
+      val base      = Map[String, Any]("input" -> asText(text))
+      Calc(Map(operator -> charsCalc.fold(base)(c => base + ("chars" -> asText(c)))), CalcText, text.nullable || charsCalc.exists(_.nullable))
+    }
+    def negativeLiteral(e: Expression): Boolean = e match {
+      case p: ParenthesedExpressionList[?] if p.size == 1 => negativeLiteral(p.get(0).asInstanceOf[Expression])
+      case s: SignedExpression =>
+        s.getSign == '-' && (s.getExpression match {
+          case l: net.sf.jsqlparser.expression.LongValue   => l.getValue > 0
+          case d: net.sf.jsqlparser.expression.DoubleValue => d.getValue > 0
+          case _                                           => false
+        })
+      case _ => false
+    }
+    // SUBSTRING(s, start [, length]) and SUBSTRING(s FROM start [FOR length]) as in standard SQL: start is 1-based and the characters are the positions
+    // from start to start + length - 1 (`substring('Cheryl', 0, 3)` is 'Ch'); without a length the rest from the start (at least position 1). A negative
+    // literal length is rejected, a computed negative length is 0.
+    def substring(f: SqlFunction, arguments: List[Expression]): Calc = {
+      val names = Option(f.getNamedParameters).map(_.getNames.asScala.toList.map(n => Option(n).getOrElse("").toLowerCase)).getOrElse(List.empty)
+      val (source, start, length) = (names, arguments) match {
+        case (List("", "from"), List(s, a))         => (s, a, None)
+        case (List("", "from", "for"), List(s, a, b)) => (s, a, Some(b))
+        case (List(), List(s, a))                   => (s, a, None)
+        case (List(), List(s, a, b))                => (s, a, Some(b))
+        case _ => selectReject(s"function ${f.getName} needs a text, a start and optionally a length in the select list")
+      }
+      length.foreach(l => if (negativeLiteral(l)) selectReject("SUBSTRING needs a length that is not negative"))
+      val text   = calc(source)
+      val from   = calc(start)
+      val count  = length.map(calc)
+      val vars   = Map[String, Any]("v" -> asText(text), "s" -> number(from, "SUBSTRING")) ++ count.map(c => "l" -> number(c, "SUBSTRING"))
+      val checks = (List("v" -> text.nullable, "s" -> from.nullable) ++ count.map(c => "l" -> c.nullable).toList).filter(_._2).map(c => isNull(c._1))
+      // the first character (1-based, at least 1) and the number of characters from the (unclamped) start to start + length
+      val first = Map("$max" -> List("$$s", 1))
+      val rest = count.fold[Any](Map("$strLenCP" -> "$$v"))(
+        _ => Map("$max" -> List(Map("$subtract" -> List(Map("$add" -> List("$$s", Map("$max" -> List("$$l", 0)))), first)), 0))
+      )
+      val body = Map("$substrCP" -> List("$$v", Map("$subtract" -> List(first, 1)), rest))
+      Calc(Map("$let" -> Map("vars" -> vars, "in" -> (if (checks.isEmpty) body else Map("$cond" -> List(Map("$or" -> checks), null, body))))), CalcText, checks.nonEmpty)
+    }
+    def coalesce(arguments: List[Expression]): Calc = {
+      val parts = arguments.map(calc)
+      val kinds = parts.map(_.kind).distinct
+      val nullable = parts.forall(_.nullable)
+      // $ifNull returns a missing last argument as missing (no field), SQL gives NULL
+      val last = if (nullable) Map("$ifNull" -> List(parts.last.expression, null)) else parts.last.expression
+      Calc(parts.init.foldRight[Any](last)((part, rest) => Map("$ifNull" -> List(part.expression, rest))), if (kinds.size == 1) kinds.head else CalcOther, nullable)
+    }
+    def function(f: SqlFunction): Calc = {
+      val name      = f.getName.toLowerCase
+      val arguments = functionArguments(f)
+      def arity(min: Int, max: Int): Unit =
+        if (arguments.size < min || arguments.size > max) {
+          selectReject(s"function ${f.getName} needs ${if (min == max) min.toString else s"$min to $max"} argument(s) in the select list")
+        }
+      if (f.isDistinct || f.isAllColumns) selectReject(s"function ${f.getName} is not supported in the select list")
+      name match {
+        case "concat" =>
+          concat(arguments)
+        case "lower" =>
+          arity(1, 1)
+          onText(arguments.head, CalcText)(v => Map("$toLower" -> v))
+        case "upper" =>
+          arity(1, 1)
+          onText(arguments.head, CalcText)(v => Map("$toUpper" -> v))
+        case "length" | "char_length" =>
+          arity(1, 1)
+          onText(arguments.head, CalcNumber)(v => Map("$strLenCP" -> v))
+        case "substring" =>
+          substring(f, arguments)
+        case "trim" =>
+          arity(1, 1)
+          trim("$trim", arguments.head, None)
+        case "ltrim" =>
+          arity(1, 1)
+          trim("$ltrim", arguments.head, None)
+        case "rtrim" =>
+          arity(1, 1)
+          trim("$rtrim", arguments.head, None)
+        case "coalesce" =>
+          arity(1, Int.MaxValue)
+          coalesce(arguments)
+        case "ifnull" =>
+          arity(2, 2)
+          coalesce(arguments)
+        case "abs" =>
+          arity(1, 1)
+          val value = calc(arguments.head)
+          Calc(Map("$abs" -> number(value, "ABS")), CalcNumber, value.nullable)
+        case "round" =>
+          arity(1, 2)
+          val parts = arguments.map(calc)
+          Calc(Map("$round" -> parts.map(p => number(p, "ROUND"))), CalcNumber, parts.exists(_.nullable))
+        case _ =>
+          selectReject(s"function ${f.getName} is not supported in the select list")
+      }
+    }
+    expression match {
+      case p: ParenthesedExpressionList[?] if p.size == 1 => calc(p.get(0).asInstanceOf[Expression])
+      case c: Column                                      => Calc(column(c), CalcOther, nullable = true)
+      case f: SqlFunction if isAggregateFunction(f)       => Calc("$" + aggregate(f), CalcOther, nullable = true)
+      case f: SqlFunction                                 => function(f)
+      case t: TrimFunction =>
+        val operator = Option(t.getTrimSpecification).map(_.toString.toUpperCase) match {
+          case Some("LEADING")  => "$ltrim"
+          case Some("TRAILING") => "$rtrim"
+          case _                => "$trim"
+        }
+        // TRIM(s), TRIM(BOTH|LEADING|TRAILING FROM s), TRIM('x' FROM s)
+        if (t.getFromExpression != null) trim(operator, t.getFromExpression, Option(t.getExpression)) else trim(operator, t.getExpression, None)
+      case c: Concat         => concat(concatParts(c))
+      case b: Addition       => arithmetic("$add", b.getLeftExpression, b.getRightExpression)
+      case b: Subtraction    => arithmetic("$subtract", b.getLeftExpression, b.getRightExpression)
+      case b: Multiplication => arithmetic("$multiply", b.getLeftExpression, b.getRightExpression)
+      case b: Division       => arithmetic("$divide", b.getLeftExpression, b.getRightExpression)
+      case b: Modulo         => arithmetic("$mod", b.getLeftExpression, b.getRightExpression)
+      case s: SignedExpression =>
+        if (s.getSign != '-' && s.getSign != '+') selectReject(s"the sign ${s.getSign} is not supported in the select list")
+        (s.getSign, s.getExpression) match {
+          case ('-', l: net.sf.jsqlparser.expression.LongValue)   => Calc(integer(-l.getValue), CalcNumber, nullable = false)
+          case ('-', d: net.sf.jsqlparser.expression.DoubleValue) => Calc(-d.getValue, CalcNumber, nullable = false)
+          case ('-', other) =>
+            val value = calc(other)
+            Calc(Map("$multiply" -> List(-1, number(value, "a sign"))), CalcNumber, value.nullable)
+          case (_, other) =>
+            val value = calc(other)
+            number(value, "a sign")
+            value
+        }
+      case e: net.sf.jsqlparser.expression.LongValue    => Calc(integer(e.getValue), CalcNumber, nullable = false)
+      case e: net.sf.jsqlparser.expression.DoubleValue  => Calc(e.getValue, CalcNumber, nullable = false)
+      case e: net.sf.jsqlparser.expression.StringValue  => Calc(Map("$literal" -> e.getNotExcapedValue), CalcText, nullable = false)
+      case e: net.sf.jsqlparser.expression.BooleanValue => Calc(e.getValue, CalcOther, nullable = false)
+      case _: net.sf.jsqlparser.expression.NullValue    => Calc(null, CalcOther, nullable = true)
+      case other => selectReject(s"expression '$other' is not supported in a function or arithmetic of the select list")
     }
   }
 
@@ -1489,9 +1869,21 @@ class MongoSqlQueryHolder {
   }
 
   // the left side of a comparison in the WHERE of UPDATE and DELETE: a column is resolved like the target of SET, every other expression keeps its text
-  private def whereColumnPath(expression: Expression): String = expression match {
-    case c: net.sf.jsqlparser.schema.Column => updateColumnPath(c)
-    case other                              => other.toString
+  private def whereColumnPath(expression: Expression): String = {
+    rejectExpressionInWhere(expression)
+    expression match {
+      case c: net.sf.jsqlparser.schema.Column => updateColumnPath(c)
+      case other                              => other.toString
+    }
+  }
+
+  // a function or an arithmetic expression on the left side of a comparison would be a field named like its text and match no or every document
+  private def rejectExpressionInWhere(expression: Expression): Unit = unwrapSingle(expression) match {
+    case _: SqlFunction | _: TrimFunction => throw new InvalidStatementException("functions in WHERE are not supported, compare a column")
+    case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: Modulo | _: SignedExpression | _: net.sf.jsqlparser.expression.CastExpression |
+        _: net.sf.jsqlparser.expression.CaseExpression =>
+      throw new InvalidStatementException("expressions in WHERE are not supported, compare a column")
+    case _ => ()
   }
 
   private def convertDeleteStatement(delete: Delete): Unit = {
