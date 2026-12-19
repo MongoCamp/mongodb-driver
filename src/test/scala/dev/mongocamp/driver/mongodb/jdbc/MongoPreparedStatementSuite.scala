@@ -1639,6 +1639,25 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     }
   }
 
+  test("a bound scalar parameter on the left side of a comparison is rejected and deletes nothing") {
+    seedDocumentParam(Document("a" -> 1))
+    val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE ? IS NULL OR a = ?")
+    st.setString(1, "x")
+    st.setInt(2, 2)
+    intercept[SQLException](st.executeUpdate())
+    assertEquals(storedDocuments().size, 1)
+  }
+
+  test("a text in the select list that looks like a placeholder is no document parameter") {
+    seedDocumentParam(Document("a" -> 1))
+    val st = connection.prepareStatement("SELECT 'x :mongocamp_p1' AS t FROM prepared_document_param WHERE data = ?")
+    st.setObject(1, Map("a" -> 1))
+    val rs = st.executeQuery()
+    assert(rs.next())
+    assertEquals(rs.getString("t"), "x :mongocamp_p1")
+    assert(!rs.next())
+  }
+
   test("a document or array parameter in the select list, GROUP BY and ORDER BY is rejected") {
     seedDocumentParam(Document("a" -> 1))
     List(

@@ -945,7 +945,6 @@ class SelectSqlSuite extends BasePersonSuite {
   test("the whole ORDER BY of an aggregate query without GROUP BY and DISTINCT is ignored") {
     List(
       "select count(*) as cnt from people order by id, cnt",
-      "select count(*) as cnt from people order by 1",
       "select count(*) as cnt from people order by age + 1",
       "select count(*) as cnt from people order by lower(name)"
     ).foreach {
@@ -1554,12 +1553,14 @@ class SelectSqlSuite extends BasePersonSuite {
         val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
         assert(e.getMessage.contains("expressions in WHERE are not supported"), s"$sql: ${e.getMessage}")
     }
-    List("select name from people where lower(name) = 'x'", "select name from people where 'x' = lower(name)").foreach {
+    List("select name from people where lower(name) = 'x'", "select name from people where name = lower('x')").foreach {
       sql =>
         val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
         assert(e.getMessage.contains("functions in WHERE are not supported"), s"$sql: ${e.getMessage}")
     }
-    MongoSqlQueryHolder("select name from people where 1 = 1")
+    // a literal on the left side is rejected, it would be a field named like the literal
+    val literal = intercept[InvalidStatementException](MongoSqlQueryHolder("select name from people where 1 = 1"))
+    assert(literal.getMessage.contains("the left side of a comparison in WHERE must be a column"), literal.getMessage)
   }
 
   test("select list: a literal or a position in GROUP BY is rejected") {
@@ -1589,5 +1590,166 @@ class SelectSqlSuite extends BasePersonSuite {
     val lower = rows("select count(*) as c, lower('X') as l from select_empty_literal")
     assertEquals(lower.size, 1)
     assertEquals(lower.head.getString("l"), "x")
+  }
+
+  test("WHERE: a literal, NULL, a date or a value on the left side of a comparison is rejected") {
+    List(
+      "select name from people where 1 = 1",
+      "select name from people where 'x' = name",
+      "select name from people where null is null",
+      "select name from people where 'a' in ('a', 'b')",
+      "select name from people where 'a' like 'a%'",
+      "select name from people where 1 between 0 and 2",
+      "select name from people where true = true",
+      "select name from people where DATE '2020-01-01' = birthDate"
+    ).foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("the left side of a comparison in WHERE must be a column"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("a field path with a $ or an empty part is rejected in the select list, WHERE, ON, GROUP BY and ORDER BY") {
+    List(
+      "select name from people where \"$expr\" in (true, 1)",
+      "select coalesce(\"$ROOT\", 0) as c from people",
+      "select \"$NOW\" || '' as c from people",
+      "select \"$name\" from people",
+      "select name from people where \"\".name = 'x'",
+      "select gender, count(*) from people group by \"$gender\"",
+      "select name from people order by \"$name\"",
+      "select p.name from people p join t11r4_orders o on p.\"$id\" = o.pid"
+    ).foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("not a valid field path"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("a JOIN finds a collection with a quoted name that contains a space") {
+    val dao = TestDatabase.provider.dao("a o")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("pid" -> 1, "total" -> 10)).result()
+    try {
+      val joined = rows("select p.name, o.total from people p join \"a o\" o on p.id = o.pid")
+      assertEquals(joined.size, 1)
+      assertEquals(num(joined.head, "total"), 10L)
+      assertEquals(rows("select p.name from people p join \"a o\" on p.id = \"a o\".pid").size, 1)
+    }
+    finally dao.drop().result()
+  }
+
+  test("ORDER BY a position or a literal is rejected instead of ignored") {
+    List(
+      "select name from people order by 1",
+      "select name from people order by 'name'",
+      "select count(*) as cnt from people order by 1",
+      "select gender, count(*) as cnt from people group by gender order by 1"
+    ).foreach {
+      sql =>
+        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+        assert(e.getMessage.contains("positions and literals are not supported in ORDER BY"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  private def withCaseCollection[T](name: String, docs: org.mongodb.scala.bson.collection.immutable.Document*)(body: => T): T = {
+    val dao = TestDatabase.provider.dao(name)
+    dao.drop().result()
+    docs.foreach(doc => dao.insertOne(doc).result())
+    try body
+    finally dao.drop().result()
+  }
+
+  test("aggregates over columns that differ only in case are different aggregates") {
+    withCaseCollection(
+      "aggregate_case",
+      org.mongodb.scala.bson.collection.immutable.Document("Age" -> 1, "age" -> 10),
+      org.mongodb.scala.bson.collection.immutable.Document("Age" -> 2, "age" -> 20)
+    ) {
+      val row = rows("select sum(Age) as a, SUM(age) as b, SUM(Age) as c from aggregate_case").head
+      assertEquals(num(row, "a"), 3L)
+      assertEquals(num(row, "b"), 30L)
+      assertEquals(num(row, "c"), 3L)
+    }
+  }
+
+  test("a column named like a TRIM keyword keeps its case in the select list") {
+    withCaseCollection(
+      "keyword_case",
+      org.mongodb.scala.bson.collection.immutable.Document("Leading" -> 1, "leading" -> 10)
+    ) {
+      val row = rows("select Leading + 1 as x, leading + 1 as y from keyword_case").head
+      assertEquals(num(row, "x"), 2L)
+      assertEquals(num(row, "y"), 11L)
+    }
+  }
+
+  test("a quoted value with a dot in WHERE is the whole text") {
+    withCaseCollection("dot_value", org.mongodb.scala.bson.collection.immutable.Document("a" -> "x.y"), org.mongodb.scala.bson.collection.immutable.Document("a" -> "y")) {
+      assertEquals(rows("select a from dot_value where a = \"x.y\"").map(_.getString("a")), List("x.y"))
+      assertEquals(rows("select a from dot_value where a in (\"x.y\")").map(_.getString("a")), List("x.y"))
+    }
+  }
+
+
+  test("a parenthesised column on the left side of WHERE is the column") {
+    assertEquals(rows("select id from people where (id) = 1").size, 1)
+    assertEquals(rows("select id from people where ((id)) = 1").size, 1)
+  }
+
+  test("a non-column on the left side of WHERE is rejected") {
+    List("1 = id", "NULL = id", "@x = 1", "[1, 2] = id", "(id, age) = (1, 2)", "(select 1) = 1", "? = 1").foreach {
+      condition =>
+        val sql = s"select id from people where $condition"
+        val e   = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        if (!condition.startsWith("?") && !condition.startsWith("@")) assert(e.getMessage.contains("must be a column"), s"$sql: ${e.getMessage}")
+    }
+  }
+
+  test("ORDER BY a label that stands for a literal works, ORDER BY NULL is rejected") {
+    val result = rows("select 'x' as k, name from people order by k, name")
+    assert(result.nonEmpty)
+    assertEquals(result.head.getString("k"), "x")
+    val e = intercept[InvalidStatementException](MongoSqlQueryHolder("select name from people order by null"))
+    assert(e.getMessage.contains("positions and literals are not supported in ORDER BY"), e.getMessage)
+  }
+
+  test("the same label for aggregates over columns that differ in case is ambiguous") {
+    withCaseCollection("ambiguous_case", org.mongodb.scala.bson.collection.immutable.Document("Age" -> 1, "age" -> 10)) {
+      val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select sum(Age) as s, sum(age) as s from ambiguous_case"))
+      assert(e.getMessage.contains("ambiguous column"), e.getMessage)
+      // the same aggregate twice with other function name case is one column
+      assertEquals(rows("select sum(Age) as s, SUM(Age) as s from ambiguous_case").size, 1)
+    }
+  }
+
+  test("a TRIM keyword is lower-cased only directly inside the call") {
+    withCaseCollection("keyword_nested", org.mongodb.scala.bson.collection.immutable.Document("Leading" -> "A", "leading" -> "B")) {
+      val row = rows("select trim(lower(Leading)) as x, trim(lower(leading)) as y from keyword_nested").head
+      assertEquals(row.getString("x"), "a")
+      assertEquals(row.getString("y"), "b")
+    }
+  }
+
+  test("a parenthesis inside a string does not change the expression key") {
+    val row = rows("select trim('a(b') as x, trim('a(B') as y, lower('a(b') as l1, lower('a(B') as l2 from people where id = 1").head
+    assertEquals(row.getString("x"), "a(b")
+    assertEquals(row.getString("y"), "a(B")
+    assertEquals(row.getString("l1"), "a(b")
+    assertEquals(row.getString("l2"), "a(b")
+  }
+
+  test("a bare dotted value keeps the last part, a quoted one is the whole text") {
+    withCaseCollection("dot_bare", org.mongodb.scala.bson.collection.immutable.Document("a" -> "c"), org.mongodb.scala.bson.collection.immutable.Document("a" -> "b.c")) {
+      assertEquals(rows("select a from dot_bare where a = b.c").map(_.getString("a")), List("c"))
+      assertEquals(rows("select a from dot_bare where a = \"b.c\"").map(_.getString("a")), List("b.c"))
+    }
+  }
+
+  test("a JOIN on a schema-qualified collection or a subquery is rejected") {
+    val schema = intercept[InvalidStatementException](MongoSqlQueryHolder("select p.id from people p join db.orders o on p.id = o.pid"))
+    assert(schema.getMessage.contains("a JOIN on a collection of another database is not supported"), schema.getMessage)
+    val sub = intercept[InvalidStatementException](MongoSqlQueryHolder("select p.id from people p join (select 1 as pid) o on p.id = o.pid"))
+    assert(sub.getMessage.contains("a subquery in JOIN is not supported"), sub.getMessage)
   }
 }

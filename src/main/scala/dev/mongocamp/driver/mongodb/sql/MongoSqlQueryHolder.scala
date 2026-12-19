@@ -418,8 +418,11 @@ class MongoSqlQueryHolder {
           case _                   => t.getStringValue
         }
       case e: net.sf.jsqlparser.schema.Column =>
-        val raw  = e.getColumnName
-        val name = unquoteName(raw)
+        // the parser splits a quoted "x.y" at the dot: the whole quoted text is the value, a bare b.c keeps the last part
+        val raw    = e.getColumnName
+        val full   = e.getFullyQualifiedName
+        val quoted = full.nonEmpty && "\"`[".contains(full.head)
+        val name   = if (quoted) unquoteParts(full) else unquoteName(raw)
         // a quoted value stays text, only a bare word is converted to a number or boolean
         if (name != raw) name else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
       case e: SignedExpression =>
@@ -463,7 +466,9 @@ class MongoSqlQueryHolder {
     if (structuredParameters.nonEmpty) {
       text.foreach {
         t =>
-          if (structuredParameters.keys.exists(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(t).isDefined)) {
+          // quoted text and quoted names are no placeholders
+          val unquoted = "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`".r.replaceAllIn(t, "")
+          if (structuredParameters.keys.exists(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined)) {
             throw new StructuredParameterException(s"a document or array parameter is not supported in $clause")
           }
       }
@@ -750,9 +755,15 @@ class MongoSqlQueryHolder {
         //   (a later table wins on the same field name, like `*`) for a join
         // - a dotted name whose prefix is no table or alias is a nested field (`address.city`)
         // - a table name used after it got an alias is an error
+        // a part that is empty or starts with $ would be an operator or a variable in a field path
+        def rejectInvalidParts(parts: List[String]): Unit =
+          if (parts.exists(part => part.isEmpty || part.startsWith("$"))) {
+            concatReject(s"the column <${parts.mkString(".")}> is not a valid field path")
+          }
         def resolveColumn(name: String, tables: Seq[String]): (String, Boolean) = {
           // every part is unquoted ("people".name, "address"."city"); only the first part is compared with a table or alias
           val parts     = stripBaseSchema(splitName(name).map(unquoteName))
+          rejectInvalidParts(parts)
           val dot       = parts.size > 1
           val qualifier = if (dot) parts.head else ""
           val rest      = parts.tail.mkString(".")
@@ -781,12 +792,23 @@ class MongoSqlQueryHolder {
           .foreach(
             join => {
               var lookupMap = Map[String, Any]()
+              // the collection of the joined table from its parsed name (unquoted, no alias; a single quote is dropped like in getCollection)
+              val joinCollection = join.getRightItem match {
+                case t: Table =>
+                  if (t.getSchemaName != null) {
+                    throw new InvalidStatementException("a JOIN on a collection of another database is not supported, $lookup reads collections of the same database")
+                  }
+                  splitName(t.getFullyQualifiedName).map(part => unquoteName(part.trim).replace("'", "")).mkString(".")
+                case _: net.sf.jsqlparser.statement.select.ParenthesedSelect =>
+                  throw new InvalidStatementException("a subquery in JOIN is not supported")
+                case other => unquoteParts(Option(other.getAlias).fold(other.toString)(a => other.toString.replace(a.toString, "")).trim)
+              }
               join.getRightItem.getAlias match {
                 case null =>
-                  lookupMap += "from" -> unquoteParts(join.getRightItem.toString.trim)
-                  lookupMap += "as"   -> unquoteParts(join.getRightItem.toString.trim)
+                  lookupMap += "from" -> joinCollection
+                  lookupMap += "as"   -> joinCollection
                 case _ =>
-                  lookupMap += "from" -> unquoteParts(join.getRightItem.toString.replace(join.getRightItem.getAlias.toString, "").trim)
+                  lookupMap += "from" -> joinCollection
                   lookupMap += "as"   -> unquoteName(join.getRightItem.getAlias.getName)
                   aliasedTableNames += (join.getFromItem match {
                     case t: Table => unquoteName(t.getName.trim)
@@ -798,7 +820,9 @@ class MongoSqlQueryHolder {
               joinNames += joinName
               // the field of a column qualified by a table (quotes removed, qualifier matched ignoring case): "j""k".pid is pid for the table j"k
               def fieldOf(c: Column, table: String): Option[String] = {
-                val text = stripBaseSchema(splitName(c.getFullyQualifiedName).map(unquoteName)).mkString(".")
+                val fieldParts = stripBaseSchema(splitName(c.getFullyQualifiedName).map(unquoteName))
+                rejectInvalidParts(fieldParts)
+                val text = fieldParts.mkString(".")
                 if (text.length > table.length + 1 && text.regionMatches(true, 0, table + ".", 0, table.length + 1)) Some(text.substring(table.length + 1))
                 else None
               }
@@ -864,8 +888,9 @@ class MongoSqlQueryHolder {
         val rowStageIndex = aggregatePipeline.size
         // a function on the left side of a WHERE comparison would be a field named like the call and match nothing
         def wherePath(expression: Expression): String = {
-          rejectExpressionInWhere(expression)
-          columnPath(expression)
+          val unwrapped = unwrapSingle(expression)
+          rejectExpressionInWhere(unwrapped)
+          columnPath(unwrapped)
         }
         Option(plainSelect.getWhere).foreach {
           where =>
@@ -881,12 +906,7 @@ class MongoSqlQueryHolder {
         val qualifiers = ((if (baseFullParts.size > 1) List(baseFullParts.mkString(".")) else List.empty[String]) ++ alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
         def isStar(se: SelectItem[?]): Boolean = isAllColumns(se)
         // `distinct(name)` selects the column name
-        def unwrap(expression: Expression): Expression =
-          expression match {
-            case p: ParenthesedExpressionList[?] if p.size == 1 => unwrap(p.get(0))
-            case other                                          => other
-          }
-        def itemExpression(se: SelectItem[?]): Expression = unwrap(se.getExpression.asInstanceOf[Expression])
+        def itemExpression(se: SelectItem[?]): Expression = unwrapSingle(se.getExpression.asInstanceOf[Expression])
         def isFunction(expression: Expression): Boolean = expression.isInstanceOf[net.sf.jsqlparser.expression.Function]
         def isComputedItem(se: SelectItem[?]): Boolean = isComputedExpression(itemExpression(se))
         // GROUP BY, DISTINCT (grouped by the selected columns) and aggregate functions without GROUP BY group the rows
@@ -937,13 +957,13 @@ class MongoSqlQueryHolder {
         val selectedColumns = selectItems.toList.map(itemExpression).filterNot(isFunction).distinctBy(columnPath)
         maybeGroupByElement.foreach {
           groupBy =>
-            groupBy.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrap(e)).foreach {
+            groupBy.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrapSingle(e)).foreach {
               case _: Column => ()
               case e if isLiteralValue(e) => selectReject("positions and literals are not supported in GROUP BY, group by a column")
               case _ => selectReject("expressions in GROUP BY are not supported, group by a column")
             }
         }
-        val keyExpressions: List[Expression] = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrap(e))) match {
+        val keyExpressions: List[Expression] = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrapSingle(e))) match {
           case Some(groupBy) if maybeDistinct.nonEmpty && !selectItems.exists(se => isFunction(itemExpression(se))) =>
             selectedColumns.foreach {
               c =>
@@ -978,7 +998,7 @@ class MongoSqlQueryHolder {
         val selectAliases: Map[String, Expression] =
           selectItems.toList.flatMap(se => Option(se.getAlias).map(a => unquoteName(a.getName).toLowerCase -> itemExpression(se))).toMap
         def aliasTarget(expression: Expression): Expression =
-          unwrap(expression) match {
+          unwrapSingle(expression) match {
             // the parser splits a dot inside quotes ("p.q" is the qualified column p.q), so a column with a dot is never an alias
             case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(unquoteName(c.toString).toLowerCase, c)
             case other                                  => other
@@ -988,6 +1008,11 @@ class MongoSqlQueryHolder {
         // ORDER BY that is not selected is computed too (the final $project drops its field); the same expression (by its normalized text) is one field.
         val orderTargets: List[Expression] =
           Option(plainSelect.getOrderByElements).filterNot(_ => singleRow).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))
+        // a position (ORDER BY 1) or a literal (also NULL) sorts by no field: it is rejected instead of ignored (also when the ORDER BY of an aggregate query is not used);
+        // the raw element is checked, a label that stands for a literal (SELECT 'x' AS k ... ORDER BY k) is a column
+        Option(plainSelect.getOrderByElements).map(_.asScala.toList).getOrElse(List.empty).map(e => unwrapSingle(e.getExpression)).find(isLiteralValue).foreach {
+          _ => selectReject("positions and literals are not supported in ORDER BY, order by a column")
+        }
         // an aggregate needs a group: without grouping it would sort by a field named like the call
         orderTargets.find(e => aggregatesIn(e).nonEmpty).foreach {
           e => if (!grouped) selectReject(s"an aggregate function in ORDER BY needs GROUP BY or an aggregate select list, '$e' is not supported here")
@@ -1010,7 +1035,7 @@ class MongoSqlQueryHolder {
             case p: ParenthesedExpressionList[?]                            => p.asScala.toList.flatMap(e => functionsIn(e))
             case _                                                          => List.empty
           }
-        // every aggregate of the query (select list, HAVING, ORDER BY), matched case-insensitively by its text; its field after $group
+        // every aggregate of the query (select list, HAVING, ORDER BY), matched by its text with lower case function names (the column names keep their case); its field after $group
         // is its text, or a generated name when the text contains a dot (not allowed in a field name)
         val aggregates: List[net.sf.jsqlparser.expression.Function] =
           if (!grouped) List.empty
@@ -1019,18 +1044,18 @@ class MongoSqlQueryHolder {
               (Option(plainSelect.getHaving).toList.flatMap(functionsIn) ++ orderTargets).collect {
                 // a selected function or arithmetic expression (also by its alias) is computed, not an aggregate
                 case f: net.sf.jsqlparser.expression.Function if computedField(f).isEmpty => f
-              }).distinctBy(_.toString.toLowerCase)
+              }).distinctBy(expressionKey)
         // only aggregate functions can be evaluated after grouping, other functions of HAVING and ORDER BY (lower(name), ...) are rejected
         aggregates.find(f => !AggregateAccumulators.contains(f.getName.toLowerCase)).foreach {
           f => throw new IllegalArgumentException(s"function '$f' is not an aggregate function and is not supported with GROUP BY, DISTINCT, HAVING or aggregate functions")
         }
         val aggregateFields: Map[String, String] = aggregates.zipWithIndex.map {
-          case (f, i) => f.toString.toLowerCase -> (if (f.toString.contains(".")) s"$AggregatePrefix$i" else f.toString)
+          case (f, i) => expressionKey(f) -> (if (f.toString.contains(".")) s"$AggregatePrefix$i" else f.toString)
         }.toMap
-        def aggregateField(expressionName: String): String = aggregateFields.getOrElse(expressionName.toLowerCase, expressionName)
+        def aggregateField(expression: Expression): String = aggregateFields.getOrElse(expressionKey(expression), expression.toString)
         // the field of a group key or an aggregate after $group
         def groupedField(expression: Expression): Option[String] =
-          groupKeyOf(expression).orElse(if (isAggregateFunction(expression)) Some(aggregateField(expression.toString)) else None)
+          groupKeyOf(expression).orElse(if (isAggregateFunction(expression)) Some(aggregateField(expression)) else None)
         def outputPath(se: SelectItem[?]): String =
           computedField(itemExpression(se)).getOrElse(
             if (grouped) groupedField(itemExpression(se)).getOrElse(columnPath(itemExpression(se))) else columnPath(itemExpression(se))
@@ -1039,7 +1064,7 @@ class MongoSqlQueryHolder {
         // count(*) / count(1) count rows, count(x) the rows where x is not NULL, sum/avg/min/max/... are the accumulator of the same name
         def accumulator(f: net.sf.jsqlparser.expression.Function, field: String): (Any, Option[Any]) = {
           val name = f.getName.toLowerCase
-          val arguments: List[Expression] = Option(f.getParameters).map(_.asScala.toList.map(e => unwrap(e))).getOrElse(List.empty)
+          val arguments: List[Expression] = Option(f.getParameters).map(_.asScala.toList.map(e => unwrapSingle(e))).getOrElse(List.empty)
           arguments match {
             case Nil if name == "count" && !f.isDistinct                                                            => (Map("$sum" -> 1), None)
             case List(a) if name == "count" && !f.isDistinct && (a.toString == "*" || a.isInstanceOf[net.sf.jsqlparser.expression.LongValue]) =>
@@ -1079,7 +1104,7 @@ class MongoSqlQueryHolder {
                   throw new IllegalArgumentException(s"expression '$other' is not supported with GROUP BY, DISTINCT or aggregate functions")
               }
           }
-          val computed     = aggregates.map(f => aggregateField(f.toString) -> accumulator(f, aggregateField(f.toString)))
+          val computed     = aggregates.map(f => aggregateField(f) -> accumulator(f, aggregateField(f)))
           val accumulators = computed.map { case (field, (acc, _)) => field -> acc }
           val groupId      = ListMap.from(groupKeys.map { case (field, path) => field -> ("$" + path) })
           val firsts       = groupKeys.map { case (field, path) => field -> Map("$first" -> ("$" + path)) }
@@ -1091,7 +1116,7 @@ class MongoSqlQueryHolder {
             // HAVING without GROUP BY: an empty input is one group of the empty aggregate (count 0, every other aggregate NULL) that
             // the HAVING condition decides about; $facet always outputs one document, so the group falls back to that row.
             // The same for a function or arithmetic expression over aggregates (`coalesce(max(age), 0)`, `count(*) * 2`): it is computed on the empty aggregate
-            val emptyAggregate = ListMap.from(aggregates.map(f => aggregateField(f.toString) -> (if (f.getName.equalsIgnoreCase("count")) 0 else null)))
+            val emptyAggregate = ListMap.from(aggregates.map(f => aggregateField(f) -> (if (f.getName.equalsIgnoreCase("count")) 0 else null)))
             aggregatePipeline += Map("$facet" -> Map("g" -> groupStages))
             aggregatePipeline += Map("$unwind" -> Map("path" -> "$g", "preserveNullAndEmptyArrays" -> true))
             aggregatePipeline += Map("$replaceRoot" -> Map("newRoot" -> Map("$ifNull" -> List("$g", Map("$literal" -> emptyAggregate)))))
@@ -1120,7 +1145,7 @@ class MongoSqlQueryHolder {
                 }
               }
               // a number, a boolean or NULL as the whole expression is a literal ($addFields takes a text as a field path)
-              val expression = selectCalc(item, column, f => aggregateField(f.toString)).expression match {
+              val expression = selectCalc(item, column, f => aggregateField(f)).expression match {
                 case value if value == null || value.isInstanceOf[Number] || value.isInstanceOf[Boolean] => Map("$literal" -> value)
                 case other                                                                               => other
               }
@@ -1162,7 +1187,7 @@ class MongoSqlQueryHolder {
             se =>
               (itemExpression(se), expression) match {
                 case (c: Column, o: Column) => columnPath(c) == columnPath(o)
-                case (item, o)              => isFunction(item) && item.toString.equalsIgnoreCase(o.toString)
+                case (item, o)              => isFunction(item) && expressionKey(item) == expressionKey(o)
               }
           }
         Option(plainSelect.getOrderByElements).foreach {
@@ -1176,7 +1201,7 @@ class MongoSqlQueryHolder {
             // a column, an aggregate function, a function or arithmetic expression (computed) or a literal; everything else would sort by no field
             orderTargets.foreach {
               case _: Column => ()
-              case e if isComputedExpression(e) || isAggregateFunction(e) || isLiteralValue(e) => ()
+              case e if isComputedExpression(e) || isAggregateFunction(e) => ()
               case other => selectReject(s"${constructName(other)} is not supported in ORDER BY")
             }
             val keys = elements.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
@@ -1200,7 +1225,7 @@ class MongoSqlQueryHolder {
               // the same resolved column twice is one column, different columns with the same label are ambiguous
               val source = itemExpression(se) match {
                 case c: Column => columnPath(c).toLowerCase
-                case other     => other.toString.toLowerCase
+                case other     => expressionKey(other)
               }
               seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
                 _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
@@ -1331,6 +1356,7 @@ class MongoSqlQueryHolder {
   // the table of the UPDATE: the name and the alias (a table with an alias can only be qualified with the alias)
   private var updateTableName: String          = ""
   private var updateTableAlias: Option[String] = None
+  private var updateTableParts: List[String]     = List.empty
 
   // the value of an INSERT or UPDATE SET: `||` and CONCAT(...) of literals are the concatenated text (3.3.7 stored the document {"$concat": [...]}),
   // in an UPDATE SET a column is allowed too (PipelineExpression)
@@ -1468,16 +1494,44 @@ class MongoSqlQueryHolder {
     case other                                              => s"expression '$other'"
   }
 
-  // the words that are no column names: the function names (before a parenthesis) and the keywords of TRIM and SUBSTRING are case insensitive
-  // (quoted text and quoted names are matched first and kept as they are)
-  private val KeywordPattern = "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b".r
+  // the words that are no column names: the function names (before a parenthesis) are case insensitive, the keywords of TRIM and SUBSTRING too, but
+  // only inside such a call (a column named From or Both keeps its case); quoted text and quoted names are matched first and kept as they are
+  private val KeywordPattern = "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
+  private val KeywordFunctions = Set("trim", "substring", "substr")
 
   // the text of an expression with lower case function names and keywords: `LOWER(name)` and `lower(name)` are the same computed field
-  private def expressionKey(expression: Expression): String =
-    KeywordPattern.replaceAllIn(expression.toString, (m: scala.util.matching.Regex.Match) => {
-      val text = m.matched
-      scala.util.matching.Regex.quoteReplacement(if (text.startsWith("'") || text.startsWith("\"") || text.startsWith("`")) text else text.toLowerCase)
-    })
+  private def expressionKey(expression: Expression): String = {
+    val text = expression.toString
+    val out  = new StringBuilder
+    // for every open parenthesis: does it belong to a function that has keywords
+    var open            = List.empty[Boolean]
+    var keywordFunction = false
+    var last            = 0
+    KeywordPattern.findAllMatchIn(text).foreach {
+      m =>
+        out.append(text.substring(last, m.start))
+        last = m.end
+        val word = m.matched
+        if (word == "(") {
+          open = keywordFunction :: open
+          keywordFunction = false
+          out.append(word)
+        }
+        else if (word == ")") {
+          open = open.drop(1)
+          out.append(word)
+        }
+        else if (word.startsWith("'") || word.startsWith("\"") || word.startsWith("`")) out.append(word)
+        else if (text.substring(m.end).trim.startsWith("(")) {
+          keywordFunction = KeywordFunctions.contains(word.toLowerCase)
+          out.append(word.toLowerCase)
+        }
+        else if (open.headOption.contains(true)) out.append(word.toLowerCase)
+        else out.append(word)
+    }
+    out.append(text.substring(last))
+    out.toString
+  }
 
   private def functionArguments(f: SqlFunction): List[Expression] =
     Option(f.getParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty) ++
@@ -1721,14 +1775,19 @@ class MongoSqlQueryHolder {
     else part
 
   // the field path of a column in the UPDATE: quotes are removed, the qualifier (the alias, or the table name without an alias) is dropped,
-  // any other qualifier is a nested path; a part that is empty or starts with $ is rejected (it would be an operator or a variable)
+  // the qualified name of an unaliased table too, any other qualifier is a nested path; a part that is empty or starts with $ is rejected (it would be an operator or a variable)
   private def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = columnPathParts(column).mkString(".")
 
   private def columnPathParts(column: net.sf.jsqlparser.schema.Column): List[String] = {
     val parts = splitName(column.getFullyQualifiedName).map(unquoteName)
-    // like in SELECT: only the first part is compared (ignoring the case), a schema prefix (db.t.col) is a nested path; the table name after an alias is an error
+    // like in SELECT: the first part is compared (ignoring the case); the qualified name of an unaliased table (db.t.col for the table db.t) is
+    // the table qualifier, the table name after an alias is an error
+    val schemaQualified =
+      updateTableAlias.isEmpty && updateTableParts.size > 1 && parts.size > updateTableParts.size &&
+        parts.zip(updateTableParts).forall(p => p._1.equalsIgnoreCase(p._2))
     val path =
-      if (parts.size > 1 && updateTableAlias.exists(_.equalsIgnoreCase(parts.head))) parts.tail
+      if (schemaQualified) parts.drop(updateTableParts.size)
+      else if (parts.size > 1 && updateTableAlias.exists(_.equalsIgnoreCase(parts.head))) parts.tail
       else if (parts.size > 1 && updateTableName.equalsIgnoreCase(parts.head)) {
         if (updateTableAlias.isDefined) throw new IllegalArgumentException(s"unknown table or alias ${parts.head}")
         parts.tail
@@ -1748,6 +1807,7 @@ class MongoSqlQueryHolder {
     }
     updateTableName = Option(insert.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
     updateTableAlias = Option(insert.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
+    updateTableParts = Option(insert.getTable).map(t => splitName(t.getFullyQualifiedName).map(unquoteName)).getOrElse(List.empty)
     // the field path of a column: like the target of UPDATE SET the table qualifier is dropped, any other qualifier is a nested path (address.city)
     val paths: List[List[String]] = Option(insert.getColumns).map(_.asScala).getOrElse(List.empty).map(columnPathParts).toList
     if (paths.isEmpty) {
@@ -1804,6 +1864,7 @@ class MongoSqlQueryHolder {
     if (update.getOrderByElements != null && !update.getOrderByElements.isEmpty) throw new InvalidStatementException("ORDER BY in UPDATE is not supported")
     updateTableName = Option(update.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
     updateTableAlias = Option(update.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
+    updateTableParts = Option(update.getTable).map(t => splitName(t.getFullyQualifiedName).map(unquoteName)).getOrElse(List.empty)
     val filter = Option(update.getWhere)
       .map {
         where =>
@@ -1870,8 +1931,9 @@ class MongoSqlQueryHolder {
 
   // the left side of a comparison in the WHERE of UPDATE and DELETE: a column is resolved like the target of SET, every other expression keeps its text
   private def whereColumnPath(expression: Expression): String = {
-    rejectExpressionInWhere(expression)
-    expression match {
+    val unwrapped = unwrapSingle(expression)
+    rejectExpressionInWhere(unwrapped)
+    unwrapped match {
       case c: net.sf.jsqlparser.schema.Column => updateColumnPath(c)
       case other                              => other.toString
     }
@@ -1883,7 +1945,9 @@ class MongoSqlQueryHolder {
     case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: Modulo | _: SignedExpression | _: net.sf.jsqlparser.expression.CastExpression |
         _: net.sf.jsqlparser.expression.CaseExpression =>
       throw new InvalidStatementException("expressions in WHERE are not supported, compare a column")
-    case _ => ()
+    // a column is the only valid left side: a literal, NULL, a date, a bound parameter (`? IS NULL`, `1 = 1`), a variable, an array, a row or a subselect would be a field named like its text
+    case _: net.sf.jsqlparser.schema.Column => ()
+    case _ => throw new InvalidStatementException("the left side of a comparison in WHERE must be a column")
   }
 
   private def convertDeleteStatement(delete: Delete): Unit = {
@@ -1896,6 +1960,7 @@ class MongoSqlQueryHolder {
     if (delete.getOrderByElements != null && !delete.getOrderByElements.isEmpty) throw new InvalidStatementException("ORDER BY in DELETE is not supported")
     updateTableName = Option(delete.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
     updateTableAlias = Option(delete.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
+    updateTableParts = Option(delete.getTable).map(t => splitName(t.getFullyQualifiedName).map(unquoteName)).getOrElse(List.empty)
     val filter = Option(delete.getWhere)
       .map {
         where =>
@@ -1914,7 +1979,7 @@ class MongoSqlQueryHolder {
     sqlCommandType = SQLCommandType.CreateIndex
     val mongoIndexOptions = IndexOptions()
     val indexToCreate     = Option(createIndex.getIndex).getOrElse(throw new IllegalArgumentException("index must be defined"))
-    mongoIndexOptions.name(indexToCreate.getName)
+    mongoIndexOptions.name(Option(indexToCreate.getName).map(unquoteParts).orNull)
     indexToCreate.getType match {
       case "UNIQUE" =>
         mongoIndexOptions.unique(true)
@@ -1922,7 +1987,7 @@ class MongoSqlQueryHolder {
         ""
     }
     indexOptions = Some(mongoIndexOptions)
-    setElement = Some(ascending(indexToCreate.getColumns.asScala.map(_.getColumnName).toSeq: _*))
+    setElement = Some(ascending(indexToCreate.getColumns.asScala.map(c => unquoteParts(c.getColumnName)).toSeq: _*))
   }
 }
 
