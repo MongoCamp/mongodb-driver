@@ -53,6 +53,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
   * A case class without constructor parameters that has only lazy vals was a document (`{x, bitmap$0}`) on Scala 2.13. It has no fields now and is converted to `BsonString(productPrefix)`, its name, like other empty case classes.
   * A field whose name merely contains a `$` (e.g. `` `$date` ``) is still stored; fields whose name contains `bitmap$` or `$lzy` or is `$outer` are not.
 
+* **Breaking:** `BsonConverter.toBson` converts an `org.bson.types.Decimal128` to a BSON decimal (3.3.7 stored a document with `high` and `low`); `Binary`, `BSONTimestamp`, `MinKey`, `MaxKey`, `Symbol`, `Code` and `CodeWithScope` are converted to their BSON types instead of a document of their fields.
+
 ### Decoding
 
 * Documents that cannot be decoded fail the observable with `MongoCampDecodingException` instead of emitting `null`. One bad document fails the whole `find`. Code that filtered `null` has to handle the exception.

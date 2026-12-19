@@ -350,4 +350,22 @@ class BsonConverterSuite extends munit.FunSuite {
         assertEquals(dev.mongocamp.driver.mongodb.json.BsonJson.toJson(doc), dev.mongocamp.driver.mongodb.json.BsonJsonFixtures.currentDocumentToJson(doc))
     }
   }
+
+  test("BsonConverter converts a Decimal128 to a decimal, also inside a Map and a List") {
+    val value = org.bson.types.Decimal128.parse("1.50")
+    assertEquals(BsonConverter.toBson(value), new org.bson.BsonDecimal128(value))
+    val fromMap = BsonConverter.toBson(Map("d" -> value)).asDocument()
+    assertEquals(fromMap.get("d"), new org.bson.BsonDecimal128(value))
+    val fromList = BsonConverter.toBson(List(5L, value)).asArray()
+    assertEquals(fromList.get(1), new org.bson.BsonDecimal128(value))
+  }
+
+  test("BsonConverter converts the BSON types of org.bson.types instead of reflecting their fields") {
+    assertEquals(BsonConverter.toBson(new org.bson.types.Binary(Array[Byte](1, 2))), new org.bson.BsonBinary(Array[Byte](1, 2)))
+    assertEquals(BsonConverter.toBson(new org.bson.types.BSONTimestamp(5, 6)), new org.bson.BsonTimestamp(5, 6))
+    assertEquals(BsonConverter.toBson(new org.bson.types.MinKey()), new org.bson.BsonMinKey())
+    assertEquals(BsonConverter.toBson(new org.bson.types.MaxKey()), new org.bson.BsonMaxKey())
+    assertEquals(BsonConverter.toBson(new org.bson.types.Symbol("s")), new org.bson.BsonSymbol("s"))
+    assertEquals(BsonConverter.toBson(new org.bson.types.Code("x = 1")), new org.bson.BsonJavaScript("x = 1"))
+  }
 }
