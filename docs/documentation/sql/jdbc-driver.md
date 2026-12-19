@@ -31,7 +31,7 @@ Additional settings are passed as `java.util.Properties`.
 
 ### Liquibase
 
-The driver can be used to migrate your database with Liquibase, see `LiquibaseJdbcSuite` in the tests of the repository for an example.
+The driver can be used to migrate your database with Liquibase, see `LiquibaseJdbcSuite` in the tests of the repository for an example. The `mergeColumns` change works too: its `UPDATE ... SET c = a || ' ' || b` runs as an update pipeline (MongoDB 4.2 or newer).
 
 :::tip
 The most default sql statements are supported, but because the difference between MongoDb and SQL the driver can't support SQL statements with subselects. 

@@ -63,6 +63,9 @@ import scala.util.Try
 /** A document or array parameter used where it is not supported, or a placeholder without a value. Not masked by the generic messages of the INSERT conversion. */
 private[mongodb] class StructuredParameterException(message: String) extends IllegalArgumentException(message)
 
+/** An INSERT or UPDATE with wrong input (value count, duplicate column, INSERT ... SELECT, CONCAT of unsupported arguments). Not masked by the generic messages of the INSERT conversion. */
+private[mongodb] class InvalidStatementException(message: String) extends IllegalArgumentException(message)
+
 class MongoSqlQueryHolder {
   private val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
   private var sqlTable: Table                                = _
@@ -70,6 +73,7 @@ class MongoSqlQueryHolder {
   private var sqlCommandType: SQLCommandType                 = _
   private var updateOrDeleteFilter: Option[Map[String, Any]] = None
   private var setElement: Option[Bson]                       = None
+  private var updatePipeline: Option[List[Document]]         = None
   private val documentsToInsert: ArrayBuffer[Document]       = ArrayBuffer.empty
   private var indexOptions: Option[IndexOptions]             = None
   private var callFunction: Option[String]                   = None
@@ -235,13 +239,16 @@ class MongoSqlQueryHolder {
         }
 
       case SQLCommandType.Update =>
-        val updateSet = setElement.getOrElse(throw new IllegalArgumentException("update set element must be defined"))
-        collection(getCollection)
-          .updateMany(getUpdateOrDeleteFilter, Map("$set" -> updateSet))
-          .map(
-            e =>
-              org.mongodb.scala.Document("modifiedCount" -> e.getModifiedCount, "matchedCount" -> e.getMatchedCount, "wasAcknowledged" -> e.wasAcknowledged())
-          )
+        val updated = updatePipeline match {
+          case Some(stages) =>
+            collection(getCollection).updateMany(getUpdateOrDeleteFilter, stages)
+          case None =>
+            val updateSet = setElement.getOrElse(throw new IllegalArgumentException("update set element must be defined"))
+            collection(getCollection).updateMany(getUpdateOrDeleteFilter, Map("$set" -> updateSet))
+        }
+        updated.map(
+          e => org.mongodb.scala.Document("modifiedCount" -> e.getModifiedCount, "matchedCount" -> e.getMatchedCount, "wasAcknowledged" -> e.wasAcknowledged())
+        )
 
       case SQLCommandType.Delete =>
         collection(getCollection)
@@ -1143,37 +1150,178 @@ class MongoSqlQueryHolder {
     equalStatements
   }
 
+  // a stored value that has to be evaluated by the server: the update pipeline expression of a CONCAT over columns
+  private case class PipelineExpression(expression: Any)
+
+  private sealed trait ConcatPiece
+  private case class TextPiece(text: Option[String]) extends ConcatPiece
+  private case class ExpressionPiece(expression: Any) extends ConcatPiece
+
+  // the names the table of the UPDATE can be qualified with (table name, alias)
+  private var updateTablePrefixes: List[String] = List.empty
+
+  // the value of an INSERT or UPDATE SET: `||` and CONCAT(...) of literals are the concatenated text (3.3.7 stored the document {"$concat": [...]}),
+  // in an UPDATE SET a column is allowed too (PipelineExpression)
+  private def convertStoredValue(expression: Expression, columnsAllowed: Boolean): Any = expression match {
+    case _: Concat | _: net.sf.jsqlparser.expression.Function if isConcat(expression) =>
+      concatPiece(expression, columnsAllowed) match {
+        case TextPiece(text)         => text.orNull
+        case ExpressionPiece(result) => PipelineExpression(result)
+      }
+    case p: ParenthesedExpressionList[?] if p.size == 1 => convertStoredValue(p.get(0).asInstanceOf[Expression], columnsAllowed)
+    case other => convertValue(other)
+  }
+
+  private def isConcat(expression: Expression): Boolean = expression match {
+    case _: Concat                                  => true
+    case f: net.sf.jsqlparser.expression.Function => f.getName != null && f.getName.equalsIgnoreCase("concat")
+    case _                                          => false
+  }
+
+  private def concatReject(message: String): Nothing = throw new InvalidStatementException(message)
+
+  private def numberText(expression: Expression): Option[String] = expression match {
+    case e: net.sf.jsqlparser.expression.LongValue   => Some(e.getStringValue)
+    case e: net.sf.jsqlparser.expression.DoubleValue => Some(e.toString)
+    case _                                           => None
+  }
+
+  // a text piece is a literal (a NULL argument gives NULL, SQL standard and MySQL; PostgreSQL's CONCAT would skip it), anything else needs the server
+  private def concatPiece(expression: Expression, columnsAllowed: Boolean): ConcatPiece = {
+    val allowed = if (columnsAllowed) "literals and columns" else "literals"
+    expression match {
+    case e: Concat =>
+      combinePieces(List(e.getLeftExpression, e.getRightExpression).map(part => concatPiece(part, columnsAllowed)))
+    case f: net.sf.jsqlparser.expression.Function if isConcat(f) =>
+      val arguments: List[Expression] = Option(f.getParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty)
+      if (arguments.isEmpty || arguments.contains(null)) {
+        concatReject("CONCAT needs at least one argument")
+      }
+      combinePieces(arguments.map(part => concatPiece(part, columnsAllowed)))
+    case p: ParenthesedExpressionList[?] if p.size == 1 =>
+      concatPiece(p.get(0).asInstanceOf[Expression], columnsAllowed)
+    case c: net.sf.jsqlparser.schema.Column =>
+      if (!columnsAllowed) {
+        concatReject("CONCAT and || in INSERT are only supported for literals, not for columns")
+      }
+      // $convert without onError: an array, document or binary field is an error of the server (the update is not atomic), a missing or null field is null
+      ExpressionPiece(Map("$convert" -> Map[String, Any]("input" -> ("$" + updateColumnPath(c)), "to" -> "string", "onNull" -> null)))
+    case e: SignedExpression =>
+      numberText(e.getExpression) match {
+        case Some(text) if e.getSign == '-' => TextPiece(Some("-" + text))
+        case Some(text) if e.getSign == '+' => TextPiece(Some(text))
+        case _                              => concatReject("a sign in CONCAT or || is only supported for number literals")
+      }
+    case e: net.sf.jsqlparser.expression.LongValue    => TextPiece(Some(e.getStringValue))
+    case e: net.sf.jsqlparser.expression.DoubleValue  => TextPiece(Some(e.toString))
+    case e: net.sf.jsqlparser.expression.StringValue  => TextPiece(Some(e.getNotExcapedValue))
+    case e: net.sf.jsqlparser.expression.BooleanValue => TextPiece(Some(e.getValue.toString))
+    case _: net.sf.jsqlparser.expression.NullValue    => TextPiece(None)
+    case _: net.sf.jsqlparser.expression.JdbcParameter =>
+      concatReject("CONCAT and || got an unbound parameter (?)")
+    case _: net.sf.jsqlparser.expression.JdbcNamedParameter | _: ArrayConstructor =>
+      concatReject(s"CONCAT and || are only supported for $allowed, not for document or array parameters")
+    case _: net.sf.jsqlparser.expression.DateValue | _: net.sf.jsqlparser.expression.TimeValue | _: net.sf.jsqlparser.expression.TimestampValue |
+        _: net.sf.jsqlparser.expression.DateTimeLiteralExpression | _: net.sf.jsqlparser.expression.TimeKeyExpression =>
+      concatReject("CONCAT and || are not supported for date and time values")
+    case _ =>
+      concatReject(s"CONCAT and || are only supported for string, number and boolean $allowed")
+    }
+  }
+
+  private def combinePieces(pieces: List[ConcatPiece]): ConcatPiece = {
+    val texts = pieces.collect { case TextPiece(text) => text }
+    if (texts.size == pieces.size) {
+      if (texts.contains(None)) TextPiece(None) else TextPiece(Some(texts.flatten.mkString))
+    }
+    else {
+      ExpressionPiece(Map("$concat" -> pieces.map {
+        case TextPiece(None)                               => null
+        case TextPiece(Some(text)) if text.startsWith("$") => Map("$literal" -> text)
+        case TextPiece(Some(text))                         => text
+        case ExpressionPiece(result)                       => result
+      }))
+    }
+  }
+
+  // the parts of a dotted name; a dot inside "..", `..` or [..] belongs to the part
+  private def splitName(name: String): List[String] = {
+    val parts   = mutable.ListBuffer[String]()
+    val current = new StringBuilder
+    val noQuote = 0.toChar
+    var closing = noQuote
+    name.foreach {
+      c =>
+        if (closing != noQuote) {
+          current.append(c)
+          if (c == closing) closing = noQuote
+        }
+        else if (c == '.') {
+          parts += current.toString
+          current.clear()
+        }
+        else {
+          if (c == '"' || c == '`') closing = c
+          else if (c == '[') closing = ']'
+          current.append(c)
+        }
+    }
+    parts += current.toString
+    parts.toList
+  }
+
+  private def unquoteName(part: String): String =
+    if (part.length >= 2 && ((part.head == '"' && part.last == '"') || (part.head == '`' && part.last == '`') || (part.head == '[' && part.last == ']'))) part.substring(1, part.length - 1)
+    else part
+
+  // the field path of a column in the UPDATE: quotes are removed, the qualifier (the alias, or the table name without an alias) is dropped,
+  // any other qualifier is a nested path; a part that is empty or starts with $ is rejected (it would be an operator or a variable)
+  private def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = {
+    val parts = splitName(column.getFullyQualifiedName).map(unquoteName)
+    val path  = if (parts.size > 1 && updateTablePrefixes.contains(parts.head)) parts.tail else parts
+    if (path.exists(part => part.isEmpty || part.startsWith("$"))) {
+      concatReject(s"the column <${path.mkString(".")}> is not a valid field path")
+    }
+    path.mkString(".")
+  }
+
   private def convertInsertStatement(insert: Insert): Unit = {
+    val baseExpressionList: ExpressionList[?] = insert.getSelect match {
+      case v: net.sf.jsqlparser.statement.select.Values => v.getExpressions
+      case null                                         => throw new InvalidStatementException("INSERT needs a VALUES list")
+      case _                                            => throw new InvalidStatementException("INSERT ... SELECT is not supported")
+    }
     val columns: List[String] = Option(insert.getColumns).map(_.asScala).getOrElse(List.empty).map(_.getColumnName).toList
     if (columns.isEmpty) {
       throw new IllegalArgumentException("column names must be specified")
     }
-    var singleDocumentCreated                 = false
-    val baseExpressionList: ExpressionList[_] = insert.getSelect.getValues.getExpressions
-    baseExpressionList.asScala.foreach {
-      case e: ParenthesedExpressionList[Expression] =>
-        val document = mutable.LinkedHashMap[String, Any]()
-        columns.foreach(
-          colName => document += colName -> convertValue(e.get(columns.indexOf(colName)))
-        )
-        documentsToInsert += Converter.toDocument(document)
-      case _ =>
-        try {
-          if (!singleDocumentCreated) {
-            val document = mutable.LinkedHashMap[String, Any]()
-            columns.foreach(
-              colName => document += colName -> convertValue(baseExpressionList.get(columns.indexOf(colName)).asInstanceOf[Expression])
-            )
-            documentsToInsert += Converter.toDocument(document)
-          }
-          singleDocumentCreated = true
-        }
-        catch {
-          case e: StructuredParameterException => throw e
-          case t: Throwable =>
-            throw new IllegalArgumentException("not supported expression list")
+    columns.groupBy(identity).collectFirst { case (name, occurrences) if occurrences.size > 1 => name }.foreach {
+      name => throw new InvalidStatementException(s"INSERT lists the column <$name> more than once")
+    }
+    // one list of values per row: a parenthesed list is one row, a list of parenthesed lists (`VALUES (..), (..)`) has one row per element, any other list is one row
+    def valuesOf(list: java.util.List[?]): List[Expression] = list.asScala.toList.map(_.asInstanceOf[Expression])
+    val rows: List[List[Expression]] = baseExpressionList match {
+      case single: ParenthesedExpressionList[?] => List(valuesOf(single))
+      case list =>
+        val elements = list.asScala.toList
+        if (elements.nonEmpty && elements.forall(_.isInstanceOf[ParenthesedExpressionList[?]])) elements.map(e => valuesOf(e.asInstanceOf[ParenthesedExpressionList[?]]))
+        else List(elements.map(_.asInstanceOf[Expression]))
+    }
+    rows.zipWithIndex.foreach {
+      case (row, index) =>
+        if (row.size != columns.size) {
+          throw new InvalidStatementException(s"INSERT has ${columns.size} columns but ${row.size} values in row ${index + 1}")
         }
     }
+    val documents = rows.map {
+      row =>
+        val document = mutable.LinkedHashMap[String, Any]()
+        columns.zip(row).foreach {
+          case (colName, value) => document += colName -> convertStoredValue(value, columnsAllowed = false)
+        }
+        Converter.toDocument(document)
+    }
+    documentsToInsert ++= documents
 
     sqlCommandType = SQLCommandType.Insert
     sqlTable = insert.getTable
@@ -1190,7 +1338,9 @@ class MongoSqlQueryHolder {
       .getOrElse(Map.empty)
     updateOrDeleteFilter = Some(filter)
 
-    val updateSetElement = mutable.Map[String, Any]()
+    updateTablePrefixes = Option(update.getTable).toList.flatMap(t => Option(t.getAlias).map(_.getName).orElse(Option(t.getName)).map(unquoteName))
+    val assignments = ArrayBuffer[(String, Any)]()
+    val seen        = mutable.Set[String]()
     Option(update.getUpdateSets)
       .map(_.asScala)
       .getOrElse(List.empty)
@@ -1200,14 +1350,34 @@ class MongoSqlQueryHolder {
           if (columns.isEmpty) {
             throw new IllegalArgumentException("column names must be specified")
           }
+          val values: List[Expression] = Option(set.getValues).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty)
+          if (values.exists(_.isInstanceOf[Select])) {
+            throw new InvalidStatementException("a subquery in UPDATE SET is not supported")
+          }
+          if (values.size != columns.size) {
+            throw new InvalidStatementException(s"UPDATE SET has ${columns.size} columns but ${values.size} values")
+          }
           columns
-            .foreach(
-              colName => updateSetElement += colName -> convertValue(set.getValue(columns.indexOf(colName)))
-            )
+            .zip(values)
+            .foreach {
+              case (colName, value) =>
+                if (!seen.add(colName)) {
+                  throw new InvalidStatementException(s"UPDATE SET lists the column <$colName> more than once")
+                }
+                assignments += colName -> convertStoredValue(value, columnsAllowed = true)
+            }
         }
       )
-    if (updateSetElement.nonEmpty) {
-      this.setElement = Some(updateSetElement.toMap)
+    if (assignments.exists(_._2.isInstanceOf[PipelineExpression])) {
+      // a column in a CONCAT needs an update pipeline (MongoDB 4.2); every other value is a $literal, so a document or a text with a leading $ is stored as it is
+      val fields: Map[String, Any] = assignments.map {
+        case (colName, PipelineExpression(expression)) => colName -> expression
+        case (colName, value)                          => colName -> Map("$literal" -> value)
+      }.toMap
+      updatePipeline = Some(List[Document](Map[String, Any]("$set" -> fields)))
+    }
+    else if (assignments.nonEmpty) {
+      this.setElement = Some(assignments.toMap)
     }
     sqlCommandType = SQLCommandType.Update
     sqlTable = update.getTable

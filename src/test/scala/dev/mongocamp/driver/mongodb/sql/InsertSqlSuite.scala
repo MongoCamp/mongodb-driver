@@ -80,14 +80,110 @@ class InsertSqlSuite extends BasePersonSuite {
       }
   }
 
-  test("insert with a column listed twice stores the first value, the second value is ignored") {
-    val dao = TestDatabase.provider.dao("insert_column_twice")
+  // the statement is rejected when it is converted, so no document can be inserted
+  private def assertRejected(sql: String, message: String): Unit = {
+    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+    assert(error.getMessage.contains(message), error.getMessage)
+  }
+
+  private def storedValue(table: String, sql: String): Any = {
+    val dao = TestDatabase.provider.dao(table)
     dao.drop().resultList()
-    MongoSqlQueryHolder("INSERT INTO insert_column_twice (a, a) VALUES (1, 2)").run(TestDatabase.provider).resultList()
+    MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList()
     val documents = dao.find().resultList()
     assertEquals(documents.size, 1)
-    assertEquals(storedKeys("insert_column_twice"), List(List("a")))
-    assertEquals(documents.head.getLong("a").toLong, 1L)
+    documents.head.toBsonDocument.get("v") match {
+      case s: org.bson.BsonString => s.getValue
+      case other                  => other
+    }
+  }
+
+  test("insert with a column listed twice is rejected") {
+    assertRejected("INSERT INTO insert_column_twice (a, a) VALUES (1, 2)", "more than once")
+    assertRejected("INSERT INTO insert_column_twice (a, b, a) VALUES (1, 2, 3), (4, 5, 6)", "more than once")
+  }
+
+  test("insert with columns that differ only in the case are different fields") {
+    val dao = TestDatabase.provider.dao("insert_column_case")
+    dao.drop().resultList()
+    MongoSqlQueryHolder("INSERT INTO insert_column_case (a, A) VALUES (1, 2)").run(TestDatabase.provider).resultList()
+    assertEquals(storedKeys("insert_column_case"), List(List("a", "A")))
+  }
+
+  test("insert with fewer values than columns is rejected") {
+    assertRejected("INSERT INTO insert_count (a, b, c) VALUES (1, 2)", "INSERT has 3 columns but 2 values in row 1")
+    assertRejected("INSERT INTO insert_count (a, b, c) VALUES (1)", "INSERT has 3 columns but 1 values in row 1")
+  }
+
+  test("insert with more values than columns is rejected") {
+    assertRejected("INSERT INTO insert_count (a, b) VALUES (1, 2, 3)", "INSERT has 2 columns but 3 values in row 1")
+    assertRejected("INSERT INTO insert_count (a) VALUES (1, 2)", "INSERT has 1 columns but 2 values in row 1")
+  }
+
+  test("insert with one row of a multi row insert with the wrong value count is rejected and inserts nothing") {
+    val dao = TestDatabase.provider.dao("insert_count")
+    dao.drop().resultList()
+    assertRejected("INSERT INTO insert_count (a, b) VALUES (1, 2), (3), (5, 6)", "INSERT has 2 columns but 1 values in row 2")
+    assertRejected("INSERT INTO insert_count (a, b) VALUES (1, 2), (3, 4), (5, 6, 7)", "INSERT has 2 columns but 3 values in row 3")
+    assertEquals(dao.count().result(), 0L)
+  }
+
+  test("INSERT ... SELECT is rejected") {
+    assertRejected("INSERT INTO insert_select (a) SELECT a FROM people", "INSERT ... SELECT is not supported")
+    assertRejected("INSERT INTO insert_select SELECT * FROM people", "INSERT ... SELECT is not supported")
+  }
+
+  test("CONCAT and || of literals store the concatenated text") {
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES ('a' || 'b')"), "ab")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES ('a' || 'b' || 'c')"), "abc")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES (CONCAT('a', 1))"), "a1")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES (CONCAT('a', 'b', 'c'))"), "abc")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES ('a' || 1)"), "a1")
+  }
+
+  test("CONCAT with a NULL argument stores NULL") {
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES ('a' || NULL)"), new org.bson.BsonNull())
+  }
+
+  test("CONCAT keeps the text of a number literal") {
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES (CONCAT('v', 1.0))"), "v1.0")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES (CONCAT('v', 1.50))"), "v1.50")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES (CONCAT('v', -1))"), "v-1")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES (CONCAT('v', 1e3))"), "v1e3")
+    assertEquals(storedValue("insert_concat", "INSERT INTO insert_concat (v) VALUES (CONCAT('v', true))"), "vtrue")
+  }
+
+  test("CONCAT without argument, with a sign before a column or with a date is rejected") {
+    assertRejected("INSERT INTO insert_concat (v) VALUES (CONCAT())", "at least one argument")
+    assertRejected("INSERT INTO insert_concat (v) VALUES ('a' || -name)", "only supported for number literals")
+    assertRejected("INSERT INTO insert_concat (v) VALUES (CONCAT('a', TIMESTAMP '2020-01-01 00:00:00'))", "date and time")
+  }
+
+  test("a multi row insert reports the real cause of a not supported value") {
+    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder("INSERT INTO insert_rows (a) VALUES (1), (name_with_sign + 1)"))
+    assert(!error.getMessage.contains("not supported expression list"), error.getMessage)
+  }
+
+  test("insert with one value per row creates one document per row") {
+    val dao = TestDatabase.provider.dao("insert_rows")
+    dao.drop().resultList()
+    MongoSqlQueryHolder("INSERT INTO insert_rows (a) VALUES (1), (2)").run(TestDatabase.provider).resultList()
+    assertEquals(dao.count().result(), 2L)
+  }
+
+  test("insert with parenthesed values is one row") {
+    val dao = TestDatabase.provider.dao("insert_rows")
+    dao.drop().resultList()
+    MongoSqlQueryHolder("INSERT INTO insert_rows (a, b) VALUES ((1), (2))").run(TestDatabase.provider).resultList()
+    assertEquals(dao.count().result(), 1L)
+    assertEquals(storedKeys("insert_rows"), List(List("a", "b")))
+  }
+
+  test("CONCAT and || of a column, a placeholder or a non literal are rejected") {
+    assertRejected("INSERT INTO insert_concat (v) VALUES ('a' || name)", "only supported for literals")
+    assertRejected("INSERT INTO insert_concat (v) VALUES (CONCAT('a', name))", "only supported for literals")
+    assertRejected("INSERT INTO insert_concat (v) VALUES (CONCAT('a', :mongocamp_p1))", "only supported for literals")
+    assertRejected("INSERT INTO insert_concat (v) VALUES ('a' || ?)", "unbound parameter")
   }
 
   test("insert keeps _id first and the other columns in column order") {
