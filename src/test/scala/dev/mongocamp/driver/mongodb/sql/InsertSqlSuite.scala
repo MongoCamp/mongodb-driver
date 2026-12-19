@@ -289,16 +289,23 @@ class InsertSqlSuite extends BasePersonSuite {
     assertRejected("INSERT INTO insert_nested x (insert_nested.a) VALUES (1)", "unknown table or alias")
   }
 
-  test("insert treats a schema prefix as a nested path") {
-    // the schema makes the collection db:insert_nested, the column db.insert_nested.a is the path db > insert_nested > a
+  test("insert drops the qualified name of the table from a column") {
+    // the schema makes the collection db:insert_nested, the column db.insert_nested.a is the column a (ignoring the case)
     val dao = TestDatabase.provider.dao("db:insert_nested")
     dao.drop().resultList()
-    MongoSqlQueryHolder("INSERT INTO db.insert_nested (db.insert_nested.a) VALUES (1)").run(TestDatabase.provider).resultList()
-    val docs = dao.find().resultList().map(_.toBsonDocument).toList
-    assertEquals(docs.size, 1)
-    assertEquals(docs.head.keySet.asScala.toList, List("_id", "db"))
-    assertEquals(docs.head.getDocument("db").getDocument("insert_nested").getInt64("a").getValue, 1L)
-    dao.drop().resultList()
+    try {
+      MongoSqlQueryHolder("INSERT INTO db.insert_nested (db.insert_nested.a, DB.Insert_Nested.b) VALUES (1, 2)").run(TestDatabase.provider).resultList()
+      val docs = dao.find().resultList().map(_.toBsonDocument).toList
+      assertEquals(docs.size, 1)
+      assertEquals(docs.head.keySet.asScala.toList, List("_id", "a", "b"))
+      assertEquals(docs.head.getInt64("a").getValue, 1L)
+    }
+    finally dao.drop().resultList()
+  }
+
+  test("insert stores a double-quoted value with a dot as the whole text") {
+    assertEquals(storedValue("insert_quoted_dot", "INSERT INTO insert_quoted_dot (v) VALUES (\"x.y\")"), "x.y")
+    TestDatabase.provider.dao("insert_quoted_dot").drop().resultList()
   }
 
   test("insert stores a quoted column without dots as the unquoted field") {

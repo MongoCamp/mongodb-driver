@@ -9,6 +9,7 @@ import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase.GradeDAO
 import java.sql.SQLException
 import org.bson.types.ObjectId
+import org.mongodb.scala.Document
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.model.Sorts.ascending
 
@@ -92,6 +93,21 @@ class OtherSqlSuite extends BasePersonSuite {
     val indices = TestDatabase.provider.collection("people").listIndexes().resultList()
     assert(indices.exists(_.getString("name") == "idx_multiname"))
   }
+
+  test("create index with quoted names") {
+    val collectionName = "index_quoted_names"
+    TestDatabase.provider.collection(collectionName).drop().result()
+    TestDatabase.provider.collection(collectionName).insertOne(Document("name" -> "a", "gender" -> "m")).result()
+    MongoSqlQueryHolder(s"CREATE INDEX \"idx_quoted\" ON $collectionName (\"name\", `gender`);").run(TestDatabase.provider).resultList()
+    val index = TestDatabase.provider.collection(collectionName).listIndexes().resultList().find(_.getString("name") == "idx_quoted")
+    assertEquals(index.map(_.toBsonDocument.getDocument("key").keySet.toArray.toList.map(_.toString)), Some(List("name", "gender")))
+    TestDatabase.provider.collection(collectionName).drop().result()
+  }
+
+  test("characterization: JSqlParser does not parse a dotted column in CREATE INDEX") {
+    intercept[SQLException](MongoSqlQueryHolder("CREATE INDEX idx_nested ON index_quoted_nested (\"address\".\"city\");"))
+  }
+
 
   test("drop index") {
     prepareDatabase()

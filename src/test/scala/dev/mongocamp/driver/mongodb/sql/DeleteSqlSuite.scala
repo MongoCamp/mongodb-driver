@@ -220,9 +220,30 @@ class DeleteSqlSuite extends munit.FunSuite {
     assertDeleteRejected("DELETE FROM universityGrades g WHERE 'a' || 'b' = g.label", "only supported on the right side")
   }
 
-  test("delete WHERE with a schema prefix is a nested path") {
+  test("delete WHERE with a schema-qualified column is the column of the table") {
+    val dao = TestDatabase.provider.dao("db:delete_schema")
+    dao.drop().resultList()
+    try {
+      List(1, 2, 3).foreach(x => dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("x" -> x)).result())
+      assertEquals(MongoSqlQueryHolder("DELETE FROM db.delete_schema WHERE db.delete_schema.x = 1").run(TestDatabase.provider).resultList().head.getLong("deletedCount").toInt, 1)
+      // the schema and the table are compared ignoring the case
+      assertEquals(MongoSqlQueryHolder("DELETE FROM db.delete_schema WHERE DB.Delete_Schema.x = 2").run(TestDatabase.provider).resultList().head.getLong("deletedCount").toInt, 1)
+      assertEquals(MongoSqlQueryHolder("DELETE FROM db.delete_schema WHERE delete_schema.x = 3").run(TestDatabase.provider).resultList().head.getLong("deletedCount").toInt, 1)
+      assertEquals(dao.count().result(), 0L)
+    }
+    finally dao.drop().resultList()
+  }
+
+  test("delete WHERE rejects a literal on the left side and deletes nothing") {
     prepareDatabase()
-    assertEquals(gradesDeletedCount("DELETE FROM db.universityGrades WHERE db.universityGrades.studentId = 1"), 0L)
+    val before = GradeDAO.count().result()
+    List(
+      "DELETE FROM universityGrades WHERE 2 <> 2",
+      "DELETE FROM universityGrades WHERE 1 = 1",
+      "DELETE FROM universityGrades WHERE 'a' IS NULL OR studentId = 1",
+      "DELETE FROM universityGrades WHERE NULL IS NULL"
+    ).foreach(sql => assertDeleteRejected(sql, "the left side of a comparison in WHERE must be a column"))
+    assertEquals(GradeDAO.count().result(), before)
   }
 
   test("delete with a JOIN, USING, several tables, LIMIT or ORDER BY is rejected") {
@@ -244,5 +265,22 @@ class DeleteSqlSuite extends munit.FunSuite {
       "DELETE FROM universityGrades WHERE CASE WHEN studentId = 1 THEN 1 ELSE 0 END = 1"
     ).foreach(sql => assertDeleteRejected(sql, "in WHERE are not supported"))
     assertEquals(GradeDAO.count().result(), before)
+  }
+
+
+  test("delete where a parenthesised column on the left is the column") {
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE (name) IS NULL"), 1L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE ((name)) = 'c'"), 1L)
+  }
+
+  test("delete where a non-column on the left is rejected") {
+    concatCollection()
+    List("1 = 1", "NULL = name", "[1, 2] = name", "(name, other) = ('a', 'x')", "(SELECT 1) = 1").foreach(
+      condition => assertInvalid(s"DELETE FROM delete_concat WHERE $condition", "must be a column")
+    )
+    intercept[Exception](MongoSqlQueryHolder("DELETE FROM delete_concat WHERE ? = 1"))
+    // the parser reads @x = 1 as a user variable expression, which is rejected as an unsupported WHERE expression
+    intercept[IllegalArgumentException](MongoSqlQueryHolder("DELETE FROM delete_concat WHERE @x = 1"))
+    assertEquals(MongoSqlQueryHolder("SELECT name FROM delete_concat").run(TestDatabase.provider).resultList().size, 5)
   }
 }
