@@ -142,4 +142,18 @@ class OtherSqlSuite extends BasePersonSuite {
     assertEquals(selectResponse.nonEmpty, true)
   }
 
+  test("drop index on a quoted collection name") {
+    val dao = TestDatabase.provider.dao("drop_idx\"q")
+    dao.drop().resultList()
+    try {
+      dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("a" -> 1)).resultList()
+      val collection = TestDatabase.provider.collection("drop_idx\"q")
+      collection.createIndex(ascending("a"), new IndexOptions().name("idx_q")).resultList()
+      assert(collection.listIndexes().resultList().exists(_.getString("name") == "idx_q"))
+      val response = MongoSqlQueryHolder("DROP INDEX \"drop_idx\"\"q\".idx_q").run(TestDatabase.provider).resultList()
+      assertEquals(response.head.getStringValue("indexName"), "idx_q")
+      assertEquals(collection.listIndexes().resultList().find(_.getString("name") == "idx_q"), None)
+    }
+    finally dao.drop().resultList()
+  }
 }
