@@ -3,6 +3,12 @@ package dev.mongocamp.driver.mongodb.jdbc
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
+import org.bson.BsonArray
+import org.bson.BsonDocument
+import org.bson.BsonInt32
+import org.bson.BsonString
+import org.mongodb.scala.Document
+import org.mongodb.scala.bson.BsonValue
 import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.Filters.equal
 import java.io.InputStream
@@ -969,5 +975,219 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     intercept[SQLException](ps.setObject(1, List("a\\\\\"b")))
     ps.setObject(1, List("a\\\\"))
     assertEquals(ps.getString(1), "[\"a\\\\\\\\\"]")
+  }
+
+  // ---- Document parameters (acceptance criterion: a Document behaves like the equivalent Map) ----
+
+  test("setObject renders a Document like the equivalent Map") {
+    assertEquals(renderParameter(Map("a" -> 1, "b" -> "x")), """{"a":1,"b":"x"}""")
+    assertEquals(renderParameter(Document("a" -> 1, "b" -> "x")), renderParameter(Map("a" -> 1, "b" -> "x")))
+    assertEquals(renderParameter(Document("a" -> 1, "b" -> "x")), """{"a":1,"b":"x"}""")
+    assertEquals(renderParameter(Document()), "{}")
+    assertEquals(renderParameter(List(Document("k" -> 1))), """[{"k":1}]""")
+    assertEquals(renderParameter(Map("d" -> Document("k" -> Document("z" -> true)))), """{"d":{"k":{"z":true}}}""")
+    assertEquals(renderParameter(jList(Document("k" -> 1))), """[{"k":1}]""")
+    assertEquals(renderParameter(Array[Any](Document("k" -> 1))), """[{"k":1}]""")
+  }
+
+  test("setObject renders a mutable Document like the immutable one") {
+    val mutableDocument = org.mongodb.scala.bson.collection.mutable.Document("a" -> 1, "b" -> "x")
+    assertEquals(renderParameter(mutableDocument), """{"a":1,"b":"x"}""")
+    assertEquals(renderParameter(List(mutableDocument)), """[{"a":1,"b":"x"}]""")
+  }
+
+  test("setObject keeps the key order of a Document") {
+    val keys = List("k6", "k5", "k4", "k3", "k2", "k1")
+    assertEquals(renderParameter(Document(keys.map(k => k -> (new BsonInt32(1): BsonValue)))), keys.map(k => s""""$k":1""").mkString("{", ",", "}"))
+  }
+
+  test("setObject renders a Document with ObjectId, date, Decimal128, nested document and array like the equivalent Map") {
+    val id      = new ObjectId("507f1f77bcf86cd799439011")
+    val decimal = new org.bson.types.Decimal128(new java.math.BigDecimal("1.50"))
+    val document = Document(
+      "id"  -> new org.bson.BsonObjectId(id),
+      "d"   -> new org.bson.BsonDateTime(0L),
+      "dec" -> new org.bson.BsonDecimal128(decimal),
+      "sub" -> Document("b" -> "x"),
+      "arr" -> new BsonArray(java.util.Arrays.asList(new BsonInt32(1), new BsonString("y")))
+    )
+    val rendered = renderParameter(document)
+    assert(rendered.contains(""""id":"507f1f77bcf86cd799439011""""), rendered)
+    assert(rendered.contains(""""sub":{"b":"x"}"""), rendered)
+    assert(rendered.contains(""""arr":[1,"y"]"""), rendered)
+    val equivalent = renderParameter(
+      scala.collection.immutable.ListMap("id" -> id, "d" -> new java.util.Date(0L), "dec" -> decimal, "sub" -> Map("b" -> "x"), "arr" -> List(1, "y"))
+    )
+    assertEquals(rendered, equivalent)
+  }
+
+  test("setObject renders org.bson.Document, BsonDocument and BsonArray as JSON (characterization: toScalaValue converts them as java Map/Collection)") {
+    val bsonDocument = new org.bson.Document("a", 1).append("b", "x")
+    assertEquals(renderParameter(bsonDocument), """{"a":1,"b":"x"}""")
+    assertEquals(renderParameter(new BsonDocument("a", new BsonInt32(1))), """{"a":1}""")
+    assertEquals(renderParameter(new BsonArray(java.util.Arrays.asList(new BsonInt32(1), new BsonString("x")))), """[1,"x"]""")
+    assertEquals(renderParameter(new BsonDocument()), "{}")
+    assertEquals(renderParameter(List(new BsonDocument("a", new BsonInt32(1)))), """[{"a":1}]""")
+  }
+
+  test("setObject keeps the key order of org.bson.Document and BsonDocument with more than four keys") {
+    val keys          = List("k6", "k5", "k4", "k3", "k2", "k1")
+    val expected      = keys.map(k => s""""$k":1""").mkString("{", ",", "}")
+    val bsonDocument  = new org.bson.Document()
+    val rawBson       = new BsonDocument()
+    keys.foreach {
+      k =>
+        bsonDocument.append(k, 1)
+        rawBson.append(k, new BsonInt32(1))
+    }
+    assertEquals(renderParameter(bsonDocument), expected)
+    assertEquals(renderParameter(rawBson), expected)
+  }
+
+  test("setObject with a Document and a target sql type renders like setObject without it") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    ps.setObject(1, Document("a" -> 1), java.sql.Types.OTHER)
+    assertEquals(ps.getString(1), """{"a":1}""")
+    ps.setObject(1, Document("a" -> 1), java.sql.Types.JAVA_OBJECT)
+    assertEquals(ps.getString(1), """{"a":1}""")
+  }
+
+  test("a Document value with a double quote is rejected like in a Map (characterization)") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    intercept[SQLException](ps.setObject(1, Map("a" -> "say \"hi\"")))
+    intercept[SQLException](ps.setObject(1, Document("a" -> "say \"hi\"")))
+    intercept[SQLException](ps.setObject(1, List(Document("a" -> Document("b" -> "say \"hi\"")))))
+    intercept[SQLException](ps.setObject(1, new BsonDocument("a", new BsonString("say \"hi\""))))
+  }
+
+  test("a very deeply nested BsonDocument or Document in a Map is rejected with a SQLException, not a StackOverflowError (characterization)") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    var deep: BsonDocument = new BsonDocument("k", new BsonInt32(1))
+    (1 to 5000).foreach(_ => deep = new BsonDocument("k", deep))
+    intercept[SQLException](ps.setObject(1, deep))
+    var deepMap: Any = Document("k" -> 1)
+    (1 to 5000).foreach(_ => deepMap = Map("k" -> deepMap))
+    intercept[SQLException](ps.setObject(1, deepMap))
+  }
+
+  test("setObject keeps the key order of a Scala and a Java map with more than four keys") {
+    val keys     = List("k6", "k5", "k4", "k3", "k2", "k1")
+    val expected = keys.map(k => s""""$k":1""").mkString("{", ",", "}")
+    assertEquals(renderParameter(scala.collection.mutable.LinkedHashMap.from(keys.map(_ -> 1))), expected)
+    assertEquals(renderParameter(scala.collection.immutable.ListMap.from(keys.map(_ -> 1))), expected)
+    val javaMap = new java.util.LinkedHashMap[String, Any]()
+    keys.foreach(k => javaMap.put(k, 1))
+    assertEquals(renderParameter(javaMap), expected)
+    assertEquals(renderParameter(List(javaMap)), s"[$expected]")
+  }
+
+  test("setObject rejects a Document nested deeper than 100 levels with a SQLException") {
+    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    var deep: Any = Document("k" -> 1)
+    (1 to 150).foreach(_ => deep = Map("k" -> deep))
+    intercept[SQLException](ps.setObject(1, deep))
+  }
+
+  test("setObject accepts the same Document twice in a list (no cycle)") {
+    val shared = Document("k" -> 1)
+    assertEquals(renderParameter(List(shared, shared)), """[{"k":1},{"k":1}]""")
+  }
+
+  private def equivalentRendering(document: Document, map: scala.collection.immutable.ListMap[String, Any]): Unit =
+    assertEquals(renderParameter(document), renderParameter(map))
+
+  test("setObject renders BSON numbers, null and Decimal128 special values of a Document like the equivalent Map") {
+    equivalentRendering(
+      Document("n" -> new org.bson.BsonDecimal128(org.bson.types.Decimal128.NaN), "z" -> new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-0.000"))),
+      scala.collection.immutable.ListMap("n" -> org.bson.types.Decimal128.NaN, "z" -> org.bson.types.Decimal128.parse("-0.000"))
+    )
+    equivalentRendering(
+      Document("d" -> new org.bson.BsonDouble(Double.NaN), "n" -> new org.bson.BsonNull(), "l" -> new org.bson.BsonInt64(5L)),
+      scala.collection.immutable.ListMap("d" -> Double.NaN, "n" -> null, "l" -> 5L)
+    )
+  }
+
+  test("setObject renders a BsonBinary of a Document like the equivalent byte array in a Map") {
+    equivalentRendering(Document("b" -> new org.bson.BsonBinary(Array[Byte](1, 2, 3))), scala.collection.immutable.ListMap("b" -> Array[Byte](1, 2, 3)))
+    assertEquals(renderParameter(Document("b" -> new org.bson.BsonBinary(Array[Byte](1, 2, 3)))), """{"b":[1,2,3]}""")
+  }
+
+  test("setObject renders keys with a backslash, a dollar sign and a dot like the equivalent Map") {
+    equivalentRendering(
+      Document("a\\b" -> 1, "$x" -> 2, "a.b" -> 3),
+      scala.collection.immutable.ListMap("a\\b" -> 1, "$x" -> 2, "a.b" -> 3)
+    )
+  }
+
+  test("setObject renders a Document in a Set like the equivalent Map in a Set") {
+    assertEquals(renderParameter(Set(Document("k" -> 1))), renderParameter(Set(Map("k" -> 1))))
+    assertEquals(renderParameter(Set(Document("k" -> 1))), """[{"k":1}]""")
+  }
+
+  test("setObject rejects a mutable Document that contains itself with a SQLException") {
+    val self = org.mongodb.scala.bson.collection.mutable.Document("a" -> 1)
+    self.toBsonDocument.put("self", self.toBsonDocument)
+    intercept[SQLException](renderParameter(self))
+  }
+
+  private val documentParamCollection = "prepared_document_param"
+  private val expectedStored          = """{"name":"n1","data":{"a":1,"sub":{"b":"x"}}}"""
+
+  private def storedDocuments(): List[String] =
+    provider.dao(documentParamCollection).find().resultList().map(d => (d - "_id").toJson()).toList
+
+  private def cleanDocumentParam(): Unit = provider.dao(documentParamCollection).drop().result()
+
+  private def seedDocumentParam(data: Document): Unit = {
+    cleanDocumentParam()
+    provider.dao(documentParamCollection).insertOne(Document("name" -> "n1", "data" -> data)).result()
+  }
+
+  private def documentParamValues: Seq[(String, Any)] =
+    Seq("Map" -> Map("a" -> 1, "sub" -> Map("b" -> "x")), "Document" -> Document("a" -> 1, "sub" -> Document("b" -> "x")))
+
+  private def sqlFailure(body: => Unit): String = intercept[SQLException](body).getMessage
+
+  // Map and Document fail the same way: the SQL layer (MongoSqlQueryHolder.convertValue) has no case for an object literal
+  test("characterization: INSERT with a Map and with a Document parameter is rejected until object literals are supported (Task 4b)") {
+    documentParamValues.foreach {
+      case (label, value) =>
+        cleanDocumentParam()
+        val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+        st.setString(1, "n1")
+        st.setObject(2, value)
+        assertEquals(sqlFailure(st.executeUpdate()), "not supported expression list", label)
+    }
+  }
+
+  test("characterization: UPDATE SET with a Map and with a Document parameter is rejected until object literals are supported (Task 4b)") {
+    documentParamValues.foreach {
+      case (label, value) =>
+        seedDocumentParam(Document("old" -> 1))
+        val st = connection.prepareStatement("UPDATE prepared_document_param SET data = ? WHERE name = 'n1'")
+        st.setObject(1, value)
+        assertEquals(sqlFailure(st.executeUpdate()), "not supported value type", label)
+    }
+  }
+
+  test("characterization: WHERE with a Map and with a Document parameter is rejected until object literals are supported (Task 4b)") {
+    documentParamValues.foreach {
+      case (label, value) =>
+        seedDocumentParam(Document("a" -> 1, "sub" -> Document("b" -> "x")))
+        val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = ?")
+        st.setObject(1, value)
+        assertEquals(sqlFailure(st.executeUpdate()), "not supported value type", label)
+    }
+  }
+
+  test("characterization: a List parameter in INSERT is stored as a string, not as an array, until array literals are supported (Task 4b)") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setObject(2, List(1, 2, 3))
+    st.executeUpdate()
+    val stored = provider.dao(documentParamCollection).find().resultList().head.get("data").get
+    assert(stored.isString, stored.toString)
+    assert(stored.asString().getValue.startsWith("["), stored.toString)
   }
 }
