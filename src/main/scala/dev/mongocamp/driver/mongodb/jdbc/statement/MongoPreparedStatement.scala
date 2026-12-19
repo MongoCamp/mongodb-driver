@@ -89,6 +89,8 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   private var _fetchSize: Int           = 0
   private var _streamingResultSet: MongoDbResultSet = null
   private lazy val parameters           = mutable.Map[Int, String]()
+  // documents and arrays are not rendered into the SQL text: the SQL keeps a named placeholder and the BSON value is handed to the query holder
+  private lazy val structuredParameters = mutable.Map[Int, org.bson.BsonValue]()
 
   override def isClosed: Boolean = super.isClosed || connection.isClosed
 
@@ -225,11 +227,16 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def executeQuery(): ResultSet = {
     checkClosed()
-    executeQuery(replaceParameters(_sql))
+    val sql = replaceParameters(_sql)
+    val values = structuredValues()
+    executeQueryOf(MongoSqlQueryHolder.withParameters(sql, values))
   }
 
   override def executeUpdate(): Int = {
-    executeUpdate(replaceParameters(_sql))
+    checkClosed()
+    val sql = replaceParameters(_sql)
+    val values = structuredValues()
+    updateCountOf(executeQueryOf(MongoSqlQueryHolder.withParameters(sql, values)))
   }
 
   override def setNull(parameterIndex: Int, sqlType: Int): Unit = {
@@ -287,7 +294,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       setObject(parameterIndex, null)
     }
     else {
-      parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(x))
+      putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(x))
     }
   }
 
@@ -350,11 +357,33 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     }
   }
 
-  private def replaceParameters(sql: String): String = SqlParameterRenderer.bind(sql, parameters.toMap)
+  private def replaceParameters(sql: String): String = {
+    if (sql == null) {
+      throw new SQLException("sql must not be null")
+    }
+    SqlParameterRenderer.bind(sql, parameters.toMap ++ structuredParameters.keys.map(i => i -> SqlParameterRenderer.placeholder(i)))
+  }
+
+  // a text value replaces a document or array that was set for the same index before
+  private def putParameter(index: Int, text: String): Unit = {
+    structuredParameters.remove(index)
+    parameters.put(index, text)
+  }
+
+  private def structuredValues(): Map[String, org.bson.BsonValue] =
+    structuredParameters.iterator.map { case (i, v) => SqlParameterRenderer.placeholderName(i) -> copyOf(v) }.toMap
+
+  // every statement execution and every batch entry gets its own copy of the (mutable) BSON value
+  private def copyOf(value: org.bson.BsonValue): org.bson.BsonValue = value match {
+    case d: org.bson.BsonDocument => d.clone()
+    case a: org.bson.BsonArray    => a.clone()
+    case other                    => other
+  }
 
   override def clearParameters(): Unit = {
     checkClosed()
     parameters.clear()
+    structuredParameters.clear()
   }
 
   override def setObject(parameterIndex: Int, x: Any, targetSqlType: Int): Unit = {
@@ -366,22 +395,49 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     checkClosed()
     x match {
       case null =>
-        parameters.put(parameterIndex, "null")
+        putParameter(parameterIndex, "null")
       case v @ (_: java.util.Date | _: ReadableInstant | _: org.joda.time.LocalDate | _: org.joda.time.LocalDateTime | _: Instant | _: LocalDate |
           _: LocalDateTime | _: ZonedDateTime | _: OffsetDateTime) =>
-        parameters.put(parameterIndex, dateParameter(BsonConverter.toBson(v).asDateTime().getValue))
+        putParameter(parameterIndex, dateParameter(BsonConverter.toBson(v).asDateTime().getValue))
       case uuid: UUID =>
-        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(uuid.toString))
+        putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(uuid.toString))
       case s: String =>
-        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(s))
+        putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(s))
       case a: Array[Byte] =>
-        parameters.put(parameterIndex, jsonParameter(new JsonConverter().toJson(a)))
+        // the JSON of a byte array is a list of numbers, it can not contain a quote or a quoted identifier
+        putParameter(parameterIndex, new JsonConverter().toJson(a))
       case c @ (_: Iterable[_] | _: java.util.Collection[_] | _: java.util.Map[_, _] | _: Array[_]) =>
-        parameters.put(parameterIndex, jsonParameter(CirceConverter.encodeAnyToJson(toScalaValue(c)).noSpaces))
-      case n @ (_: Number | _: Boolean) =>
-        parameters.put(parameterIndex, n.toString)
+        def rejected() = {
+          // a rejected value must not leave the value of an earlier call bound
+          parameters.remove(parameterIndex)
+          structuredParameters.remove(parameterIndex)
+        }
+        val (json, bson) =
+          try {
+            val json = CirceConverter.encodeAnyToJson(toScalaValue(c))
+            val bson = BsonJson.fromJson(json)
+            // checked on the BSON value: it is what is stored, Option, Either and case classes are already unpacked there
+            rejectOperatorKeys(bson)
+            (json, bson)
+          }
+          catch {
+            case e: SQLException =>
+              rejected()
+              throw e
+            case scala.util.control.NonFatal(e) =>
+              rejected()
+              throw new SQLException(e.getMessage, e)
+          }
+        // the JSON text is only what getString returns; the SQL gets a placeholder and the document or array as BSON (ObjectId and dates are strings, like in the text)
+        putParameter(parameterIndex, json.noSpaces)
+        structuredParameters.put(parameterIndex, bson)
+      // only known number types are written unquoted into the SQL text, the toString of any other Number is quoted like an object
+      case n @ (_: java.lang.Byte | _: java.lang.Short | _: java.lang.Integer | _: java.lang.Long | _: java.lang.Float | _: java.lang.Double |
+          _: java.math.BigDecimal | _: java.math.BigInteger | _: scala.math.BigDecimal | _: scala.math.BigInt | _: java.util.concurrent.atomic.AtomicInteger |
+          _: java.util.concurrent.atomic.AtomicLong | _: org.bson.types.Decimal128 | _: java.lang.Boolean) =>
+        putParameter(parameterIndex, n.toString)
       case other =>
-        parameters.put(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
+        putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
     }
   }
 
@@ -435,24 +491,32 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     }
   }
 
-  /** Renders a value as JSON text. An escaped double quote (`\"`) would end a double-quoted identifier in SQL, so such values are rejected. */
-  private def jsonParameter(json: String): String = {
-    var i    = 0
-    while (i < json.length) {
-      if (json.charAt(i) == '"') {
-        var backslashes = 0
-        while (i - backslashes - 1 >= 0 && json.charAt(i - backslashes - 1) == '\\') backslashes += 1
-        if (backslashes % 2 == 1) {
-          throw new SQLException("Parameter values of type Iterable must not contain double quotes")
-        }
+  /**
+    * A key that starts with `$` (an operator in a filter) or contains a `.` (a path in a filter, rejected by MongoDB before 5.0) is rejected at every level of
+    * a Map, Document or List parameter, in INSERT, UPDATE and WHERE alike.
+    */
+  private def rejectOperatorKeys(value: org.bson.BsonValue): Unit = {
+    if (value.isDocument) {
+      value.asDocument().entrySet().asScala.foreach {
+        e =>
+          val key = e.getKey
+          if (key.startsWith("$")) {
+            throw new SQLException(s"Parameter keys must not start with a dollar sign: '$key'")
+          }
+          if (key.contains(".")) {
+            throw new SQLException(s"Parameter keys must not contain a dot: '$key'")
+          }
+          rejectOperatorKeys(e.getValue)
       }
-      i += 1
     }
-    json
+    else if (value.isArray) {
+      value.asArray().getValues.asScala.foreach(rejectOperatorKeys)
+    }
   }
 
   override def execute(): Boolean = {
-    execute(replaceParameters(_sql))
+    executeQuery()
+    true
   }
 
   // the statement with its current parameters is rendered now; the parameters stay set for the next entry
@@ -461,7 +525,10 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     if (_sql == null) {
       throw new SQLException("no sql set")
     }
-    addBatch(replaceParameters(_sql))
+    val sql = replaceParameters(_sql)
+    val values = structuredValues()
+    _batch += sql
+    _batchParameters += values
   }
 
   override def setCharacterStream(parameterIndex: Int, reader: Reader, length: Int): Unit = {
@@ -491,7 +558,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       setDate(parameterIndex, x)
     }
     else {
-      parameters.put(parameterIndex, dateParameter(SqlDateTimeConverter.dateToInstant(x, SqlDateTimeConverter.zoneId(cal)).toEpochMilli))
+      putParameter(parameterIndex, dateParameter(SqlDateTimeConverter.dateToInstant(x, SqlDateTimeConverter.zoneId(cal)).toEpochMilli))
     }
   }
 
@@ -501,7 +568,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       setTime(parameterIndex, x)
     }
     else {
-      parameters.put(parameterIndex, dateParameter(SqlDateTimeConverter.timeToInstant(x, SqlDateTimeConverter.zoneId(cal)).toEpochMilli))
+      putParameter(parameterIndex, dateParameter(SqlDateTimeConverter.timeToInstant(x, SqlDateTimeConverter.zoneId(cal)).toEpochMilli))
     }
   }
 
@@ -721,6 +788,8 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   // the rendered SQL texts of the added batch entries
   private val _batch = mutable.ArrayBuffer[String]()
+  // the structured parameter values of the entries of _batch (same index, empty for an entry added as text)
+  private val _batchParameters = mutable.ArrayBuffer[Map[String, org.bson.BsonValue]]()
 
   private var _batchRoundTrips: Int = 0
 
@@ -733,11 +802,13 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       throw new SQLException("sql must not be null")
     }
     _batch += sql
+    _batchParameters += Map.empty
   }
 
   override def clearBatch(): Unit = {
     checkClosed()
     _batch.clear()
+    _batchParameters.clear()
   }
 
   /**
@@ -748,12 +819,13 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     checkClosed()
     // like every query of the statement, a batch ends an open streaming result set
     closeStreamingResultSet()
-    val entries = _batch.toList
+    val entries = _batch.toList.zip(_batchParameters.toList)
     _batch.clear()
+    _batchParameters.clear()
     _batchRoundTrips = 0
     // batch entries are one-off texts: parsed without the parse cache
     val holders =
-      try entries.map(MongoSqlQueryHolder.parseUncached)
+      try entries.map { case (sql, values) => MongoSqlQueryHolder.parseUncached(sql, values) }
       catch {
         case e: Exception => throw new BatchUpdateException(e.getMessage, Array.empty[Int], e)
       }
