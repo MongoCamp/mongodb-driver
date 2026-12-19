@@ -1675,6 +1675,25 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     connection.createStatement().executeUpdate("UPDATE prepared_document_param SET data = -7 WHERE name = 'n1'")
     assertEquals(storedData().asNumber().intValue(), -7)
   }
+
+  test("WHERE with a concatenation of literals deletes the matching document, a column is an SQLException") {
+    val statement = connection.createStatement()
+    statement.executeUpdate("DELETE FROM jdbc_where_concat")
+    statement.executeUpdate("INSERT INTO jdbc_where_concat (name) VALUES ('ab')")
+    statement.executeUpdate("INSERT INTO jdbc_where_concat (name) VALUES ('c')")
+    assertEquals(statement.executeUpdate("DELETE FROM jdbc_where_concat WHERE name = 'a' || 'b'"), 1)
+    statement.executeUpdate("INSERT INTO jdbc_where_concat (name) VALUES ('ab')")
+    assertEquals(statement.executeUpdate("DELETE FROM jdbc_where_concat WHERE name = CONCAT('a', 'b')"), 1)
+    statement.executeUpdate("INSERT INTO jdbc_where_concat (name) VALUES ('ab')")
+    val prepared = connection.prepareStatement("DELETE FROM jdbc_where_concat WHERE name = ? || 'b'")
+    prepared.setString(1, "a")
+    assertEquals(prepared.executeUpdate(), 1)
+    prepared.setNull(1, java.sql.Types.VARCHAR)
+    val nullError = intercept[SQLException](prepared.executeUpdate())
+    assert(nullError.getMessage.contains("evaluates to NULL"), nullError.getMessage)
+    val error = intercept[SQLException](statement.executeUpdate("DELETE FROM jdbc_where_concat WHERE name = 'a' || name"))
+    assert(error.getMessage.contains("only supported for literals"), error.getMessage)
+  }
 }
 
 case class ParamHolder(m: Map[String, Any])

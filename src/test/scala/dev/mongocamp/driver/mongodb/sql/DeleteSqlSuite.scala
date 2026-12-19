@@ -56,4 +56,112 @@ class DeleteSqlSuite extends munit.FunSuite {
     assertEquals(documents, 1L)
   }
 
+  private def concatCollection(): Unit = {
+    val dao = TestDatabase.provider.dao("delete_concat")
+    dao.drop().resultList()
+    List("ab", "c", "a1", "a").foreach(
+      v => MongoSqlQueryHolder(s"INSERT INTO delete_concat (name) VALUES ('$v')").run(TestDatabase.provider).resultList()
+    )
+    MongoSqlQueryHolder("INSERT INTO delete_concat (other) VALUES ('x')").run(TestDatabase.provider).resultList()
+  }
+
+  private def deletedCount(sql: String): Long = {
+    concatCollection()
+    MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().head.getLong("deletedCount").toLong
+  }
+
+  test("delete where compares with the concatenation of literals") {
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name = 'a' || 'b'"), 1L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name = CONCAT('a', 1)"), 1L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name = ('a' || 'b')"), 1L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name IN ('a' || 'b', 'c')"), 2L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name BETWEEN 'a' || '0' AND 'a' || '5'"), 1L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name LIKE 'a' || '%'"), 3L)
+  }
+
+  private def rowCount(sql: String): Int = {
+    concatCollection()
+    MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().size
+  }
+
+  private def assertInvalid(sql: String, message: String): Unit = {
+    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+    assert(error.getMessage.contains(message), error.getMessage)
+  }
+
+  test("delete where a NULL concatenation is rejected, NULL itself compares with null") {
+    // `$eq: null` matches a missing field: x = NULL still does, a concatenation with a NULL argument would match by accident, so it is rejected
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name = NULL"), 1L)
+    assertInvalid("DELETE FROM delete_concat WHERE name = 'a' || NULL", "evaluates to NULL")
+    assertInvalid("DELETE FROM delete_concat WHERE name LIKE 'a' || NULL", "evaluates to NULL")
+  }
+
+  test("where compares with a concatenation using every operator") {
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name <> 'a' || 'b'"), 4L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name > 'a' || 'b'"), 1L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name <= 'a' || 'b'"), 3L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name NOT BETWEEN 'a' || '0' AND 'a' || '5'"), 3L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name NOT IN ('a' || 'b', 'c')"), 3L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE NOT (name = 'a' || 'b')"), 4L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name = 'a' || 'b' OR name = 'c'"), 2L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name = 'a' || 'b' AND other IS NULL"), 1L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name NOT LIKE 'a' || '%'"), 2L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name ILIKE 'A' || '%'"), 3L)
+  }
+
+  test("LIKE takes a parenthesed pattern and the escape applies to the concatenated pattern") {
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name LIKE ('a' || '%')"), 3L)
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name LIKE ('ab')"), 1L)
+    concatCollection()
+    MongoSqlQueryHolder("INSERT INTO delete_concat (name) VALUES ('a%')").run(TestDatabase.provider).resultList()
+    // the pattern is a\%: the % is a literal
+    val sql = """DELETE FROM delete_concat WHERE name LIKE 'a\' || '%' ESCAPE '\'"""
+    assertEquals(MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().head.getLong("deletedCount").toLong, 1L)
+  }
+
+  test("a parenthesed value works in a comparison and in IN") {
+    concatCollection()
+    List(5, 1, 2).foreach(n => MongoSqlQueryHolder(s"INSERT INTO delete_concat (n) VALUES ($n)").run(TestDatabase.provider).resultList())
+    assertEquals(MongoSqlQueryHolder("SELECT n FROM delete_concat WHERE n = (5)").run(TestDatabase.provider).resultList().size, 1)
+    assertEquals(MongoSqlQueryHolder("SELECT n FROM delete_concat WHERE n IN ((1), 2)").run(TestDatabase.provider).resultList().size, 2)
+  }
+
+  test("select, update and having use the concatenation too") {
+    assertEquals(rowCount("SELECT name FROM delete_concat WHERE name = 'a' || 'b'"), 1)
+    concatCollection()
+    MongoSqlQueryHolder("UPDATE delete_concat SET other = 'y' WHERE name = 'a' || 'b'").run(TestDatabase.provider).resultList()
+    assertEquals(MongoSqlQueryHolder("SELECT name FROM delete_concat WHERE other = 'y'").run(TestDatabase.provider).resultList().size, 1)
+    assertEquals(rowCount("SELECT name, max(name) FROM delete_concat GROUP BY name HAVING max(name) = CONCAT('a', 'b')"), 1)
+    assertEquals(rowCount("SELECT name, max(name) FROM delete_concat GROUP BY name HAVING max(name) = 'a' || 'b'"), 1)
+    assertEquals(rowCount("SELECT name, max(name) FROM delete_concat GROUP BY name HAVING max(name) LIKE CONCAT('a', '%')"), 3)
+    assertEquals(rowCount("SELECT name, max(name) FROM delete_concat GROUP BY name HAVING max(name) LIKE 'a' || '%'"), 3)
+  }
+
+  test("a concatenation on the left side of a comparison is rejected") {
+    assertInvalid("DELETE FROM delete_concat WHERE 'a' || 'b' = name", "right side of a comparison")
+    assertInvalid("DELETE FROM delete_concat WHERE name || 'x' = 'abx'", "right side of a comparison")
+    assertInvalid("DELETE FROM delete_concat WHERE CONCAT('a', 'b') = name", "right side of a comparison")
+  }
+
+  test("delete where rejects a column, a placeholder or a date in a concatenation") {
+    List(
+      "DELETE FROM delete_concat WHERE name = 'a' || other"     -> "only supported for literals",
+      "DELETE FROM delete_concat WHERE name = CONCAT('a', other)" -> "only supported for literals",
+      "DELETE FROM delete_concat WHERE name = CONCAT('a', :mongocamp_p1)" -> "only supported for literals",
+      "DELETE FROM delete_concat WHERE name = 'a' || ?"         -> "unbound parameter",
+      "DELETE FROM delete_concat WHERE name = 'a' || -other"    -> "number literals",
+      "DELETE FROM delete_concat WHERE name = CONCAT('a', TIMESTAMP '2020-01-01 00:00:00')" -> "date and time"
+    ).foreach {
+      case (sql, message) =>
+        val error = intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+        assert(error.getMessage.contains(message), error.getMessage)
+    }
+  }
+
+  test("characterization: CONCAT in the select list is not supported (unchanged by the WHERE evaluation)") {
+    concatCollection()
+    val error = intercept[IllegalArgumentException](MongoSqlQueryHolder("SELECT CONCAT(name, 'x') AS c FROM delete_concat WHERE name = 'ab'"))
+    assert(error.getMessage.contains("is not an aggregate function"), error.getMessage)
+  }
+
 }
