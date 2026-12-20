@@ -15,7 +15,7 @@ case class OneToManyRelationship[A](dao: MongoDAO[A], daoKey: String, useCache: 
       dao.find(daoKey, value).resultList()
     }
     else {
-      val key = s"${id}_${value.getClass.getName}_$value"
+      val key = cacheKey(value)
       getCachedValueOption[List[A]](key).getOrElse {
         val loaded = dao.find(daoKey, value).resultList()
         addCachedValue(key, loaded)
