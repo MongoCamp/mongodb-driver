@@ -37,7 +37,7 @@ class MongoCampLuceneAnalyzer(
 }
 
 object MongoCampLuceneAnalyzer {
-  private val defaultMaxTokenLength: Int = 255
+  private val defaultMaxTokenLength: Int = LuceneQueryConverter.MaxWildcardTermLength
 
   val defaultTokenizerFactory: () => Tokenizer = () => new MongoCampTokenizer(defaultMaxTokenLength)
 }
