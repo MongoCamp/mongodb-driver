@@ -32,7 +32,9 @@ scalacOptions ++= (CrossVersion.partialVersion(scalaVersion.value) match {
   case _            => Seq.empty
 })
 
-// suites must run serially: the global test seams SchemaExplorer.countQueries, SchemaExplorer.pipelineListener, ClassUtil.reflectionLookups and CirceCodecs.dateParseFallbacks assume it
+// suites must run sequentially: they share one test database (TestDatabase.provider, DAO singletons that work on the same collections such as people) and
+// global test seams: the parse cache and parseCount, BsonConverter.converterPlugin, RelationCache.relationCaching, SchemaExplorer.countQueries and
+// SchemaExplorer.pipelineListener, ClassUtil.reflectionLookups and CirceCodecs.dateParseFallbacks
 Test / parallelExecution := false
 
 lazy val mongodb = (project in file("."))
