@@ -551,11 +551,16 @@ class MongoSqlQueryHolder {
         throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")
       case _ =>
         convertValue(expression) match {
-          case n: java.lang.Number if n.longValue() < 0 || n.longValue() > Int.MaxValue =>
+          case n: java.lang.Number if !isIntegral(n) || n.longValue() < 0 || n.longValue() > Int.MaxValue =>
             throw new IllegalArgumentException(s"the value $n for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}")
           case other => other
         }
     }
+  }
+
+  private def isIntegral(n: java.lang.Number): Boolean = n match {
+    case _: java.lang.Long | _: java.lang.Integer | _: java.lang.Short | _: java.lang.Byte => true
+    case _                                                                                 => false
   }
 
   // values without time zone offset are interpreted in the default time zone like SQL TIMESTAMP without time zone in JDBC
@@ -2315,46 +2320,29 @@ object MongoSqlQueryHolder {
   /** The maximum nesting depth of parentheses in a SQL text, checked before the text is handed to the parser (its lookahead is super-linear). */
   val MaxParenthesisDepth: Int = 200
 
-  // one linear pass: the maximum parenthesis depth, ignoring parentheses in string literals, quoted identifiers and comments
+  // one linear pass over the tokens of the parser's own lexer (so comments, literals and quoted identifiers are skipped exactly like the parser does):
+  // the maximum parenthesis depth. A lexer error is not handled here, the normal parse reports it.
   private[mongodb] def maxParenthesisDepth(sql: String): Int = {
     var depth = 0
     var max   = 0
-    var i     = 0
-    val n     = sql.length
-    def skipQuoted(quote: Char): Unit = {
-      i += 1
-      var closed = false
-      while (i < n && !closed) {
-        if (sql.charAt(i) == quote) {
-          if (i + 1 < n && sql.charAt(i + 1) == quote) i += 2
-          else {
-            closed = true
-            i += 1
-          }
+    try {
+      val tokenManager = new net.sf.jsqlparser.parser.CCJSqlParserTokenManager(new net.sf.jsqlparser.parser.SimpleCharStream(new net.sf.jsqlparser.parser.StringProvider(sql)))
+      var token        = tokenManager.getNextToken()
+      while (token != null && token.kind != net.sf.jsqlparser.parser.CCJSqlParserConstants.EOF) {
+        token.image match {
+          case "(" =>
+            depth += 1
+            if (depth > max) max = depth
+          case ")" =>
+            if (depth > 0) depth -= 1
+          case _ =>
         }
-        else i += 1
+        token = tokenManager.getNextToken()
       }
     }
-    while (i < n) {
-      val c = sql.charAt(i)
-      if (c == '(') {
-        depth += 1
-        if (depth > max) max = depth
-        i += 1
-      }
-      else if (c == ')') {
-        if (depth > 0) depth -= 1
-        i += 1
-      }
-      else if (c == '\'' || c == '"' || c == '`') skipQuoted(c)
-      else if (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
-        while (i < n && sql.charAt(i) != '\n') i += 1
-      }
-      else if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
-        val end = sql.indexOf("*/", i + 2)
-        i = if (end < 0) n else end + 2
-      }
-      else i += 1
+    catch {
+      case _: net.sf.jsqlparser.parser.TokenMgrException => ()
+      case _: java.io.IOException                        => ()
     }
     max
   }
