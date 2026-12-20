@@ -2297,6 +2297,53 @@ object MongoSqlQueryHolder {
   /** The maximum nesting depth of a WHERE condition (a chain of AND or OR terms is flat and counts as one level). */
   val MaxWhereDepth: Int = 100
 
+  /** The maximum nesting depth of parentheses in a SQL text, checked before the text is handed to the parser (its lookahead is super-linear). */
+  val MaxParenthesisDepth: Int = 200
+
+  // one linear pass: the maximum parenthesis depth, ignoring parentheses in string literals, quoted identifiers and comments
+  private[mongodb] def maxParenthesisDepth(sql: String): Int = {
+    var depth = 0
+    var max   = 0
+    var i     = 0
+    val n     = sql.length
+    def skipQuoted(quote: Char): Unit = {
+      i += 1
+      var closed = false
+      while (i < n && !closed) {
+        if (sql.charAt(i) == quote) {
+          if (i + 1 < n && sql.charAt(i + 1) == quote) i += 2
+          else {
+            closed = true
+            i += 1
+          }
+        }
+        else i += 1
+      }
+    }
+    while (i < n) {
+      val c = sql.charAt(i)
+      if (c == '(') {
+        depth += 1
+        if (depth > max) max = depth
+        i += 1
+      }
+      else if (c == ')') {
+        if (depth > 0) depth -= 1
+        i += 1
+      }
+      else if (c == '\'' || c == '"' || c == '`') skipQuoted(c)
+      else if (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
+        while (i < n && sql.charAt(i) != '\n') i += 1
+      }
+      else if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
+        val end = sql.indexOf("*/", i + 2)
+        i = if (end < 0) n else end + 2
+      }
+      else i += 1
+    }
+    max
+  }
+
   // SQL LIKE: consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
   // `%a%a%a%b`, still backtrack polynomially in the server regex: limit % in untrusted input, see docs sql/index.md), _ matches one
   // char, everything else is literal. With an escape character, the escape followed by %, _ or the escape itself stands for that
@@ -2419,6 +2466,9 @@ object MongoSqlQueryHolder {
 
   private def parse(sql: String): Statement = {
     parseCount.incrementAndGet()
+    if (maxParenthesisDepth(sql) > MaxParenthesisDepth) {
+      throw new SQLException(s"The given SQL is nested too deep (more than $MaxParenthesisDepth parentheses).")
+    }
     try {
       val jSqlParser = new CCJSqlParser(new StringProvider(sql))
       val statements = jSqlParser.Statements().getStatements.asScala
