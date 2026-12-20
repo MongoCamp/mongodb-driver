@@ -114,11 +114,13 @@ trait CirceConverter {
       case j @ (_: org.joda.time.ReadableInstant | _: org.joda.time.ReadablePartial | _: org.joda.time.ReadablePeriod | _: org.joda.time.ReadableDuration |
           _: org.joda.time.DateTimeZone) =>
         Json.fromString(j.toString)
-      case m: Map[String, _] =>
-        if (path == null) encodeMapStringAny(m.asInstanceOf[Map[String, Any]])
+      case m: Map[_, _] =>
+        // keys that are not strings are converted with toString
+        val stringKeyed = m.asInstanceOf[Map[Any, Any]].map(entry => (String.valueOf(entry._1), entry._2))
+        if (path == null) encodeMapStringAny(stringKeyed)
         else
           Json.fromFields(
-            m.view.map(
+            stringKeyed.view.map(
               entry => (entry._1, encodeWithPath(entry._2, depth, path))
             )
           )
