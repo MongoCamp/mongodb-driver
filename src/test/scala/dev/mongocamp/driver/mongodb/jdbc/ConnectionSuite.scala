@@ -491,4 +491,27 @@ class ConnectionSuite extends BaseJdbcSuite {
     own.close()
     intercept[java.sql.SQLException](own.getClientInfo)
   }
+
+  test("getClientInfo with a null name returns null") {
+    assertEquals(connection.getClientInfo(null), null)
+  }
+
+  test("setClientInfo with properties replaces the whole set") {
+    val own = ownConnection()
+    try {
+      own.setClientInfo("custom1", "a")
+      val properties = new Properties()
+      properties.setProperty("custom2", "b")
+      own.setClientInfo(properties)
+      assertEquals(own.getClientInfo("custom1"), null)
+      assertEquals(own.getClientInfo("custom2"), "b")
+    }
+    finally own.close()
+  }
+
+  test("setClientInfo with an ApplicationName longer than 128 bytes throws a SQLClientInfoException") {
+    val own = ownConnection()
+    try intercept[java.sql.SQLClientInfoException](own.setClientInfo("ApplicationName", "x" * 129))
+    finally own.close()
+  }
 }
