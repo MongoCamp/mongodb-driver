@@ -9,8 +9,10 @@ object Aggregate extends Aggregate {
   object ZeroDividendStrategy extends Enumeration {
     type ZeroDividendStrategy = Value
     val None, OutcomeZero, OutcomeOne = Value
+    /** Divisor 0 gives the dividend (deprecated alias of `OutcomeDividend`). */
     @deprecated("use OutcomeDividend", "4.0.0")
     val OutcomeDivisor = Value
+    /** Divisor 0 gives the dividend. */
     val OutcomeDividend = Value
   }
 }
@@ -44,14 +46,12 @@ trait Aggregate extends Field with Filter with Sort {
       computed(resultFieldName, Map[String, Any]("$divide" -> List("$" + dividendFieldName, "$" + divisorFieldName)))
     else {
       val outcome: Any = {
-        if (ZeroDividendStrategy.OutcomeDividend == zeroDividendStrategy || ZeroDividendStrategy.OutcomeDivisor == zeroDividendStrategy)
-          "$" + dividendFieldName
-        else if (ZeroDividendStrategy.OutcomeZero == zeroDividendStrategy)
+        if (ZeroDividendStrategy.OutcomeZero == zeroDividendStrategy)
           0
         else if (ZeroDividendStrategy.OutcomeOne == zeroDividendStrategy)
           1
         else
-          0
+          "$" + dividendFieldName
       }
       computed(
         resultFieldName,
