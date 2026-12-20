@@ -11,6 +11,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # a normal run takes under 10 minutes; without a reachable MongoDB every test waits for its timeout and the job would run for hours
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -42,3 +44,10 @@ jobs:
         run: |
           timedatectl
           sbt --server --batch -Dsbt.server.autostart=false '+testFull'
+      - name: MongoDB diagnostics
+        if: failure() || cancelled()
+        run: |
+          docker ps -a
+          for c in $(docker ps -aq); do echo "=== logs of $c"; docker logs --tail 200 "$c" 2>&1; done
+          free -m
+          sudo dmesg | grep -iE 'oom|killed process' || true
