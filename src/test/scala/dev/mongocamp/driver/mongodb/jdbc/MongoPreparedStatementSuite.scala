@@ -2087,6 +2087,31 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     }
   }
 
+  test("prepared statements with only structured parameters use the parse cache, a text parameter does not") {
+    val holder = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
+    dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.withParseCache(256) {
+      val decimalSql = "SELECT * FROM prepared_cache_structured_marker WHERE n = ?"
+      val decimalStatement = connection.prepareStatement(decimalSql)
+      decimalStatement.setBigDecimal(1, new java.math.BigDecimal("1.50"))
+      decimalStatement.executeQuery().close()
+      decimalStatement.close()
+      val mapSql = "SELECT * FROM prepared_cache_map_marker WHERE data = ?"
+      val mapStatement = connection.prepareStatement(mapSql)
+      mapStatement.setObject(1, Map("a" -> 1).asJava)
+      mapStatement.executeQuery().close()
+      mapStatement.close()
+      val textSql = "SELECT * FROM prepared_cache_text_marker WHERE name = ?"
+      val textStatement = connection.prepareStatement(textSql)
+      textStatement.setString(1, "x")
+      textStatement.executeQuery().close()
+      textStatement.close()
+      val keys = holder.parseCacheKeys
+      assert(keys.contains(decimalSql.replace("?", ":mongocamp_p1")), s"cache keys: $keys")
+      assert(keys.contains(mapSql.replace("?", ":mongocamp_p1")), s"cache keys: $keys")
+      assert(!keys.exists(_.contains("prepared_cache_text_marker")), s"cache keys: $keys")
+    }
+  }
+
   test("re-executing a statement closes the previous ResultSet") {
     val st  = connection.prepareStatement("SELECT * FROM people LIMIT 3")
     try {
