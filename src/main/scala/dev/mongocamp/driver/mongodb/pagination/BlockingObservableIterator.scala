@@ -13,13 +13,15 @@ private[mongodb] final class BlockingObservableIterator[A](observable: Observabl
     extends Iterator[A]
     with AutoCloseable {
 
+  require(prefetch > 0, "prefetch must be greater than 0")
+
   private sealed trait Signal
   private case class Next(value: A)        extends Signal
   private case class Failed(e: Throwable)  extends Signal
   private case object Completed            extends Signal
 
   private val queue                                   = new LinkedBlockingQueue[Signal]()
-  @volatile private var subscription: Subscription    = _
+  @volatile private var subscription: Subscription    = null
   @volatile private var closed                        = false
   private var head: Option[Signal]                    = None
   private var finished                                = false
@@ -68,7 +70,10 @@ private[mongodb] final class BlockingObservableIterator[A](observable: Observabl
     }
     head = None
     consumed += 1
-    if (consumed % prefetch == 0 && subscription != null) subscription.request(prefetch.toLong)
+    if (consumed == prefetch) {
+      consumed = 0
+      if (subscription != null) subscription.request(prefetch.toLong)
+    }
     value
   }
 
