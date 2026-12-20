@@ -242,6 +242,49 @@ class RelationCacheSuite extends munit.FunSuite {
     }
   }
 
+  test("removeFromCache removes the entry that the lookup stored") {
+    val p = DatabaseProvider(MongoConfig("relation_remove_cache"))
+    try {
+      val dao = new MongoDAO[Document](p, "removable") {}
+      dao.insertOne(Document("id" -> 1L, "name" -> "old")).result()
+      val one  = OneToOneRelationship(dao, "id", useCache = true)
+      val many = OneToManyRelationship(dao, "id", useCache = true)
+      def oneName  = one.relatedRecord(1L).get.toBsonDocument.getString("name").getValue
+      def manyName = many.relatedRecords(1L).head.toBsonDocument.getString("name").getValue
+      assertEquals(oneName, "old")
+      assertEquals(manyName, "old")
+      dao.updateOne(Document("id" -> 1L), Document("$set" -> Document("name" -> "new"))).result()
+      assertEquals(oneName, "old")
+      one.removeFromCache(1L)
+      many.removeFromCache(1L)
+      assertEquals(oneName, "new")
+      assertEquals(manyName, "new")
+    }
+    finally {
+      p.dropDatabase().result()
+      p.closeClient()
+    }
+  }
+
+  test("a null value works with useCache") {
+    val p = DatabaseProvider(MongoConfig("relation_null_key"))
+    try {
+      val dao = new MongoDAO[Document](p, "nullable") {}
+      dao.insertOne(Document("id" -> 1L, "name" -> "x")).result()
+      val one  = OneToOneRelationship(dao, "id", useCache = true)
+      val many = OneToManyRelationship(dao, "id", useCache = true)
+      assertEquals(one.relatedRecord(null).isDefined, false)
+      assertEquals(one.relatedRecord(null).isDefined, false)
+      assertEquals(many.relatedRecords(null).size, 0)
+      one.removeFromCache(null)
+      many.removeFromCache(null)
+    }
+    finally {
+      p.dropDatabase().result()
+      p.closeClient()
+    }
+  }
+
   private def freePort: Int = {
     val socket = new java.net.ServerSocket(0)
     try socket.getLocalPort
