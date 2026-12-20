@@ -2296,6 +2296,13 @@ object MongoSqlQueryHolder {
       c.estimatedSize()
   }.getOrElse(0L)
 
+  // test seam
+  private[mongodb] def parseCacheKeys: Set[String] = parseCache.map {
+    c =>
+      import scala.jdk.CollectionConverters._
+      c.asMap().keySet().asScala.toSet
+  }.getOrElse(Set.empty)
+
   /** Parses a SQL text without using the parse cache (one-off texts, e.g. JDBC batch entries). */
   private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(parse(sql))
 
@@ -2320,13 +2327,7 @@ object MongoSqlQueryHolder {
   private def cachedStatement(sql: String): Statement =
     parseCache match {
       case Some(cache) if sql.length <= MaxCachedSqlLength =>
-        val cached = cache.getIfPresent(sql)
-        if (cached != null) cached
-        else {
-          val parsed = parse(sql)
-          cache.put(sql, parsed)
-          parsed
-        }
+        cache.get(sql, (key: String) => parse(key))
       case _ => parse(sql)
     }
 
