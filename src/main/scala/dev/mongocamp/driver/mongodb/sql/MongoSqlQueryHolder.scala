@@ -374,6 +374,11 @@ class MongoSqlQueryHolder {
   /** The statement is a SELECT (only a SELECT can be read as a stream). */
   private[mongodb] def isSelect: Boolean = sqlCommandType == SQLCommandType.Select
 
+  /** The statement returns rows (a query, SHOW TABLES/DATABASES and EXECUTE/CALL); every other statement has an update count. */
+  private[mongodb] def returnsRows: Boolean =
+    sqlCommandType == SQLCommandType.Select || sqlCommandType == SQLCommandType.ShowTables || sqlCommandType == SQLCommandType.ShowDatabases ||
+      sqlCommandType == SQLCommandType.Execute
+
   /** GROUP BY or DISTINCT: an empty input gives no row. */
   private[mongodb] def hasGroupingColumns: Boolean = groupsByColumns
 
@@ -484,22 +489,51 @@ class MongoSqlQueryHolder {
   }
 
   // a placeholder of a document or array parameter in a clause that cannot take it (select list, GROUP BY, ORDER BY, JOIN) would become a field name
-  private def rejectPlaceholders(clause: String, text: Option[String]): Unit = {
+  private def rejectPlaceholders(clause: String, text: Option[String], scalarsAllowed: Boolean = false): Unit = {
     if (structuredParameters.nonEmpty) {
       text.foreach {
         t =>
           // quoted text and quoted names are no placeholders
           val unquoted = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`".r.replaceAllIn(t, "")
-          structuredParameters.keys.find(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined).foreach {
+          structuredParameters.keys
+            .filterNot(name => scalarsAllowed && scalarParameter(name).isDefined)
+            .find(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined)
+            .foreach {
             name => throw new StructuredParameterException(s"${parameterKind(name)} is not supported in $clause")
           }
       }
     }
   }
 
-  // LIMIT and OFFSET take a number: a document or array parameter is rejected with a clear message
+  // a bound double or decimal (NaN and the infinities included) is a scalar value; documents and arrays are not
+  private def scalarParameter(name: String): Option[org.bson.BsonValue] = structuredParameters.get(name).filter {
+    case _: org.bson.BsonDouble | _: org.bson.BsonDecimal128 => true
+    case _                                                    => false
+  }
+
+  // the text of a double or decimal parameter as Java prints it (a decimal keeps its scale: 1.50)
+  private def scalarParameterText(value: org.bson.BsonValue): String = value match {
+    case d: org.bson.BsonDecimal128 => d.getValue.toString
+    case d: org.bson.BsonDouble     => d.getValue.toString
+    case other                      => other.toString
+  }
+
+  // LIMIT and OFFSET take a number: a document or array parameter is rejected with a clear message, a decimal or double is converted when it is an integer
   private def convertScalarValue(expression: Expression): Any = {
     expression match {
+      case p: net.sf.jsqlparser.expression.JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
+        val value = scalarParameter(p.getName).get
+        try {
+          value match {
+            case d: org.bson.BsonDecimal128 => d.getValue.bigDecimalValue().intValueExact()
+            case d: org.bson.BsonDouble     => java.math.BigDecimal.valueOf(d.getValue).intValueExact()
+            case _                          => throw new ArithmeticException()
+          }
+        }
+        catch {
+          case _: ArithmeticException | _: NumberFormatException =>
+            throw new StructuredParameterException(s"the parameter ${scalarParameterText(value)} is no integer for LIMIT or OFFSET")
+        }
       case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
         throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")
       case _ => convertValue(expression)
@@ -749,7 +783,7 @@ class MongoSqlQueryHolder {
       case plainSelect: PlainSelect =>
         val selectItems   = Option(plainSelect.getSelectItems).map(_.asScala).getOrElse(List.empty)
         val maybeDistinct = Option(plainSelect.getDistinct)
-        rejectPlaceholders("the select list", Option(plainSelect.getSelectItems).map(_.toString))
+        rejectPlaceholders("the select list", Option(plainSelect.getSelectItems).map(_.toString), scalarsAllowed = true)
         rejectPlaceholders("GROUP BY", Option(plainSelect.getGroupBy).map(_.toString))
         rejectPlaceholders("ORDER BY", Option(plainSelect.getOrderByElements).map(_.toString))
         rejectPlaceholders("JOIN", Option(plainSelect.getJoins).map(_.toString))
@@ -1513,6 +1547,8 @@ class MongoSqlQueryHolder {
     case _: net.sf.jsqlparser.expression.NullValue    => TextPiece(None)
     case _: net.sf.jsqlparser.expression.JdbcParameter =>
       concatReject("CONCAT and || got an unbound parameter (?)")
+    case p: net.sf.jsqlparser.expression.JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
+      TextPiece(Some(scalarParameterText(scalarParameter(p.getName).get)))
     case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
       concatReject(s"CONCAT and || are only supported for $allowed, not for ${parameterKind(p.getName)}")
     case _: ArrayConstructor =>
@@ -1563,7 +1599,8 @@ class MongoSqlQueryHolder {
     case _: net.sf.jsqlparser.expression.LongValue | _: net.sf.jsqlparser.expression.DoubleValue | _: net.sf.jsqlparser.expression.StringValue |
         _: net.sf.jsqlparser.expression.BooleanValue | _: net.sf.jsqlparser.expression.NullValue =>
       true
-    case _ => false
+    case p: net.sf.jsqlparser.expression.JdbcNamedParameter => scalarParameter(p.getName).isDefined
+    case _                                                  => false
   }
 
   // a function that is no aggregate function, `||`, the arithmetic operators and a literal (a constant column) of the select list
@@ -1948,6 +1985,8 @@ class MongoSqlQueryHolder {
       case e: net.sf.jsqlparser.expression.StringValue  => Calc(Map("$literal" -> e.getNotExcapedValue), CalcText, nullable = false)
       case e: net.sf.jsqlparser.expression.BooleanValue => Calc(e.getValue, CalcOther, nullable = false)
       case _: net.sf.jsqlparser.expression.NullValue    => Calc(null, CalcOther, nullable = true)
+      case p: net.sf.jsqlparser.expression.JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
+        Calc(scalarParameter(p.getName).get, CalcNumber, nullable = false)
       case other => selectReject(s"expression '$other' is not supported in a function or arithmetic of the select list")
     }
   }

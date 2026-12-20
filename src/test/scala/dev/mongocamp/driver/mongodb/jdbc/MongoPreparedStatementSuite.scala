@@ -1943,13 +1943,13 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     intercept[SQLException](st.executeUpdate())
   }
 
-  test("a NaN, Infinity or decimal parameter in the select list is rejected with a fitting message") {
+  test("a NaN, Infinity or decimal parameter in the select list is a scalar value") {
     seedReview(Document("name" -> "abc"))
     val st = connection.prepareStatement(s"SELECT ? AS x FROM $reviewCollection")
     st.setDouble(1, Double.PositiveInfinity)
-    val error = intercept[SQLException](st.executeQuery())
-    assert(!error.getMessage.contains("document or array"), error.getMessage)
-    assert(error.getMessage.contains("NaN, Infinity or decimal"), error.getMessage)
+    val rs = st.executeQuery()
+    assert(rs.next())
+    assertEquals(rs.getDouble("x"), Double.PositiveInfinity)
   }
 
   test("setBigDecimal with null behaves like setNull") {
@@ -2095,6 +2095,78 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assert(source.metadataRows.isEmpty)
     assert(!source.hasNext)
   }
+
+  test("execute returns true for SHOW TABLES and has rows, no update count") {
+    seedReview(Document("name" -> "abc"))
+    val st = connection.createStatement()
+    assertEquals(st.execute("SHOW TABLES"), true)
+    assertEquals(st.getUpdateCount, -1)
+    val rs = st.getResultSet
+    assert(rs != null)
+    assert(rs.next())
+  }
+
+  test("the execute loop with getMoreResults(CLOSE_CURRENT_RESULT) terminates after an executeUpdate") {
+    val stmt = connection.createStatement()
+    stmt.executeUpdate("DELETE FROM table_name WHERE column2 = 123;")
+    var hasResult  = stmt.execute("SELECT * FROM people WHERE id = 1")
+    var iterations = 0
+    var finished   = false
+    while (!finished && iterations < 10) {
+      iterations += 1
+      if (!hasResult && stmt.getUpdateCount == -1) finished = true
+      if (!finished) hasResult = stmt.getMoreResults(java.sql.Statement.CLOSE_CURRENT_RESULT)
+    }
+    assert(finished, "the execute/getMoreResults(int) loop must terminate")
+  }
+
+  test("a BigDecimal parameter is compared exactly with a double field: 0.1 does not match a double 0.1, 1.5 does") {
+    seedParamValue(new org.bson.BsonDouble(0.1))
+    assertEquals(deleteWhereParam(new java.math.BigDecimal("0.1")), 0)
+    seedParamValue(new org.bson.BsonDouble(1.5))
+    assertEquals(deleteWhereParam(new java.math.BigDecimal("1.5")), 1)
+  }
+
+  test("a decimal parameter is a scalar in the select list, CONCAT and LIMIT") {
+    seedReview(Document("name" -> "a", "n" -> 2), Document("name" -> "b", "n" -> 3), Document("name" -> "c", "n" -> 4))
+    var st = connection.prepareStatement(s"SELECT ? AS amount FROM $reviewCollection")
+    st.setBigDecimal(1, new java.math.BigDecimal("1.50"))
+    var rs = st.executeQuery()
+    assert(rs.next())
+    assertEquals(rs.getBigDecimal("amount").compareTo(new java.math.BigDecimal("1.5")), 0)
+    st = connection.prepareStatement(s"SELECT n * ? AS total FROM $reviewCollection WHERE name = 'b'")
+    st.setBigDecimal(1, new java.math.BigDecimal("2"))
+    rs = st.executeQuery()
+    assert(rs.next())
+    assertEquals(rs.getInt("total"), 6)
+    st = connection.prepareStatement(s"SELECT CONCAT(name, ?) AS label FROM $reviewCollection WHERE name = 'a'")
+    st.setBigDecimal(1, new java.math.BigDecimal("1.50"))
+    rs = st.executeQuery()
+    assert(rs.next())
+    assertEquals(rs.getString("label"), "a1.50")
+    st = connection.prepareStatement(s"SELECT name FROM $reviewCollection ORDER BY name LIMIT ?")
+    st.setBigDecimal(1, new java.math.BigDecimal("2"))
+    rs = st.executeQuery()
+    assertEquals(reviewNames(rs), List("a", "b"))
+  }
+
+  test("setObject with a Decimal128 binds a Decimal128, also NaN and the infinities") {
+    insertParam(org.bson.types.Decimal128.parse("1.50"))
+    assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("1.50")))
+    insertParam(org.bson.types.Decimal128.POSITIVE_INFINITY)
+    assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.POSITIVE_INFINITY))
+    insertParam(org.bson.types.Decimal128.NaN)
+    assert(storedData().asDecimal128().getValue.isNaN)
+  }
+
+  test("a BigDecimal that does not fit Decimal128 leaves no earlier value bound for that index") {
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setInt(2, 5)
+    intercept[SQLException](st.setBigDecimal(2, new java.math.BigDecimal("1." + "1" * 40)))
+    intercept[SQLException](st.executeUpdate())
+  }
+
 }
 
 case class ParamHolder(m: Map[String, Any])
