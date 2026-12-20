@@ -52,4 +52,18 @@ class GridFSDAOSettingsSuite extends munit.FunSuite with MongoImplicits {
     }
     finally p.closeClient()
   }
+
+  test("toString shows the database the provider currently uses") {
+    val p = newProvider()
+    try {
+      val dao    = new GridFSDAO(p, "settings_tostring_test") {}
+      val before = p.DefaultDatabaseName
+      try {
+        p.setDefaultDatabaseName("gridfs_tostring_other")
+        assert(dao.toString.startsWith("gridfs_tostring_other:settings_tostring_test@"), dao.toString)
+      }
+      finally p.setDefaultDatabaseName(before)
+    }
+    finally p.closeClient()
+  }
 }

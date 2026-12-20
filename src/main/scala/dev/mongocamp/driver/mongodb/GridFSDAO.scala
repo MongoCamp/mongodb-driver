@@ -33,7 +33,7 @@ abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends
     readPreferenceSetting.fold(withChunk)(withChunk.withReadPreference)
   }
 
-  protected val databaseName: String = provider.guessDatabaseName(bucketName)
+  protected def databaseName: String = provider.guessDatabaseName(bucketName)
 
   def addChangeObserver(observer: ChangeObserver[Document]): ChangeObserver[Document] = {
     Files.addChangeObserver(observer: ChangeObserver[Document])
