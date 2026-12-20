@@ -66,8 +66,8 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def isClosed: Boolean = super.isClosed || connectionClosed()
 
-  private var currentRow: Document = _
-  private var rawRow: Document     = null
+  @volatile private var currentRow: Document = _
+  @volatile private var rawRow: Document     = null
   private var index: Int           = 0
 
   private[jdbc] def fetched: Int = source.fetched
@@ -110,15 +110,21 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   // cached in a var, released on close (it keeps the union of the columns, not the rows)
   // Note: with a streamed result (setFetchSize) the metadata (column count, labels) is built from the first batch only; fields that first appear in
   // later documents of a `SELECT *` are not part of it, but can be read by their name.
-  private var cachedMetaData: MongoDbResultSetMetaData = _
+  @volatile private var cachedMetaData: MongoDbResultSetMetaData = _
 
   private def metaData: MongoDbResultSetMetaData = {
-    if (cachedMetaData == null) {
+    val cached = cachedMetaData
+    if (cached != null) cached
+    else {
+      checkClosed()
       val rows = source.metadataRows
       onMetadataRows(rows)
-      cachedMetaData = new MongoDbResultSetMetaData(collectionDao, rows, keySet, nestedPaths)
+      val created = new MongoDbResultSetMetaData(collectionDao, rows, keySet, nestedPaths)
+      // a concurrent close must not be undone: the result set is closed, the metadata is not kept
+      if (isClosed) throw new SQLException("the result set is closed")
+      cachedMetaData = created
+      created
     }
-    cachedMetaData
   }
 
   // test seam: the metadata is held
@@ -907,6 +913,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
         case c if c == java.lang.Double.TYPE    => classOf[java.lang.Double]
         case c if c == java.lang.Float.TYPE     => classOf[java.lang.Float]
         case c if c == java.lang.Boolean.TYPE   => classOf[java.lang.Boolean]
+        case c if c == java.lang.Character.TYPE => classOf[java.lang.Character]
         case c                                  => c
       }
       def fail(cause: Throwable = null): Nothing =

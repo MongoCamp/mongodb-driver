@@ -981,11 +981,14 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (current != java.sql.Statement.CLOSE_CURRENT_RESULT && current != java.sql.Statement.KEEP_CURRENT_RESULT && current != java.sql.Statement.CLOSE_ALL_RESULTS) {
       throw new SQLException("invalid value for the current result: " + current)
     }
-    if (current != java.sql.Statement.KEEP_CURRENT_RESULT) {
-      Option(_lastResultSet).foreach(
-        rs => Try(rs.close())
-      )
+    // supportsMultipleOpenResults is false: more than one open result is not possible
+    if (current == java.sql.Statement.KEEP_CURRENT_RESULT) {
+      throw new java.sql.SQLFeatureNotSupportedException("KEEP_CURRENT_RESULT is not supported, multiple open results are not supported")
     }
+    // CLOSE_ALL_RESULTS closes the (only) current result like CLOSE_CURRENT_RESULT
+    Option(_lastResultSet).foreach(
+      rs => Try(rs.close())
+    )
     _lastResultSet = null
     _lastUpdateCount = -1
     false
