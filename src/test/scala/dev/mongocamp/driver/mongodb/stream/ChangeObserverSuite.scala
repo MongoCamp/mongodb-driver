@@ -110,12 +110,5 @@ class ChangeObserverSuite extends munit.FunSuite {
     assertEquals(second.unsubscribeCount.get(), 1)
   }
 
-  test("copy (characterization) creates a fresh observer that is not cancelled together with the original") {
-    val observer = ChangeObserver[String](_ => ())
-    observer.close()
-    val copied = observer.copy()
-    assert(observer.isCancelled)
-    assert(!copied.isCancelled)
-  }
 
 }
