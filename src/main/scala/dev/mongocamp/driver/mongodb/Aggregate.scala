@@ -8,7 +8,10 @@ import org.mongodb.scala.model.Projections.computed
 object Aggregate extends Aggregate {
   object ZeroDividendStrategy extends Enumeration {
     type ZeroDividendStrategy = Value
-    val None, OutcomeZero, OutcomeOne, OutcomeDivisor = Value
+    val None, OutcomeZero, OutcomeOne = Value
+    @deprecated("use OutcomeDividend", "4.0.0")
+    val OutcomeDivisor = Value
+    val OutcomeDividend = Value
   }
 }
 
@@ -19,7 +22,14 @@ trait Aggregate extends Field with Filter with Sort {
       resultFieldName,
       Map[String, Any](
         "$concat" -> keys.map(
-          key => Map[String, Any]("$substr" -> List("$" + key, 0, 99999))
+          key =>
+            Map[String, Any](
+              "$cond" -> List(
+                Map("$eq" -> List(Map("$type" -> ("$" + key)), "binData")),
+                "",
+                Map[String, Any]("$convert" -> Map[String, Any]("input" -> ("$" + key), "to" -> "string", "onError" -> "", "onNull" -> ""))
+              )
+            )
         )
       )
     )
@@ -34,7 +44,7 @@ trait Aggregate extends Field with Filter with Sort {
       computed(resultFieldName, Map[String, Any]("$divide" -> List("$" + dividendFieldName, "$" + divisorFieldName)))
     else {
       val outcome: Any = {
-        if (ZeroDividendStrategy.OutcomeDivisor == zeroDividendStrategy)
+        if (ZeroDividendStrategy.OutcomeDividend == zeroDividendStrategy || ZeroDividendStrategy.OutcomeDivisor == zeroDividendStrategy)
           "$" + dividendFieldName
         else if (ZeroDividendStrategy.OutcomeZero == zeroDividendStrategy)
           0
