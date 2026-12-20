@@ -55,15 +55,15 @@ case class MongoConfig(
       replicaSetName
     )
 
-  private val initialApplicationName: String = applicationName
-
   /** The settings for the next client. Built on every call, so an `applicationName` changed after construction is part of them (also for
-    * `customClientSettings`). The name of the custom settings is kept as long as `applicationName` was not changed.
+    * `customClientSettings`). With `customClientSettings`, an `applicationName` other than the default (passed to the constructor or assigned later,
+    * it survives `copy()`) wins; while it is the default value, the name of the custom settings is kept (an explicit name equal to the default value
+    * cannot be told from the default and does not win).
     */
   def clientSettings: MongoClientSettings = {
     if (customClientSettings.isDefined) {
       val custom = customClientSettings.get
-      if (applicationName != initialApplicationName || custom.getApplicationName == null) {
+      if (applicationName != DefaultApplicationName || custom.getApplicationName == null) {
         MongoClientSettings.builder(custom).applicationName(applicationName).build()
       }
       else custom

@@ -119,4 +119,31 @@ class MongoConfigSuite extends FunSuite {
     config.applicationName = "otherApp"
     assertEquals(config.clientSettings.getApplicationName, "otherApp")
   }
+
+  test("copy after a name change keeps the changed name, also with custom client settings") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    config.applicationName = "otherApp"
+    assertEquals(config.copy(database = "other_db").clientSettings.getApplicationName, "otherApp")
+    assertEquals(config.copy().clientSettings.getApplicationName, "otherApp")
+  }
+
+  test("an explicit application name wins over the name of the custom client settings") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", applicationName = "explicitApp", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, "explicitApp")
+  }
+
+  test("the name of the custom client settings is used without an explicit application name") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, "myApp")
+    assertEquals(config.copy(database = "other_db").clientSettings.getApplicationName, "myApp")
+  }
+
+  test("custom client settings without a name get the default application name") {
+    val custom = MongoClientSettings.builder().build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, MongoConfig.DefaultApplicationName)
+  }
 }
