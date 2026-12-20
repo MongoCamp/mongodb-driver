@@ -76,8 +76,9 @@ abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Uni
   // onError / onComplete carry no subscription: drop the ones that are unsubscribed already and, with a single subscription (the common case), the one that ended.
   // With several live subscriptions the ended one cannot be told apart, it stays until cancel() (unsubscribing an ended subscription is harmless).
   private def removeEnded(): Unit = {
-    subscriptions.removeIf(_.isUnsubscribed)
-    if (subscriptions.size() == 1) subscriptions.poll()
+    val removed = subscriptions.removeIf(_.isUnsubscribed)
+    // only when nothing was removed: otherwise the remaining one may be a live subscription that must stay for cancel()
+    if (!removed && subscriptions.size() == 1) subscriptions.poll()
   }
 
   /** An event whose full document cannot be decoded: reported to the decode error callback, the stream continues. A failing callback is logged. */
