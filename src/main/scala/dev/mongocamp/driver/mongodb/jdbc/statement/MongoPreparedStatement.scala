@@ -335,7 +335,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def setBytes(parameterIndex: Int, x: Array[Byte]): Unit = {
     checkClosed()
-    setObject(parameterIndex, x.mkString("[", ",", "]"))
+    if (x == null) {
+      setNull(parameterIndex, java.sql.Types.VARBINARY)
+    }
+    else {
+      setObject(parameterIndex, x)
+    }
   }
 
   override def setDate(parameterIndex: Int, x: Date): Unit = {
@@ -439,8 +444,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       case s: String =>
         putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(s))
       case a: Array[Byte] =>
-        // the JSON of a byte array is a list of numbers, it can not contain a quote or a quoted identifier
+        // the JSON of a byte array is a list of numbers (what getString returns), the value itself is stored as BSON binary
         putParameter(parameterIndex, new JsonConverter().toJson(a))
+        structuredParameters.put(parameterIndex, new org.bson.BsonBinary(a))
       case c @ (_: Iterable[_] | _: java.util.Collection[_] | _: java.util.Map[_, _] | _: Array[_]) =>
         def rejected() = {
           // a rejected value must not leave the value of an earlier call bound
@@ -632,6 +638,10 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     }
   }
 
+  /**
+    * The calendar is ignored: a Timestamp is an instant and MongoDB stores instants (BSON dates), so there is no wall time to reinterpret in the
+    * time zone of the calendar.
+    */
   override def setTimestamp(parameterIndex: Int, x: Timestamp, cal: Calendar): Unit = {
     setTimestamp(parameterIndex, x)
   }
@@ -645,7 +655,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   override def setURL(parameterIndex: Int, x: URL): Unit = {
-    setString(parameterIndex, x.toString)
+    if (x == null) {
+      setNull(parameterIndex, java.sql.Types.DATALINK)
+    }
+    else {
+      setString(parameterIndex, x.toString)
+    }
   }
 
   override def getParameterMetaData: ParameterMetaData = {
