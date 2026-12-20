@@ -276,7 +276,7 @@ object LuceneQueryConverter extends LazyLogging {
   private val escapeChar = '\\'
 
   // the wildcard value has to match the whole value like in lucene, the search is case-insensitive and . matches line breaks
-  private def anchoredRegexQuery(regex: String): Map[String, String] = generateRegexQuery(s"^$regex$$", "is")
+  private def anchoredRegexQuery(regex: String): Map[String, String] = generateRegexQuery(s"^$regex\\z", "is")
 
   private def wildcardRegexQuery(value: String): Map[String, String] = anchoredRegexQuery(wildcardToRegex(value))
 
