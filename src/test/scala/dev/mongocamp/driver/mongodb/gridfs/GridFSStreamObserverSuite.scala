@@ -174,7 +174,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
 
   test("onNext after cancel writes nothing") {
     val out      = new BlockingOutputStream
-    val observer = GridFSStreamObserver(out)
+    val observer = directObserver(out)
     observer.cancel()
     observer.onNext(ByteBuffer.wrap(Array[Byte](1)))
     assertEquals(out.writes.get(), 0)
