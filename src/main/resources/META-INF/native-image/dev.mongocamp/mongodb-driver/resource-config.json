@@ -8,8 +8,7 @@
       {"pattern": ".*\\.so$"},
       {"pattern": ".*\\.jnilib$"},
       {"pattern": ".*\\.dll$"},
-      {"pattern": ".*\\.a$"},
-      {"pattern": "schema/.*\\.json$"}
+      {"pattern": ".*\\.a$"}
     ],
     "excludes": [
     ]
