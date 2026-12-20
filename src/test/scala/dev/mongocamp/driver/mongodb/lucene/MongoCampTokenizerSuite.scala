@@ -167,4 +167,40 @@ class MongoCampTokenizerSuite extends munit.FunSuite {
     assertEquals(tokens("apple and banana", new MongoCampLuceneAnalyzer(stopWords)).map(_._1), List("apple", "banana"))
   }
 
+  // drives the tokenizer directly and fails instead of hanging when it does not terminate
+  private def directTokens(maxTokenLength: Int, text: String, maxCalls: Int = 100): List[String] = {
+    val tokenizer = new MongoCampTokenizer(maxTokenLength)
+    val term      = tokenizer.addAttribute(classOf[CharTermAttribute])
+    tokenizer.setReader(new java.io.StringReader(text))
+    val result = ArrayBuffer[String]()
+    var calls  = 0
+    tokenizer.reset()
+    while (calls < maxCalls && tokenizer.incrementToken()) {
+      calls += 1
+      result += term.toString
+    }
+    if (calls >= maxCalls) fail(s"tokenizer did not terminate for maxTokenLength $maxTokenLength, got ${result.take(5).toList}")
+    tokenizer.end()
+    tokenizer.close()
+    result.toList
+  }
+
+  test("maxTokenLength 0 is rejected") {
+    intercept[IllegalArgumentException](new MongoCampTokenizer(0))
+  }
+
+  test("negative maxTokenLength is rejected") {
+    intercept[IllegalArgumentException](new MongoCampTokenizer(-1))
+  }
+
+  test("surrogate pair at the chunk border stays intact") {
+    val result = directTokens(3, "ab\uD83D\uDE00c")
+    assertEquals(result, List("ab", "\uD83D\uDE00c"))
+    result.foreach(t => assertEquals(new String(t.codePoints().toArray, 0, t.codePointCount(0, t.length())), t))
+  }
+
+  test("maxTokenLength 1 with emoji terminates") {
+    assertEquals(directTokens(1, "\uD83D\uDE00"), List("\uD83D\uDE00"))
+  }
+
 }
