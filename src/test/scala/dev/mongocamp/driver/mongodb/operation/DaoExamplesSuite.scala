@@ -40,7 +40,7 @@ class DaoExamplesSuite extends BasePersonSuite {
     // #region dao-base-status
     val status = PersonDAO.collectionStatus.result()
     // #endregion dao-base-status
-    assertEquals(status.count, 200)
+    assertEquals(status.count, 200L)
   }
 
   test("search functions") {

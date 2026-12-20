@@ -25,7 +25,7 @@ class CompactSuite extends FunSuite {
     BookDAO.drop().result()
     BookDAO.importJsonFile(Resource.getUrl("json/books.json")).result()
     val stats = BookDAO.collectionStatus.result()
-    assertEquals(stats.count, 431)
+    assertEquals(stats.count, 431L)
   }
 
   test("compact single collection") {

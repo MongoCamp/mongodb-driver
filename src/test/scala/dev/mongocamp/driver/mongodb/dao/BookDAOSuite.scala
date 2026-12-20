@@ -29,7 +29,7 @@ class BookDAOSuite extends munit.FunSuite {
     BookDAO.importJsonFile(Resource.getUrl("json/books.json")).result(setupMaxWait)
 
     val stats = BookDAO.collectionStatus.result(setupMaxWait)
-    assertEquals(stats.count, 431)
+    assertEquals(stats.count, 431L)
   }
 
   test("BookDAO should support count") {
