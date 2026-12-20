@@ -1895,4 +1895,73 @@ class SelectSqlSuite extends BasePersonSuite {
     val rows   = MongoSqlQueryHolder(s"SELECT CONCAT(name, '$quoted') AS c FROM $reviewCollection WHERE id = 'r1'").run(TestDatabase.provider).resultList()
     assertEquals(rows.head.getString("c"), "abc" + "'" * 5000)
   }
+
+  // ---- review 4.0.0: M3 flat OR/AND chains and depth limit ----
+
+  private val chainCollection = "review_chain_sql"
+
+  private def chainSeed(): Unit = {
+    MongoSqlQueryHolder(s"DELETE FROM $chainCollection").run(TestDatabase.provider).resultList()
+    (1 to 400).foreach(
+      i => MongoSqlQueryHolder(s"INSERT INTO $chainCollection (id, n) VALUES ('c$i', $i)").run(TestDatabase.provider).resultList()
+    )
+  }
+
+  private def firstMatch(sql: String): org.bson.BsonDocument =
+    MongoSqlQueryHolder(sql).getAggregatePipeline.map(_.toBsonDocument).find(_.containsKey("$match")).get.getDocument("$match")
+
+  test("M3: a chain of 300 OR terms returns the right rows") {
+    chainSeed()
+    val where = (1 to 300).map(i => s"n = $i").mkString(" OR ")
+    val rows  = MongoSqlQueryHolder(s"SELECT n FROM $chainCollection WHERE $where").run(TestDatabase.provider).resultList()
+    assertEquals(rows.size, 300)
+    assertEquals(rows.map(_.get("n").get.asNumber().intValue()).sorted, (1 to 300).toList)
+  }
+
+  test("M3: a chain of 300 AND terms returns the right rows") {
+    chainSeed()
+    val where = (1 to 300).map(i => s"n >= 0").mkString(" AND ") + " AND n = 5"
+    val rows  = MongoSqlQueryHolder(s"SELECT n FROM $chainCollection WHERE $where").run(TestDatabase.provider).resultList()
+    assertEquals(rows.size, 1)
+  }
+
+  test("M3: a1 OR b2 OR c3 builds ONE $or with 3 elements") {
+    val match1 = firstMatch(s"SELECT * FROM $chainCollection WHERE a = 1 OR b = 2 OR c = 3")
+    assertEquals(match1.keySet().size(), 1)
+    assert(match1.containsKey("$or"), match1.toJson)
+    assertEquals(match1.getArray("$or").size(), 3, match1.toJson)
+  }
+
+  test("M3: a AND b AND c builds ONE $and with 3 elements") {
+    val match1 = firstMatch(s"SELECT * FROM $chainCollection WHERE a = 1 AND b = 2 AND c = 3")
+    assert(match1.containsKey("$and"), match1.toJson)
+    assertEquals(match1.getArray("$and").size(), 3, match1.toJson)
+  }
+
+  test("M3: a OR b AND c keeps the precedence") {
+    val match1 = firstMatch(s"SELECT * FROM $chainCollection WHERE a = 1 OR b = 2 AND c = 3")
+    assertEquals(match1.getArray("$or").size(), 2, match1.toJson)
+    assert(match1.getArray("$or").get(1).asDocument().containsKey("$and"), match1.toJson)
+    assertEquals(match1.getArray("$or").get(1).asDocument().getArray("$and").size(), 2, match1.toJson)
+  }
+
+  test("M3: 20000 OR terms or nested parentheses never end in a StackOverflowError") {
+    val deepOr    = (1 to 20000).map(i => s"n = $i").mkString(" OR ")
+    val deepParen = "(" * 20000 + "n = 1" + ")" * 20000
+    List(deepOr, deepParen).foreach {
+      where =>
+        val outcome =
+          try {
+            MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE $where")
+            "ok"
+          }
+          catch {
+            case _: StackOverflowError => "StackOverflowError"
+            case _: IllegalArgumentException => "ok"
+            case _: Exception          => "ok"
+          }
+        assertNotEquals(outcome, "StackOverflowError")
+    }
+  }
+
 }
