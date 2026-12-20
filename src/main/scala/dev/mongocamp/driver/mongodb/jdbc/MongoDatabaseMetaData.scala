@@ -76,7 +76,8 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     }
     else {
       val regex = Pattern.compile(MongoSqlQueryHolder.likeToRegex(pattern, Some(getSearchStringEscape.charAt(0)), lenientEscape = true), Pattern.DOTALL)
-      name => regex.matcher(name).matches()
+      // a pattern with a trailing % is an anchored prefix without end anchor, one without is anchored at the end
+      name => regex.matcher(name).lookingAt()
     }
   }
 
