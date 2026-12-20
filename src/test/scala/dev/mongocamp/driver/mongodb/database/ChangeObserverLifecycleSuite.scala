@@ -47,6 +47,20 @@ class ChangeObserverLifecycleSuite extends munit.FunSuite {
     assertEquals(failed.activeSubscriptions, 0)
   }
 
+  test("a live subscription is not dropped when another one ends and reports isUnsubscribed itself") {
+    val ended = new FakeSubscription {
+      override def isUnsubscribed: Boolean = true
+    }
+    val live     = new FakeSubscription
+    val observer = ChangeObserver[String](_ => ())
+    observer.onSubscribe(ended)
+    observer.onSubscribe(live)
+    observer.onComplete()
+    assertEquals(observer.activeSubscriptions, 1)
+    observer.close()
+    assertEquals(live.unsubscribeCount.get(), 1)
+  }
+
   test("a subscription arriving after close is cancelled too") {
     val first    = new FakeSubscription
     val second   = new FakeSubscription
