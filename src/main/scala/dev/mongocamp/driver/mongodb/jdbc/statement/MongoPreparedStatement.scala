@@ -244,18 +244,23 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     _sql = sql
   }
 
+  // the SQL text contains the bound values: it is parsed without the (static) parse cache; a statement without parameters may use it
+  private def parseWithParameters(sql: String, values: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
+    if (parameters.isEmpty && structuredParameters.isEmpty) MongoSqlQueryHolder.withParameters(sql, values)
+    else MongoSqlQueryHolder.parseUncached(sql, values)
+
   override def executeQuery(): ResultSet = {
     checkClosed()
     val sql = replaceParameters(_sql)
     val values = structuredValues()
-    executeQueryOf(MongoSqlQueryHolder.withParameters(sql, values))
+    executeQueryOf(parseWithParameters(sql, values))
   }
 
   override def executeUpdate(): Int = {
     checkClosed()
     val sql = replaceParameters(_sql)
     val values = structuredValues()
-    updateCountOf(executeQueryOf(MongoSqlQueryHolder.withParameters(sql, values)))
+    updateCountOf(executeQueryOf(parseWithParameters(sql, values)))
   }
 
   override def setNull(parameterIndex: Int, sqlType: Int): Unit = {
