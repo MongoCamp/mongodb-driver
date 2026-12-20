@@ -109,7 +109,7 @@ class UpdateSqlSuite extends FunSuite {
         Map("mongocamp_p1" -> new org.bson.BsonDocument("k", new org.bson.BsonInt32(1)))
       )
     )
-    assert(error.getMessage.contains("not for document or array parameters"), error.getMessage)
+    assert(error.getMessage.contains("not for a document or array parameter"), error.getMessage)
   }
 
   test("update with a column in || runs as an update pipeline") {

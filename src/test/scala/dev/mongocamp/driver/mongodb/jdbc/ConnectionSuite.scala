@@ -478,7 +478,8 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("getClientInfo should not expose credentials") {
-    val properties = connection.getClientInfo
+    val own        = ownConnection()
+    val properties = try own.getClientInfo finally own.close()
     assert(!properties.containsKey("password"))
     assert(!properties.containsKey("userName"))
     assert(!properties.containsKey("customClientSettings"))
