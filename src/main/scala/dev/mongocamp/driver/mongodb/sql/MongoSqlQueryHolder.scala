@@ -2359,13 +2359,14 @@ object MongoSqlQueryHolder {
     max
   }
 
-  // SQL LIKE: consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
+  // SQL LIKE (at most 10 wildcards, a run of % counts once): consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
   // `%a%a%a%b`, still backtrack polynomially in the server regex: limit % in untrusted input, see docs sql/index.md), _ matches one
   // char, everything else is literal. With an escape character, the escape followed by %, _ or the escape itself stands for that
   // literal character; any other use is rejected, or with `lenientEscape` (JDBC metadata patterns) the escape character is literal.
   private[mongodb] def likeToRegex(pattern: String, escape: Option[Char] = None, lenientEscape: Boolean = false): String = {
     val builder            = new StringBuilder("^")
     var previousWasPercent = false
+    var wildcards          = 0
     var i                  = 0
     def literal(c: Char): Unit = {
       previousWasPercent = false
@@ -2388,11 +2389,15 @@ object MongoSqlQueryHolder {
         literal(next)
       }
       else if (c == '%') {
-        if (!previousWasPercent) builder.append(".*")
+        if (!previousWasPercent) {
+          wildcards += 1
+          builder.append(".*")
+        }
         previousWasPercent = true
       }
       else if (c == '_') {
         previousWasPercent = false
+        wildcards += 1
         builder.append(".")
       }
       else {
@@ -2400,8 +2405,18 @@ object MongoSqlQueryHolder {
       }
       i += 1
     }
-    builder.append("$").toString
+    if (wildcards > MaxLikeWildcards) {
+      throw new IllegalArgumentException(s"a LIKE pattern may contain at most $MaxLikeWildcards wildcards")
+    }
+    // a trailing % matches any rest: the regex is an anchored prefix (a case-sensitive index could use it), without a trailing .* and $
+    if (previousWasPercent) {
+      builder.setLength(builder.length - ".*".length)
+      builder.toString
+    }
+    else builder.append("$").toString
   }
+
+  private val MaxLikeWildcards = 10
 
   private val ParseCacheConfigPath = "dev.mongocamp.mongodb.sql"
   private val ParseCacheDefaultSize = 256
