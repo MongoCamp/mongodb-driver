@@ -515,4 +515,19 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("an unknown column of a fully loaded SELECT * is a SQLException") {
+    val name = "stream_typo_field"
+    val dao  = TestDatabase.provider.dao(name)
+    dao.drop().result()
+    dao.insertMany((1 to 3).map(i => Document("seq" -> i, "label" -> s"l$i"))).result()
+    try {
+      val rs = statement(0).executeQuery(s"select * from $name order by seq")
+      assert(rs.next())
+      assertEquals(rs.getString("label"), "l1")
+      intercept[java.sql.SQLException](rs.getString("lable"))
+      intercept[java.sql.SQLException](rs.findColumn("lable"))
+    }
+    finally dao.drop().result()
+  }
+
 }
