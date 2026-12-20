@@ -19,7 +19,10 @@ private[jdbc] object SqlParameterRenderer {
   /** SQL text of the placeholder of a document or array parameter. */
   def placeholder(index: Int): String = ":" + placeholderName(index)
 
-  /** Replaces `?` placeholders (1-based, in order) outside of quoted text, quoted identifiers (`"x"`, backticks) and comments. Missing parameters keep the `?`. */
+  /**
+    * Replaces `?` placeholders (1-based, in order) outside of quoted text, quoted identifiers (`"x"`, backticks) and comments. A value gets a leading space unless a blank precedes it, so
+    * a sign in front of the `?` never forms a comment (`-?` with -5 is `- -5`). A missing parameter is an SQLException naming its index.
+    */
   def bind(sql: String, params: Map[Int, String]): String = {
     val out   = new mutable.StringBuilder(sql.length + 16)
     var i     = 0
@@ -64,7 +67,8 @@ private[jdbc] object SqlParameterRenderer {
         i = to
       }
       else if (c == '?') {
-        out.append(params.getOrElse(index, "?"))
+        if (out.nonEmpty && !Character.isWhitespace(out.last)) out.append(' ')
+        out.append(params.getOrElse(index, throw new java.sql.SQLException(s"No value specified for parameter $index")))
         index += 1
         i += 1
       }

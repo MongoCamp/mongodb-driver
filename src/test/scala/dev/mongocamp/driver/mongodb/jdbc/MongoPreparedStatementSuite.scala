@@ -1691,11 +1691,13 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assert(storedData().isString, storedData().toString)
   }
 
-  test("characterization: NaN and the infinities as a top-level parameter are strings, nested they are null") {
+  // BEHAVIOUR CHANGE (review 4.0.0): NaN and the infinities used to be stored as the strings "NaN"/"Infinity" (characterization test), they are real BSON doubles now.
+  test("NaN and the infinities as a top-level parameter are stored as BSON doubles, nested they are null") {
     insertParam(Double.NaN)
-    assertEquals(storedData(), new org.bson.BsonString("NaN"))
+    assertEquals(storedData().getBsonType, org.bson.BsonType.DOUBLE)
+    assert(storedData().asDouble().getValue.isNaN, storedData().toString)
     insertParam(Double.NegativeInfinity)
-    assert(storedData().isString, storedData().toString)
+    assertEquals(storedData(), new org.bson.BsonDouble(Double.NegativeInfinity))
     insertParam(List(1.0, Double.NaN, Double.NegativeInfinity))
     val values = storedData().asArray()
     assert(values.get(1).isNull && values.get(2).isNull, values.toString)
@@ -1774,6 +1776,144 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val del = newStatement("DELETE FROM table_name WHERE table_name.column2 = ?")
     del.setInt(1, 987654)
     assertEquals(del.executeUpdate(), 1)
+  }
+
+  // ---- review 4.0.0 fixes ----
+
+  private val reviewCollection = "review_fixes_jdbc"
+
+  private def seedReview(docs: Document*): Unit = {
+    provider.dao(reviewCollection).drop().result()
+    if (docs.nonEmpty) provider.dao(reviewCollection).insertMany(docs.toList).result()
+  }
+
+  private def reviewNames(rs: java.sql.ResultSet): List[String] = {
+    val b = List.newBuilder[String]
+    while (rs.next()) b += rs.getString("name")
+    b.result().sorted
+  }
+
+  private def seedSigned(): Unit =
+    seedReview(
+      Document("name" -> "p5x", "n" -> 5, "m" -> "x"),
+      Document("name" -> "p5y", "n" -> 5, "m" -> "y"),
+      Document("name" -> "m5", "n" -> -5, "m" -> "x"),
+      Document("name" -> "p7", "n" -> 7, "m" -> "x")
+    )
+
+  test("= -? with a negative number parameter matches like the literal = 5") {
+    seedSigned()
+    val expected = List("p5x", "p5y")
+    val binds: Seq[(String, java.sql.PreparedStatement => Unit)] = Seq(
+      "int"        -> (_.setInt(1, -5)),
+      "long"       -> (_.setLong(1, -5L)),
+      "double"     -> (_.setDouble(1, -5.0)),
+      "bigDecimal" -> (_.setBigDecimal(1, new java.math.BigDecimal("-5"))),
+      "object"     -> (_.setObject(1, BigDecimal("-5")))
+    )
+    binds.foreach {
+      case (label, bind) =>
+        val st = connection.prepareStatement(s"SELECT name FROM $reviewCollection WHERE n = -?")
+        bind(st)
+        assertEquals(reviewNames(st.executeQuery()), expected, label)
+    }
+  }
+
+  test("= -? followed by another condition on the same line still applies it") {
+    seedSigned()
+    val st = connection.prepareStatement(s"SELECT name FROM $reviewCollection WHERE n = -? AND m = ?")
+    st.setInt(1, -5)
+    st.setString(2, "y")
+    assertEquals(reviewNames(st.executeQuery()), List("p5y"))
+  }
+
+  test("INSERT with -? and a negative parameter stores the positive value") {
+    seedReview()
+    val st = connection.prepareStatement(s"INSERT INTO $reviewCollection (name, n) VALUES (?, -?)")
+    st.setString(1, "neg")
+    st.setInt(2, -5)
+    st.executeUpdate()
+    val doc = provider.dao(reviewCollection).find().resultList().head
+    assertEquals(doc.get("n").get.asNumber().intValue(), 5)
+  }
+
+  test("NaN and the infinities are stored as BSON doubles by INSERT and found in WHERE") {
+    val cases: Seq[(String, java.sql.PreparedStatement => Unit, Double)] = Seq(
+      ("nan", _.setDouble(2, Double.NaN), Double.NaN),
+      ("inf", _.setDouble(2, Double.PositiveInfinity), Double.PositiveInfinity),
+      ("-inf", _.setDouble(2, Double.NegativeInfinity), Double.NegativeInfinity),
+      ("float -inf", _.setFloat(2, Float.NegativeInfinity), Double.NegativeInfinity),
+      ("object nan", _.setObject(2, java.lang.Double.valueOf(Double.NaN)), Double.NaN)
+    )
+    cases.foreach {
+      case (label, bind, expected) =>
+        cleanDocumentParam()
+        val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+        st.setString(1, "n1")
+        bind(st)
+        st.executeUpdate()
+        assertEquals(storedData().getBsonType, org.bson.BsonType.DOUBLE, label)
+        assertEquals(java.lang.Double.compare(storedData().asDouble().getValue, expected), 0, label)
+    }
+    List(Double.NaN, Double.PositiveInfinity, Double.NegativeInfinity).foreach {
+      v =>
+        seedParamValue(new org.bson.BsonDouble(v))
+        val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = ?")
+        st.setDouble(1, v)
+        assertEquals(st.executeUpdate(), 1, v.toString)
+    }
+  }
+
+  test("setBigDecimal stores and compares exactly like setObject(BigDecimal)") {
+    val big = "9007199254740993"
+    val viaObject = {
+      cleanDocumentParam()
+      val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+      st.setString(1, "n1")
+      st.setObject(2, new java.math.BigDecimal(big))
+      st.executeUpdate()
+      storedData()
+    }
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setBigDecimal(2, new java.math.BigDecimal(big))
+    st.executeUpdate()
+    assertEquals(storedData(), viaObject)
+    assertEquals(storedData().asNumber().longValue(), 9007199254740993L)
+    val del = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = ?")
+    del.setBigDecimal(1, new java.math.BigDecimal(big))
+    assertEquals(del.executeUpdate(), 1)
+  }
+
+  test("setBigDecimal with null behaves like setNull") {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    st.setBigDecimal(2, null)
+    st.executeUpdate()
+    assert(storedData().isNull, storedData().toString)
+  }
+
+  test("executing with an unset parameter throws an SQLException naming the index") {
+    seedSigned()
+    val st = connection.prepareStatement(s"SELECT name FROM $reviewCollection WHERE n = ? AND m = ?")
+    st.setInt(1, 5)
+    val error = intercept[SQLException](st.executeQuery())
+    assert(error.getMessage.contains("2"), error.getMessage)
+    val upd = connection.prepareStatement(s"DELETE FROM $reviewCollection WHERE n = ?")
+    val updError = intercept[SQLException](upd.executeUpdate())
+    assert(updError.getMessage.contains("1"), updError.getMessage)
+  }
+
+  test("a bound parameter with a 20000 character text in a computed expression does not overflow the stack") {
+    seedReview(Document("name" -> "abc"))
+    val long = "x" * 20000
+    val st   = connection.prepareStatement(s"SELECT CONCAT(name, ?) AS x FROM $reviewCollection")
+    st.setString(1, long)
+    val rs = st.executeQuery()
+    assert(rs.next())
+    assertEquals(rs.getString("x"), "abc" + long)
   }
 }
 
