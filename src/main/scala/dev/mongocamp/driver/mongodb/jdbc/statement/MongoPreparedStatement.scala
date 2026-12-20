@@ -216,10 +216,15 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (open != null) open.close()
   }
 
-  // an open streaming result set holds a server cursor: it is closed with its statement
+  // an open streaming result set holds a server cursor and every result set holds its rows: the current one is closed with its statement
   override def close(): Unit = {
     try closeStreamingResultSet()
-    finally super.close()
+    finally {
+      val current = _lastResultSet
+      _lastResultSet = null
+      try if (current != null) Try(current.close())
+      finally super.close()
+    }
   }
 
   // test seam: the observable of the query, tests override it to inject a stub observable without a server

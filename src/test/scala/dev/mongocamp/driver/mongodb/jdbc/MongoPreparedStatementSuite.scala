@@ -2076,6 +2076,25 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
       assert(!keys.exists(_.contains("secret-token")), s"bound value found in cache keys: ${keys.filter(_.contains("secret-token"))}")
     }
   }
+
+  test("Statement.close() closes its non-streaming ResultSet") {
+    val st = connection.createStatement()
+    val rs = st.executeQuery("SELECT * FROM people LIMIT 3")
+    assert(rs.next())
+    st.close()
+    assert(rs.isClosed)
+    intercept[SQLException](rs.next())
+    intercept[SQLException](rs.getString(1))
+  }
+
+  test("closing a ResultSet releases the rows of its row source") {
+    val source = new dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource(Vector(Document("a" -> 1), Document("a" -> 2)))
+    assertEquals(source.fetched, 2)
+    source.close()
+    assertEquals(source.fetched, 0)
+    assert(source.metadataRows.isEmpty)
+    assert(!source.hasNext)
+  }
 }
 
 case class ParamHolder(m: Map[String, Any])
