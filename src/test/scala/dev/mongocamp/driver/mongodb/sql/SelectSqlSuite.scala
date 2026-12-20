@@ -2071,4 +2071,28 @@ class SelectSqlSuite extends BasePersonSuite {
     }
   }
 
+
+  test("a long run of opening brackets fails fast whatever follows it") {
+    List("]", "\n]", " ]", "\r\n]").foreach {
+      tail =>
+        val started = System.nanoTime()
+        val e       = intercept[Exception](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE a = " + "[" * 100000 + tail))
+        assert(e.isInstanceOf[java.sql.SQLException], e.toString)
+        assert((System.nanoTime() - started) / 1000000 < 10000, s"took too long for ${tail.replace("\n", "\\n").replace("\r", "\\r")}")
+    }
+  }
+
+  test("a few brackets in a string literal still parse") {
+    val holder = MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE a = 'x[1][2' AND b = '[y]'")
+    assertEquals(holder.getCollection, chainCollection)
+  }
+
+  test("bracketScanLength sums the distance of every [ to the next terminator") {
+    assertEquals(MongoSqlQueryHolder.bracketScanLength(""), 0L)
+    assertEquals(MongoSqlQueryHolder.bracketScanLength("abc"), 0L)
+    assertEquals(MongoSqlQueryHolder.bracketScanLength("a[b]c[d"), 4L)
+    assertEquals(MongoSqlQueryHolder.bracketScanLength("[[]"), 3L)
+    assertEquals(MongoSqlQueryHolder.bracketScanLength("[a\n[b\r[c"), 2L + 2L + 2L)
+    assertEquals(MongoSqlQueryHolder.bracketScanLength("[" * 10), 55L)
+  }
 }
