@@ -57,6 +57,8 @@ import scala.util.Try
 
 object MongoPreparedStatement {
 
+  def apply(connection: MongoJdbcConnection): MongoPreparedStatement = new MongoPreparedStatement(connection)
+
   /** A server `MaxTimeMSExpired` (code 50), a driver operation timeout or the client wait for the result timed out. */
   private[jdbc] def isTimeout(e: Throwable): Boolean =
     Iterator
@@ -70,9 +72,19 @@ object MongoPreparedStatement {
         case _: java.util.concurrent.TimeoutException      => true
         case _                                             => false
       }
+
+  /** Maps every driver or client error to a SQLException (a timeout to a SQLTimeoutException), a SQLException stays as it is. */
+  private[jdbc] def toSqlException(e: Throwable): SQLException = e match {
+    case s: SQLException => s
+    case i: InterruptedException =>
+      Thread.currentThread().interrupt()
+      new SQLException(i.getMessage, i)
+    case t if isTimeout(t) => new SQLTimeoutException(t.getMessage, t)
+    case t                 => new SQLException(t.getMessage, t)
+  }
 }
 
-case class MongoPreparedStatement(connection: MongoJdbcConnection) extends CallableStatement with MongoJdbcCloseable with LazyLogging {
+class MongoPreparedStatement(val connection: MongoJdbcConnection) extends CallableStatement with MongoJdbcCloseable with LazyLogging {
 
   def this(connection: MongoJdbcConnection, sql: String) = {
     this(connection)
@@ -85,6 +97,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   private var _sql: String              = null
   private var _lastResultSet: ResultSet = null
   private var _lastUpdateCount: Int     = -1
+  private var _lastIsQuery: Boolean     = false
   private var _maxRows: Int             = 0
   private var _fetchSize: Int           = 0
   private var _streamingResultSet: MongoDbResultSet = null
@@ -107,9 +120,16 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     if (sql == null) {
       throw new SQLException("sql must not be null")
     }
-    executeQuery(sql)
-    true
+    finishExecute(executeQuery(sql))
   }
+
+  // true: the result of a query is available with getResultSet; false: an update count statement, the count is available with getUpdateCount
+  private def finishExecute(resultSet: ResultSet): Boolean =
+    if (_lastIsQuery) true
+    else {
+      updateCountOf(resultSet)
+      false
+    }
 
   override def executeQuery(sql: String): ResultSet = {
     checkClosed()
@@ -124,7 +144,11 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     try {
       // a streaming result set of this statement is cancelled by the next query, also by one that does not parse
       closeStreamingResultSet()
+      _lastResultSet = null
+      _lastUpdateCount = -1
+      _lastIsQuery = false
       val queryHolder = parsed
+      _lastIsQuery = queryHolder.isSelect
       // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
       val streaming = _fetchSize > 0 && queryHolder.isSelect
       // the _id of an unselected column is removed inside the pipeline
@@ -182,12 +206,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
       }
     }
     catch {
-      case e: SQLException                                 => throw e
-      case e: InterruptedException =>
-        Thread.currentThread().interrupt()
-        throw new SQLException(e.getMessage, e)
-      case e: Exception if MongoPreparedStatement.isTimeout(e) => throw new SQLTimeoutException(e.getMessage, e)
-      case e: Exception                                    => throw new SQLException(e.getMessage, e)
+      case e: Exception => throw MongoPreparedStatement.toSqlException(e)
     }
   }
 
@@ -521,8 +540,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
   }
 
   override def execute(): Boolean = {
-    executeQuery()
-    true
+    finishExecute(executeQuery())
   }
 
   // the statement with its current parameters is rendered now; the parameters stay set for the next entry
@@ -691,6 +709,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
     def count(label: String): Int = if (hasColumn(label)) updateResponse.getInt(label) else 0
     val updateCount = count("modifiedCount") + count("deletedCount") + count("insertedCount")
     _lastUpdateCount = updateCount
+    _lastResultSet = null
     updateCount
   }
 
@@ -759,6 +778,11 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def getMoreResults: Boolean = {
     checkClosed()
+    Option(_lastResultSet).foreach(
+      rs => Try(rs.close())
+    )
+    _lastResultSet = null
+    _lastUpdateCount = -1
     false
   }
 
