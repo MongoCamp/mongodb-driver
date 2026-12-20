@@ -535,15 +535,17 @@ class MongoSqlQueryHolder {
       case p: net.sf.jsqlparser.expression.JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
         val value = scalarParameter(p.getName).get
         try {
-          value match {
-            case d: org.bson.BsonDecimal128 => d.getValue.bigDecimalValue().intValueExact()
+          val number: Int = value match {
+            case d: org.bson.BsonDecimal128 => d.getValue.bigDecimalValue().intValueExact() // negative zero and NaN throw ArithmeticException
             case d: org.bson.BsonDouble     => java.math.BigDecimal.valueOf(d.getValue).intValueExact()
             case _                          => throw new ArithmeticException()
           }
+          if (number < 0) throw new ArithmeticException()
+          number
         }
         catch {
           case _: ArithmeticException | _: NumberFormatException =>
-            throw new StructuredParameterException(s"the parameter ${scalarParameterText(value)} is no integer for LIMIT or OFFSET")
+            throw new StructuredParameterException(s"the parameter ${scalarParameterText(value)} for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}")
         }
       case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
         throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")

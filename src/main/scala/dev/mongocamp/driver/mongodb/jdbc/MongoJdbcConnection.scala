@@ -260,13 +260,7 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     }
     if (isApplicationNameKey(name)) {
       if (value != null) {
-        // the server accepts an application name of up to 128 bytes
-        if (value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 128) {
-          throw new java.sql.SQLClientInfoException(
-            "ApplicationName must not be longer than 128 bytes (UTF-8)",
-            java.util.Collections.singletonMap(name, java.sql.ClientInfoStatus.REASON_VALUE_INVALID)
-          )
-        }
+        validateApplicationName(name, value)
         databaseProvider.config.applicationName = value
       }
     }
@@ -278,12 +272,29 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     }
   }
 
+  // the server accepts an application name of up to 128 bytes
+  private def validateApplicationName(name: String, value: String): Unit =
+    if (value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 128) {
+      throw new java.sql.SQLClientInfoException(
+        "ApplicationName must not be longer than 128 bytes (UTF-8)",
+        java.util.Collections.singletonMap(name, java.sql.ClientInfoStatus.REASON_VALUE_INVALID)
+      )
+    }
+
   override def setClientInfo(properties: Properties): Unit = {
     if (isClosed) {
       throw new java.sql.SQLClientInfoException("Connection is closed", java.util.Collections.emptyMap[String, java.sql.ClientInfoStatus]())
     }
     // the properties replace the whole set: keys that are not part of them are removed
     val keys = properties.stringPropertyNames().asScala
+    // validate first, then change: an invalid value leaves the client info untouched
+    keys.filter(isApplicationNameKey).foreach(
+      key => Option(properties.getProperty(key)).foreach(value => validateApplicationName(key, value))
+    )
+    // a missing ApplicationName is cleared, i.e. reset to the default
+    if (!keys.exists(isApplicationNameKey)) {
+      databaseProvider.config.applicationName = dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultApplicationName
+    }
     extraClientInfo.keySet().removeIf(key => !keys.contains(key))
     keys.foreach(
       key => setClientInfo(key, properties.getProperty(key))
