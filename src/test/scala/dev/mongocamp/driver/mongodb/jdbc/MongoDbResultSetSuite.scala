@@ -759,4 +759,80 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
+  private def typesDao = connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("jdbc_regression_types")
+
+  private def typesResultSet(): ResultSet = {
+    val dao = typesDao
+    dao.drop().result()
+    dao.insertOne(Document("i" -> 5, "l" -> 7L, "s" -> "abc", "d" -> new DateTime("2021-01-01T00:00:00Z").toDate)).result()
+    val rs = connection.createStatement().executeQuery("SELECT i, l, s, d FROM jdbc_regression_types")
+    assert(rs.next())
+    rs
+  }
+
+  test("getObject with a class converts numbers, strings and dates") {
+    try {
+      val rs = typesResultSet()
+      assertEquals(rs.getObject(1, classOf[java.lang.Long]), java.lang.Long.valueOf(5L))
+      assertEquals(rs.getObject(2, classOf[java.lang.Integer]), java.lang.Integer.valueOf(7))
+      assertEquals(rs.getObject(1, classOf[String]), "5")
+      assert(rs.getObject(4, classOf[java.time.LocalDateTime]).isInstanceOf[java.time.LocalDateTime])
+      assert(rs.getObject(4, classOf[java.time.Instant]).isInstanceOf[java.time.Instant])
+      assert(rs.getObject(4, classOf[java.sql.Timestamp]).isInstanceOf[java.sql.Timestamp])
+    }
+    finally typesDao.drop().result()
+  }
+
+  test("getObject by label with a class converts numbers, strings and dates") {
+    try {
+      val rs = typesResultSet()
+      assertEquals(rs.getObject("i", classOf[java.lang.Long]), java.lang.Long.valueOf(5L))
+      assertEquals(rs.getObject("l", classOf[java.lang.Integer]), java.lang.Integer.valueOf(7))
+      assertEquals(rs.getObject("i", classOf[String]), "5")
+      assert(rs.getObject("d", classOf[java.time.LocalDateTime]).isInstanceOf[java.time.LocalDateTime])
+      assert(rs.getObject("d", classOf[java.time.Instant]).isInstanceOf[java.time.Instant])
+      assert(rs.getObject("d", classOf[java.sql.Timestamp]).isInstanceOf[java.sql.Timestamp])
+    }
+    finally typesDao.drop().result()
+  }
+
+  test("getObject with an impossible conversion throws a SQLException") {
+    try {
+      val rs = typesResultSet()
+      intercept[SQLException](rs.getObject(3, classOf[java.lang.Long]))
+      intercept[SQLException](rs.getObject("s", classOf[java.lang.Long]))
+    }
+    finally typesDao.drop().result()
+  }
+
+  test("insertRow with a duplicate _id throws a SQLException") {
+    val rs = connection.createStatement().executeQuery("select _id, id, name, age from people order by id asc")
+    assert(rs.next())
+    intercept[SQLException](rs.insertRow())
+  }
+
+  test("metadata of an empty SELECT * result does not throw") {
+    val rs = connection.createStatement().executeQuery("SELECT * FROM people WHERE id = -999999")
+    assert(!rs.next())
+    assert(rs.getMetaData.getColumnCount >= 0)
+  }
+
+  test("metadata of an empty result with an explicit column list has those columns") {
+    val rs = connection.createStatement().executeQuery("SELECT id, name FROM people WHERE id = -999999")
+    val md = rs.getMetaData
+    assertEquals(md.getColumnCount, 2)
+    assertEquals(md.getColumnLabel(1), "id")
+    assertEquals(md.getColumnLabel(2), "name")
+  }
+
+  test("metadata of empty DatabaseMetaData result sets is usable") {
+    val dbmd   = connection.getMetaData
+    val tables = dbmd.getTables(null, null, "no_such_table_xyz%", null)
+    assert(!tables.next())
+    assertEquals(tables.getMetaData.getColumnCount, 10)
+    val columns = dbmd.getColumns(null, null, "no_such_table_xyz", "%")
+    assert(!columns.next())
+    // the 24 columns of the javadoc and the legacy SCOPE_CATLOG
+    assertEquals(columns.getMetaData.getColumnCount, 25)
+  }
 }
