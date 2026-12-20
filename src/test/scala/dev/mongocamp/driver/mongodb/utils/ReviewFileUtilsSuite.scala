@@ -16,7 +16,7 @@ class ReviewFileUtilsSuite extends munit.FunSuite {
     val handler = new URLStreamHandler {
       override def openConnection(u: URL): URLConnection = new URLConnection(u) {
         override def connect(): Unit = ()
-        override def getInputStream = new ByteArrayInputStream(data)
+        override def getInputStream: java.io.InputStream = new ByteArrayInputStream(data)
       }
     }
     val file = FileUtils.getFile(new URL(null, "mem://data/big.bin", handler))
