@@ -40,6 +40,17 @@ class MongoDbResultSetMetadataRowsSuite extends FunSuite {
     assertEquals(calls, 1)
   }
 
+  test("close releases the metadata and the current row, getMetaData after close throws") {
+    val rows = Vector(Document("a" -> 1), Document("a" -> 2))
+    val rs   = new MongoDbResultSet(null, sourceOf(rows), 0, List("a"))
+    assertEquals(rs.getMetaData.getColumnCount, 1)
+    assert(rs.holdsMetaData)
+    rs.close()
+    assert(!rs.holdsMetaData)
+    assert(!rs.holdsRow)
+    intercept[java.sql.SQLException](rs.getMetaData)
+  }
+
   // fix round 4, M1: `rowCopies` counts every row copy made by MongoDbResultSetMetaData (test seam, like `nestedRowCopies`)
   test("the metadata reads the rows it is given without producing row copies") {
     val rows = (1 to 50).map(i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> "s"))).toVector

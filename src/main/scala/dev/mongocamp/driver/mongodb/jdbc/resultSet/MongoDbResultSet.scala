@@ -103,11 +103,21 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   private[jdbc] var onMetadataRows: Iterable[Document] => Unit = _ => ()
 
   // the metadata reads the raw rows, nested path labels are resolved by it without copying the rows
-  private lazy val metaData = {
-    val rows = source.metadataRows
-    onMetadataRows(rows)
-    new MongoDbResultSetMetaData(collectionDao, rows, keySet, nestedPaths)
+  // cached in a var, released on close (it keeps the union of the columns, not the rows)
+  private var cachedMetaData: MongoDbResultSetMetaData = _
+
+  private def metaData: MongoDbResultSetMetaData = {
+    if (cachedMetaData == null) {
+      val rows = source.metadataRows
+      onMetadataRows(rows)
+      cachedMetaData = new MongoDbResultSetMetaData(collectionDao, rows, keySet, nestedPaths)
+    }
+    cachedMetaData
   }
+
+  // test seam: the metadata is held
+  private[jdbc] def holdsMetaData: Boolean = cachedMetaData != null
+  private[jdbc] def holdsRow: Boolean       = currentRow != null || rawRow != null
 
   /** The row as selected (without the values resolved for the labels of nested paths). */
   def getDocument: Document = rawRow
@@ -130,7 +140,12 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     try {
       if (sourceClosed.compareAndSet(false, true)) source.close()
     }
-    finally super.close()
+    finally {
+      cachedMetaData = null
+      currentRow = null
+      rawRow = null
+      super.close()
+    }
   }
 
   // an error of a streaming source (a timeout included) is a SQLException
