@@ -878,7 +878,16 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
       null.asInstanceOf[T]
     }
     else {
-      val target = `type`.asInstanceOf[Class[_]]
+      val target: Class[_] = `type`.asInstanceOf[Class[_]] match {
+        case c if c == java.lang.Integer.TYPE   => classOf[java.lang.Integer]
+        case c if c == java.lang.Long.TYPE      => classOf[java.lang.Long]
+        case c if c == java.lang.Short.TYPE     => classOf[java.lang.Short]
+        case c if c == java.lang.Byte.TYPE      => classOf[java.lang.Byte]
+        case c if c == java.lang.Double.TYPE    => classOf[java.lang.Double]
+        case c if c == java.lang.Float.TYPE     => classOf[java.lang.Float]
+        case c if c == java.lang.Boolean.TYPE   => classOf[java.lang.Boolean]
+        case c                                  => c
+      }
       def fail(cause: Throwable = null): Nothing =
         throw new SQLException("Cannot convert %s to %s".format(value.getClass.getName, target.getName), cause)
       def bigDecimal: java.math.BigDecimal = value match {
@@ -914,7 +923,10 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
         val converted: Any =
           if (target.isInstance(value)) value
           else if (target == classOf[java.lang.String]) value match {
-            case bytes: Array[Byte] => java.util.Base64.getEncoder.encodeToString(bytes)
+            case bytes: Array[Byte]                                         => java.util.Base64.getEncoder.encodeToString(bytes)
+            case d: org.mongodb.scala.bson.collection.immutable.Document    => d.toJson()
+            case d: org.bson.BsonValue                                      => d.toString
+            case m: java.util.Map[_, _]                                     => new org.bson.Document(m.asInstanceOf[java.util.Map[String, AnyRef]]).toJson()
             case other              => other.toString
           }
           else if (target == classOf[java.lang.Long]) java.lang.Long.valueOf(bigDecimal.longValueExact())

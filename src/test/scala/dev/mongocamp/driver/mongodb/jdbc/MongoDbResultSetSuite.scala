@@ -835,4 +835,19 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     // the 24 columns of the javadoc and the legacy SCOPE_CATLOG
     assertEquals(columns.getMetaData.getColumnCount, 25)
   }
+
+  test("getObject accepts primitive classes and converts a document column to JSON text") {
+    val dao = typesDao
+    try {
+      dao.drop().result()
+      dao.insertOne(Document("i" -> 5, "doc" -> Document("a" -> 1))).result()
+      val rs = connection.createStatement().executeQuery("SELECT i, doc FROM jdbc_regression_types")
+      assert(rs.next())
+      assertEquals(rs.getObject(1, classOf[Long]), java.lang.Long.valueOf(5L))
+      assertEquals(rs.getObject("i", classOf[Int]), java.lang.Integer.valueOf(5))
+      val text = rs.getObject("doc", classOf[String])
+      assert(text.contains("\"a\""), text)
+    }
+    finally dao.drop().result()
+  }
 }

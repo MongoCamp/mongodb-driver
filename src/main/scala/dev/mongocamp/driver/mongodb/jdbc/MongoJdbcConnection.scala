@@ -260,6 +260,13 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     }
     if (isApplicationNameKey(name)) {
       if (value != null) {
+        // the server accepts an application name of up to 128 bytes
+        if (value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 128) {
+          throw new java.sql.SQLClientInfoException(
+            "ApplicationName must not be longer than 128 bytes (UTF-8)",
+            java.util.Collections.singletonMap(name, java.sql.ClientInfoStatus.REASON_VALUE_INVALID)
+          )
+        }
         databaseProvider.config.applicationName = value
       }
     }
@@ -275,14 +282,20 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     if (isClosed) {
       throw new java.sql.SQLClientInfoException("Connection is closed", java.util.Collections.emptyMap[String, java.sql.ClientInfoStatus]())
     }
-    properties.asScala.foreach(
-      entry => setClientInfo(entry._1, entry._2)
+    // the properties replace the whole set: keys that are not part of them are removed
+    val keys = properties.stringPropertyNames().asScala
+    extraClientInfo.keySet().removeIf(key => !keys.contains(key))
+    keys.foreach(
+      key => setClientInfo(key, properties.getProperty(key))
     )
   }
 
   override def getClientInfo(name: String): String = {
     checkClosed()
-    if (isApplicationNameKey(name)) {
+    if (name == null) {
+      null
+    }
+    else if (isApplicationNameKey(name)) {
       databaseProvider.config.applicationName
     }
     else {
