@@ -148,7 +148,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       _lastUpdateCount = -1
       _lastIsQuery = false
       val queryHolder = parsed
-      _lastIsQuery = queryHolder.isSelect
+      _lastIsQuery = queryHolder.returnsRows
       // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
       val streaming = _fetchSize > 0 && queryHolder.isSelect
       // the _id of an unselected column is removed inside the pipeline
@@ -467,7 +467,13 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       case f: java.lang.Float if f.isNaN || f.isInfinite =>
         putParameter(parameterIndex, f.toString)
         structuredParameters.put(parameterIndex, new org.bson.BsonDouble(f.doubleValue()))
+      case d: org.bson.types.Decimal128 =>
+        putParameter(parameterIndex, d.toString)
+        structuredParameters.put(parameterIndex, new org.bson.BsonDecimal128(d))
       case d @ (_: java.math.BigDecimal | _: java.math.BigInteger | _: scala.math.BigDecimal | _: scala.math.BigInt) =>
+        // a rejected value must not leave the value of an earlier call bound
+        parameters.remove(parameterIndex)
+        structuredParameters.remove(parameterIndex)
         val decimal: java.math.BigDecimal = d match {
           case b: java.math.BigDecimal  => b
           case b: java.math.BigInteger  => new java.math.BigDecimal(b)
@@ -483,7 +489,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         putParameter(parameterIndex, d.toString)
         structuredParameters.put(parameterIndex, bson)
       case n @ (_: java.lang.Byte | _: java.lang.Short | _: java.lang.Integer | _: java.lang.Long | _: java.lang.Float | _: java.lang.Double |
-          _: java.util.concurrent.atomic.AtomicLong | _: org.bson.types.Decimal128 | _: java.lang.Boolean) =>
+          _: java.util.concurrent.atomic.AtomicLong | _: java.lang.Boolean) =>
         putParameter(parameterIndex, n.toString)
       case other =>
         putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
@@ -962,6 +968,16 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def getMoreResults(current: Int): Boolean = {
     checkClosed()
+    if (current != java.sql.Statement.CLOSE_CURRENT_RESULT && current != java.sql.Statement.KEEP_CURRENT_RESULT && current != java.sql.Statement.CLOSE_ALL_RESULTS) {
+      throw new SQLException("invalid value for the current result: " + current)
+    }
+    if (current != java.sql.Statement.KEEP_CURRENT_RESULT) {
+      Option(_lastResultSet).foreach(
+        rs => Try(rs.close())
+      )
+    }
+    _lastResultSet = null
+    _lastUpdateCount = -1
     false
   }
 
