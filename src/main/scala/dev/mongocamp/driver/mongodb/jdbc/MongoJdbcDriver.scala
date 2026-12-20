@@ -3,6 +3,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
+import dev.mongocamp.driver.mongodb.database.Secret
 import dev.mongocamp.driver.mongodb.BuildInfo
 import com.mongodb.connection.ConnectionPoolSettings
 import java.sql.Connection
@@ -73,7 +74,7 @@ class MongoJdbcDriver extends java.sql.Driver {
         hostList.headOption.map(_.getPort).getOrElse(MongoConfig.DefaultPort),
         appName,
         urlCredential.map(_.getUserName).orElse(username),
-        if (urlCredential.isDefined) None else password,
+        if (urlCredential.isDefined) None else password.map(Secret(_)),
         effectiveAuthDb,
         serverAddressList = hostList,
         customClientSettings = Some(settingsBuilder.build())

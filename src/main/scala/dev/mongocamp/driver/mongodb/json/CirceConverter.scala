@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.json
 
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
+import dev.mongocamp.driver.mongodb.database.Secret
 import io.circe.Encoder
 import io.circe.Json
 import java.time.Instant
@@ -88,6 +89,7 @@ trait CirceConverter {
   private def encodeWithPath(a: Any, depth: Int, path: Path): Json = {
     a match {
       case s: String                => Json.fromString(s)
+      case _: Secret                => Json.fromString(Secret.Mask)
       case b: Boolean               => Json.fromBoolean(b)
       case l: Long                  => Json.fromLong(l)
       case i: Int                   => Json.fromInt(i)

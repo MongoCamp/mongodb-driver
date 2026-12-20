@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.bson
 
+import dev.mongocamp.driver.mongodb.database.Secret
 import java.math.BigInteger
 import java.time.Instant
 import java.time.LocalDate
@@ -109,6 +110,7 @@ object BsonConverter {
   def toBson(value: Any): BsonValue =
     value match {
       case bsonValue: BsonValue => bsonValue
+      case _: Secret            => BsonString(Secret.Mask)
       case option: Option[Any] =>
         if (option.isDefined) {
           toBson(option.get)

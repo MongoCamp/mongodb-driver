@@ -4,6 +4,7 @@ import dev.mongocamp.driver.MongoImplicits
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
+import dev.mongocamp.driver.mongodb.database.Secret
 import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase.PersonDAO
 import java.util.concurrent.TimeUnit
@@ -74,7 +75,7 @@ class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("MongoDAO.toString does not contain the provider config") {
-    val provider = DatabaseProvider(MongoConfig("db", password = Some("s3cret-pw")))
+    val provider = DatabaseProvider(MongoConfig("db", password = Some(Secret("s3cret-pw"))))
     object SecretDao extends MongoDAO[Document](provider, "secret")
     assert(!SecretDao.toString.contains("s3cret-pw"))
     assert(!SecretDao.toString.contains("MongoConfig"))
