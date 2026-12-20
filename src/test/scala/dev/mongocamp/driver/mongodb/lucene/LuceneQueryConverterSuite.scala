@@ -271,4 +271,34 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     )
   }
 
+  // ---- review 4.0.0: ReDoS protection of wildcard terms ----
+
+  private def regexOf(query: String): String = {
+    val value = BsonDocument.parse(toJson(query)).get("name")
+    if (value.isRegularExpression) value.asRegularExpression().getPattern else value.asDocument().get("$regex").asString().getValue
+  }
+
+  test("consecutive wildcards collapse to one") {
+    val regex = regexOf("name:a**b")
+    assertEquals(regex.sliding(2).count(_ == ".*"), 1, regex)
+    assert(!regex.contains("**"), regex)
+  }
+
+  test("a term with more than 10 wildcards is rejected with an IllegalArgumentException") {
+    val error = intercept[IllegalArgumentException](toJson("name:" + List.fill(11)("a").mkString("*") + "*"))
+    assert(error.getMessage != null && error.getMessage.nonEmpty)
+    // 10 wildcards are still fine
+    toJson("name:" + List.fill(10)("a").mkString("*"))
+  }
+
+  test("a term longer than 1000 characters is rejected with an IllegalArgumentException") {
+    intercept[IllegalArgumentException](toJson("name:*" + "a" * 1001 + "*"))
+  }
+
+  test("a normal wildcard term still converts and matches") {
+    val regex = regexOf("name:*abc*")
+    assert(java.util.regex.Pattern.compile(regex, java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL).matcher("xxABCyy").find())
+    assert(!java.util.regex.Pattern.compile(regex, java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL).matcher("xxabyy").find())
+  }
+
 }

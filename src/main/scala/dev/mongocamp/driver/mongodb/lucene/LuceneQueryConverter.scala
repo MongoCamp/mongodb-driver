@@ -22,6 +22,12 @@ import scala.util.control.NonFatal
 
 object LuceneQueryConverter extends LazyLogging {
 
+  /** The maximum number of wildcard runs (`*`) in one term, a term with more is rejected (protection against regex backtracking). */
+  val MaxWildcardsPerTerm: Int = 10
+
+  /** The maximum length of a wildcard term. */
+  val MaxWildcardTermLength: Int = 1000
+
   def toDocument(query: Query, searchWithValueAndString: Boolean = false): Bson = {
     getMongoDbSearchMap(query, negated = false, searchWithValueAndString)
   }
@@ -29,6 +35,10 @@ object LuceneQueryConverter extends LazyLogging {
   def parse(queryString: String, defaultField: String): Query = {
     val analyzer = new MongoCampLuceneAnalyzer()
     try new MongoCampLuceneQueryParser(defaultField, analyzer).parse(queryString)
+    catch {
+      case e: org.apache.lucene.util.automaton.TooComplexToDeterminizeException =>
+        throw new IllegalArgumentException("The query contains a wildcard term that is too complex: " + e.getMessage, e)
+    }
     finally analyzer.close()
   }
 
@@ -297,7 +307,19 @@ object LuceneQueryConverter extends LazyLogging {
   private def unescape(value: String): String = wildcardTokens(value).map(_.merge).mkString
 
   private def wildcardToRegex(value: String): String = {
-    wildcardTokens(value).map {
+    if (value.length > MaxWildcardTermLength) {
+      throw new IllegalArgumentException(s"A wildcard term must not be longer than $MaxWildcardTermLength characters")
+    }
+    // consecutive * are one wildcard
+    val tokens = ArrayBuffer[Either[Char, Char]]()
+    wildcardTokens(value).foreach {
+      token =>
+        if (!(token == Left('*') && tokens.lastOption.contains(Left('*')))) tokens += token
+    }
+    if (tokens.count(_ == Left('*')) > MaxWildcardsPerTerm) {
+      throw new IllegalArgumentException(s"A term must not contain more than $MaxWildcardsPerTerm wildcards (*)")
+    }
+    tokens.map {
       case Left('*') => "(.*?)"
       case Left('?') => "."
       case token     => RegexEscape.literal(token.merge)
