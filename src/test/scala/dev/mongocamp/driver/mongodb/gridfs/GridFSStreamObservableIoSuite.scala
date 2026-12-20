@@ -154,10 +154,14 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
       awaitLatch(readStarted, "read did not start")
       val cancelled = runInThread(observer.subscription.unsubscribe())
       awaitLatch(cancelled, "unsubscribe blocked on the running read")
-      assertEquals(stream.closes.get(), 1)
+      // the close never overlaps the read: it waits until the read has returned
+      assertEquals(stream.closes.get(), 0)
     }
     finally release.countDown()
     awaitLatch(readEnded, "read did not end")
+    // the deferred close runs right after the read, on the I/O thread
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+    while (stream.closes.get() == 0 && System.nanoTime() < deadline) Thread.sleep(10)
     val polled6 = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
     assertEquals(polled6, null, "onNext after cancel")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")

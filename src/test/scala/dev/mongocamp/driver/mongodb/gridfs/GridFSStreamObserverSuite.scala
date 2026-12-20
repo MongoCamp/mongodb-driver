@@ -226,9 +226,16 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
 
   test("completed and resultLength are set when done completes") {
     val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
-    var seen     = (false, 0L)
-    observer.done.failed.foreach(_ => seen = (observer.completed.get(), observer.resultLength.get()))
+    @volatile var seen = (false, 0L)
+    val seenLatch      = new java.util.concurrent.CountDownLatch(1)
+    observer.done.failed.foreach {
+      _ =>
+        seen = (observer.completed.get(), observer.resultLength.get())
+        seenLatch.countDown()
+    }(scala.concurrent.ExecutionContext.global)
     observer.cancel()
+    // done is completed on the I/O pool after the close
+    assert(seenLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "done did not fail")
     assertEquals(seen, (true, -1L))
   }
 
