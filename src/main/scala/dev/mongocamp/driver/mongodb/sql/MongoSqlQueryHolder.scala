@@ -467,7 +467,7 @@ class MongoSqlQueryHolder {
       text.foreach {
         t =>
           // quoted text and quoted names are no placeholders
-          val unquoted = "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`".r.replaceAllIn(t, "")
+          val unquoted = "'[^']*(?:''[^']*)*'|\"[^\"]*(?:\"\"[^\"]*)*\"|`[^`]*`".r.replaceAllIn(t, "")
           if (structuredParameters.keys.exists(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined)) {
             throw new StructuredParameterException(s"a document or array parameter is not supported in $clause")
           }
@@ -559,6 +559,12 @@ class MongoSqlQueryHolder {
   }
 
   // `rawPath` maps the left-hand side to the document path (the column resolver of the statement)
+  // $not wraps an operator expression of a field (no $not itself)
+  private def isNegatableOperatorMap(value: Any): Boolean = value match {
+    case m: scala.collection.Map[_, _] => m.nonEmpty && m.keys.forall(k => k.toString.startsWith("$") && k != "$not")
+    case _                             => false
+  }
+
   private def parseWhere(
     ex: Expression,
     queryMap: mutable.Map[String, Any],
@@ -603,8 +609,8 @@ class MongoSqlQueryHolder {
             queryMap.put(
               "$or",
               List(
-                Map(fieldName -> Map("$lte" -> convertFilterValue(e.getBetweenExpressionStart))),
-                Map(fieldName -> Map("$gte" -> convertFilterValue(e.getBetweenExpressionEnd)))
+                Map(fieldName -> Map("$lt" -> convertFilterValue(e.getBetweenExpressionStart))),
+                Map(fieldName -> Map("$gt" -> convertFilterValue(e.getBetweenExpressionEnd)))
               )
             )
           }
@@ -628,13 +634,15 @@ class MongoSqlQueryHolder {
         case e: NotExpression =>
           val right = mutable.Map[String, Any]()
           parseWhere(e.getExpression, right, statementToIgnore, path)
-          right.keys.foreach(
-            k =>
-              right(k) match {
-                case constant: Boolean if k == "$expr" => queryMap.put(k, !constant)
-                case other                             => queryMap.put(k, Map("$not" -> other))
-              }
-          )
+          right.keys.toList match {
+            case k :: Nil if k == "$expr" && right(k).isInstanceOf[Boolean] =>
+              queryMap.put(k, !right(k).asInstanceOf[Boolean])
+            case k :: Nil if !k.startsWith("$") && isNegatableOperatorMap(right(k)) =>
+              queryMap.put(k, Map("$not" -> right(k)))
+            case _ =>
+              // $not is only valid on a field with operators: everything else (AND, OR, BETWEEN, a nested NOT) is negated by $nor
+              queryMap.put("$nor", List(right))
+          }
         case e: AndExpression =>
           val left  = mutable.Map[String, Any]()
           val right = mutable.Map[String, Any]()
@@ -1554,7 +1562,7 @@ class MongoSqlQueryHolder {
 
   // the words that are no column names: the function names (before a parenthesis) are case insensitive, the keywords of TRIM and SUBSTRING too, but
   // only inside such a call (a column named From or Both keeps its case); quoted text and quoted names are matched first and kept as they are
-  private val KeywordPattern = "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
+  private val KeywordPattern = "'[^']*(?:''[^']*)*'|\"[^\"]*(?:\"\"[^\"]*)*\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
   private val KeywordFunctions = Set("trim", "substring", "substr")
 
   // the text of an expression with lower case function names and keywords: `LOWER(name)` and `lower(name)` are the same computed field

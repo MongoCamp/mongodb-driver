@@ -301,4 +301,17 @@ class DeleteSqlSuite extends munit.FunSuite {
     intercept[IllegalArgumentException](MongoSqlQueryHolder("DELETE FROM delete_concat WHERE @x = 1"))
     assertEquals(MongoSqlQueryHolder("SELECT name FROM delete_concat").run(TestDatabase.provider).resultList().size, 5)
   }
+
+  test("delete with NOT BETWEEN keeps the documents on the bounds") {
+    val collection = "review_fixes_delete"
+    MongoSqlQueryHolder(s"DELETE FROM $collection").run(TestDatabase.provider).resultList()
+    List(1, 3, 5, 7, 10).foreach(
+      x => MongoSqlQueryHolder(s"INSERT INTO $collection (x) VALUES ($x)").run(TestDatabase.provider).resultList()
+    )
+    assertEquals(deletedCount(s"DELETE FROM $collection WHERE x NOT BETWEEN 3 AND 7", collection), 2L)
+    assertEquals(deletedCount(s"DELETE FROM $collection WHERE x BETWEEN 3 AND 7", collection), 3L)
+  }
+
+  private def deletedCount(sql: String, collection: String): Long =
+    MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().head.getLong("deletedCount").toLong
 }
