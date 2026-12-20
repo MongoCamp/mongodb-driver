@@ -50,8 +50,13 @@ class SqlParameterRendererSuite extends munit.FunSuite {
     assertEquals(sql, "SELECT * FROM t WHERE a = 'x'' -- ' AND b = '/* y'")
   }
 
-  test("missing parameter stays a question mark") {
-    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(2 -> "1")), "SELECT * FROM t WHERE a = ? AND b = 1")
+  test("missing parameter is an SQLException naming its index") {
+    val error = intercept[java.sql.SQLException](SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(2 -> "1")))
+    assert(error.getMessage.contains("parameter 1"), error.getMessage)
+  }
+
+  test("a value after a sign is separated by a blank, so no comment is formed") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = -?", Map(1 -> "-5")), "SELECT * FROM t WHERE a = - -5")
   }
 
   test("question mark inside a backtick identifier is not a placeholder") {

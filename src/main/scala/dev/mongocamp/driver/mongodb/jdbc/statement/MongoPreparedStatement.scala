@@ -285,7 +285,7 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
 
   override def setBigDecimal(parameterIndex: Int, x: java.math.BigDecimal): Unit = {
     checkClosed()
-    setObject(parameterIndex, x.doubleValue())
+    setObject(parameterIndex, x)
   }
 
   override def setString(parameterIndex: Int, x: String): Unit = {
@@ -432,6 +432,12 @@ case class MongoPreparedStatement(connection: MongoJdbcConnection) extends Calla
         putParameter(parameterIndex, json.noSpaces)
         structuredParameters.put(parameterIndex, bson)
       // only known number types are written unquoted into the SQL text, the toString of any other Number is quoted like an object
+      case d: java.lang.Double if d.isNaN || d.isInfinite =>
+        putParameter(parameterIndex, d.toString)
+        structuredParameters.put(parameterIndex, new org.bson.BsonDouble(d))
+      case f: java.lang.Float if f.isNaN || f.isInfinite =>
+        putParameter(parameterIndex, f.toString)
+        structuredParameters.put(parameterIndex, new org.bson.BsonDouble(f.doubleValue()))
       case n @ (_: java.lang.Byte | _: java.lang.Short | _: java.lang.Integer | _: java.lang.Long | _: java.lang.Float | _: java.lang.Double |
           _: java.math.BigDecimal | _: java.math.BigInteger | _: scala.math.BigDecimal | _: scala.math.BigInt | _: java.util.concurrent.atomic.AtomicInteger |
           _: java.util.concurrent.atomic.AtomicLong | _: org.bson.types.Decimal128 | _: java.lang.Boolean) =>
