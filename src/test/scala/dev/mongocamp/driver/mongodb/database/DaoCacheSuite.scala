@@ -192,7 +192,7 @@ class DaoCacheSuite extends FunSuite {
           dao.insertOne(org.mongodb.scala.Document("a" -> 2)).result()
           dao.insertOne(org.mongodb.scala.Document("a" -> 3)).result()
           val status = dao.collectionStatus.result()
-          assertEquals(status.count, 3)
+          assertEquals(status.count, 3L)
           assertEquals(status.ns, s"$databaseName.dao-cache-status-x")
         }
         finally provider.dropDatabase(databaseName).result()
