@@ -14,6 +14,7 @@ import dev.mongocamp.driver.mongodb.json.JsonConverter
 import dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
 import dev.mongocamp.driver.mongodb.sql.RunOptions
 import dev.mongocamp.driver.mongodb.Converter
+import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.GenericObservable
 import java.io.InputStream
 import java.io.Reader
@@ -32,6 +33,7 @@ import java.sql.ResultSet
 import java.sql.ResultSetMetaData
 import java.sql.RowId
 import java.sql.SQLException
+import java.sql.SQLFeatureNotSupportedException
 import java.sql.SQLWarning
 import java.sql.SQLXML
 import java.sql.Time
@@ -82,6 +84,7 @@ object MongoPreparedStatement {
     case i: InterruptedException =>
       Thread.currentThread().interrupt()
       new SQLException(i.getMessage, i)
+    case u: SqlCommandNotSupportedException => new SQLFeatureNotSupportedException(u.getMessage, u)
     case t if isTimeout(t) => new SQLTimeoutException(t.getMessage, t)
     case t                 => new SQLException(t.getMessage, t)
   }
