@@ -35,6 +35,18 @@ class ChangeObserverLifecycleSuite extends munit.FunSuite {
     assertEquals(second.unsubscribeCount.get(), 1)
   }
 
+  test("a subscription is removed when its stream completes or fails") {
+    val completed = ChangeObserver[String](_ => ())
+    completed.onSubscribe(new FakeSubscription)
+    assertEquals(completed.activeSubscriptions, 1)
+    completed.onComplete()
+    assertEquals(completed.activeSubscriptions, 0)
+    val failed = ChangeObserver[String](_ => ())
+    failed.onSubscribe(new FakeSubscription)
+    failed.onError(new RuntimeException("boom"))
+    assertEquals(failed.activeSubscriptions, 0)
+  }
+
   test("a subscription arriving after close is cancelled too") {
     val first    = new FakeSubscription
     val second   = new FakeSubscription
