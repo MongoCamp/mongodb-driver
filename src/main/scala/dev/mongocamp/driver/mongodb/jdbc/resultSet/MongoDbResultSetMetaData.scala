@@ -41,9 +41,9 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
   // `nested` are the nested path labels of the select list: their type comes from the first row that has the value, the rows are not copied
   private[jdbc] def this(dao: MongoDAO[Document], data: Iterable[Document], keySet: List[String], nested: Array[(String, Array[String])]) = {
     this()
-    // without rows the columns come from the select list (unless a `*` needs the fields of a row)
+    // without rows the columns come from the select list, a `*` has no field to expand and gives no column
     val copiesBefore  = NestedPath.copiesOnThisThread
-    val row: Document = if (data.isEmpty && keySet.nonEmpty && !keySet.exists(isStarMarker)) Document() else extractDocumentFromDataList(data, nested)
+    val row: Document = if (data.isEmpty) Document() else extractDocumentFromDataList(data, nested)
     this.rowCopies = (NestedPath.copiesOnThisThread - copiesBefore).toInt
     this.document = row
     this.collectionDao = dao
