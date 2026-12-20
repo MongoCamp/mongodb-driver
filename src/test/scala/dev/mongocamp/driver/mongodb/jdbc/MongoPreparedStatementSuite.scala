@@ -2142,6 +2142,33 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     }
   }
 
+  test("LIMIT with a double parameter that is a whole number is accepted") {
+    val st = connection.prepareStatement("SELECT * FROM people LIMIT ?")
+    st.setDouble(1, 2.0)
+    val rs = st.executeQuery()
+    var count = 0
+    while (rs.next()) count += 1
+    assertEquals(count, 2)
+    st.close()
+  }
+
+  test("a sub-path of a nested field resolves on a streaming SELECT * and on a projection of the field") {
+    seedReview(Document("name" -> "a", "address" -> Document("zip" -> "12345", "city" -> "Berlin")), Document("name" -> "b", "address" -> Document("zip" -> "54321", "city" -> "Bonn")))
+    List(s"SELECT * FROM $reviewCollection ORDER BY name", s"SELECT address FROM $reviewCollection ORDER BY name").foreach {
+      sql =>
+        val st = connection.createStatement()
+        st.setFetchSize(1)
+        val rs = st.executeQuery(sql)
+        assert(rs.next(), sql)
+        assertEquals(rs.getString("address.zip"), "12345", sql)
+        assertEquals(rs.getString("address.city"), "Berlin", sql)
+        assert(rs.next(), sql)
+        assertEquals(rs.getString("address.zip"), "54321", sql)
+        assert(!rs.next(), sql)
+        st.close()
+    }
+  }
+
   test("re-executing a statement closes the previous ResultSet") {
     val st  = connection.prepareStatement("SELECT * FROM people LIMIT 3")
     try {
@@ -2301,6 +2328,11 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val rs = connection.createStatement().executeQuery("SELECT data FROM prepared_document_param")
     assert(rs.next())
     assertEquals(rs.getString("data"), "[1,2,3]")
+    assertEquals(rs.getObject("data").asInstanceOf[Array[Byte]].toList, List[Byte](1, 2, 3))
+    assertEquals(rs.getBytes("data").toList, List[Byte](1, 2, 3))
+    // getObject hands out a copy: changing it does not change the value of the row
+    rs.getObject("data").asInstanceOf[Array[Byte]](0) = 9
+    rs.getObject(1).asInstanceOf[Array[Byte]](1) = 9
     assertEquals(rs.getObject("data").asInstanceOf[Array[Byte]].toList, List[Byte](1, 2, 3))
     assertEquals(rs.getBytes("data").toList, List[Byte](1, 2, 3))
   }
