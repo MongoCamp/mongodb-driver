@@ -6,7 +6,13 @@ import org.mongodb.scala.Document
 
 object Converter {
 
-  def toDocument(value: Any): Document =
-    BsonConverter.toBson(value).asDocument()
+  def toDocument(value: Any): Document = {
+    val bson = BsonConverter.toBson(value)
+    if (!bson.isDocument) {
+      val typeName = if (value == null) "null" else value.getClass.getName
+      throw new IllegalArgumentException(s"Cannot convert a value of type $typeName (BSON type ${bson.getBsonType}) to a Document")
+    }
+    bson.asDocument()
+  }
 
 }

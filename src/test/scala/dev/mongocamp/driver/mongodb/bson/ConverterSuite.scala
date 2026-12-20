@@ -27,4 +27,10 @@ class ConverterSuite extends munit.FunSuite {
     assertEquals(base.isInstanceOf[Base], true)
   }
 
+  test("toDocument of a non document names the type") {
+    val exception = intercept[IllegalArgumentException](Converter.toDocument(42))
+    assert(exception.getMessage.contains("java.lang.Integer"), exception.getMessage)
+    assert(exception.getMessage.contains("INT32"), exception.getMessage)
+  }
+
 }
