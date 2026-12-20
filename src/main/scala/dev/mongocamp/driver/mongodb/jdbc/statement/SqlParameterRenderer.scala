@@ -68,7 +68,9 @@ private[jdbc] object SqlParameterRenderer {
       }
       else if (c == '?') {
         if (out.nonEmpty && !Character.isWhitespace(out.last)) out.append(' ')
-        out.append(params.getOrElse(index, throw new java.sql.SQLException(s"No value specified for parameter $index")))
+        val value = params.getOrElse(index, throw new java.sql.SQLException(s"No value specified for parameter $index"))
+        // a negative number in parentheses: the parser rejects a double sign (`- -5`), and `(-5)` is a plain value everywhere
+        out.append(if (value.startsWith("-")) "(" + value + ")" else value)
         index += 1
         i += 1
       }

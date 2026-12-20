@@ -55,8 +55,8 @@ class SqlParameterRendererSuite extends munit.FunSuite {
     assert(error.getMessage.contains("parameter 1"), error.getMessage)
   }
 
-  test("a value after a sign is separated by a blank, so no comment is formed") {
-    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = -?", Map(1 -> "-5")), "SELECT * FROM t WHERE a = - -5")
+  test("a negative number is wrapped in parentheses after a sign, so no comment and no double sign is formed") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = -?", Map(1 -> "-5")), "SELECT * FROM t WHERE a = - (-5)")
   }
 
   test("question mark inside a backtick identifier is not a placeholder") {
