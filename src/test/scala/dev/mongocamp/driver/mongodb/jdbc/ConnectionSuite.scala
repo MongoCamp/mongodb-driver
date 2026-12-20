@@ -516,4 +516,28 @@ class ConnectionSuite extends BaseJdbcSuite {
     try intercept[java.sql.SQLClientInfoException](own.setClientInfo("ApplicationName", "x" * 129))
     finally own.close()
   }
+
+  test("setClientInfo with properties validates before it changes anything") {
+    val conn = ownConnection()
+    try {
+      conn.setClientInfo("custom1", "a")
+      val properties = new java.util.Properties()
+      properties.setProperty("ApplicationName", "x" * 129)
+      properties.setProperty("custom2", "b")
+      intercept[java.sql.SQLClientInfoException](conn.setClientInfo(properties))
+      assertEquals(conn.getClientInfo("custom1"), "a")
+      assertEquals(conn.getClientInfo("custom2"), null)
+    }
+    finally conn.close()
+  }
+
+  test("setClientInfo with properties without an ApplicationName resets it to the default") {
+    val conn = ownConnection()
+    try {
+      conn.setClientInfo("ApplicationName", "someApp")
+      conn.setClientInfo(new java.util.Properties())
+      assertEquals(conn.getClientInfo("ApplicationName"), MongoConfig.DefaultApplicationName)
+    }
+    finally conn.close()
+  }
 }
