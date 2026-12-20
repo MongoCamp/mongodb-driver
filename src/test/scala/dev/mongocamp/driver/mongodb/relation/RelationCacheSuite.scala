@@ -204,6 +204,44 @@ class RelationCacheSuite extends munit.FunSuite {
     }
   }
 
+  test("the relationship id follows setDefaultDatabaseName") {
+    val p = DatabaseProvider(MongoConfig("relation_id_default_a"))
+    try {
+      val dao = new MongoDAO[Document](p, "people") {}
+      val one = OneToOneRelationship(dao, "id")
+      val many = OneToManyRelationship(dao, "id")
+      val oneBefore  = one.id
+      val manyBefore = many.id
+      assert(oneBefore.contains(":relation_id_default_a:"), oneBefore)
+      p.setDefaultDatabaseName("relation_id_default_b")
+      assertNotEquals(one.id, oneBefore)
+      assertNotEquals(many.id, manyBefore)
+      assert(one.id.contains(":relation_id_default_b:"), one.id)
+      p.setDefaultDatabaseName("relation_id_default_a")
+      assertEquals(one.id, oneBefore)
+    }
+    finally p.closeClient()
+  }
+
+  test("cached lookups with an Int and a String value do not share a cache entry") {
+    val p = DatabaseProvider(MongoConfig("relation_key_type"))
+    try {
+      val dao = new MongoDAO[Document](p, "typed") {}
+      dao.insertOne(Document("id" -> 1, "name" -> "int")).result()
+      dao.insertOne(Document("id" -> "1", "name" -> "str")).result()
+      val one = OneToOneRelationship(dao, "id", useCache = true)
+      assertEquals(one.relatedRecord(1).get.toBsonDocument.getString("name").getValue, "int")
+      assertEquals(one.relatedRecord("1").get.toBsonDocument.getString("name").getValue, "str")
+      val many = OneToManyRelationship(dao, "id", useCache = true)
+      assertEquals(many.relatedRecords(1).map(_.toBsonDocument.getString("name").getValue), List("int"))
+      assertEquals(many.relatedRecords("1").map(_.toBsonDocument.getString("name").getValue), List("str"))
+    }
+    finally {
+      p.dropDatabase().result()
+      p.closeClient()
+    }
+  }
+
   private def freePort: Int = {
     val socket = new java.net.ServerSocket(0)
     try socket.getLocalPort

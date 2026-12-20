@@ -8,14 +8,14 @@ import io.circe.Decoder
 
 case class OneToManyRelationship[A](dao: MongoDAO[A], daoKey: String, useCache: Boolean = false) extends Relationship {
 
-  override lazy val id: String = "OneToMany:%s:%s:%s:%s:%s".format(dao.relationProvider.relationId, dao.databaseName, dao.name, dao.elementClassName, daoKey)
+  override def id: String = "OneToMany:%s:%s:%s:%s:%s".format(dao.relationProvider.relationId, dao.databaseName, dao.name, dao.elementClassName, daoKey)
 
   def relatedRecords(value: Any): List[A] = {
     if (!useCache) {
       dao.find(daoKey, value).resultList()
     }
     else {
-      val key = "%s_%s".format(id, value)
+      val key = s"${id}_${value.getClass.getName}_$value"
       getCachedValueOption[List[A]](key).getOrElse {
         val loaded = dao.find(daoKey, value).resultList()
         addCachedValue(key, loaded)
