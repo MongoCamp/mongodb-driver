@@ -86,13 +86,13 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("likeToRegex collapses percent runs, maps underscore and escapes the rest") {
-    assertEquals(MongoSqlQueryHolder.likeToRegex("a%%_.b"), "^a.*.\\.b$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%%_.b"), "^a.*.\\.b\\z")
     assertEquals(MongoSqlQueryHolder.likeToRegex("O'Neil%"), "^O'Neil")
   }
 
   test("likeToRegex honours the escape character") {
     assertEquals(MongoSqlQueryHolder.likeToRegex("a!%b!_c!!d%", Some('!')), "^a%b_c!d")
-    assertEquals(MongoSqlQueryHolder.likeToRegex("a!!.b", Some('!')), "^a!\\.b$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a!!.b", Some('!')), "^a!\\.b\\z")
     intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("!a", Some('!')))
     intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a!", Some('!')))
   }
@@ -2009,9 +2009,9 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("likeToRegex keeps the end anchor for patterns that do not end with a percent") {
-    assertEquals(MongoSqlQueryHolder.likeToRegex("%abc"), "^.*abc$")
-    assertEquals(MongoSqlQueryHolder.likeToRegex("abc"), "^abc$")
-    assertEquals(MongoSqlQueryHolder.likeToRegex("a%c"), "^a.*c$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("%abc"), "^.*abc\\z")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("abc"), "^abc\\z")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%c"), "^a.*c\\z")
     assertEquals(MongoSqlQueryHolder.likeToRegex("a%c%"), "^a.*c")
   }
 
@@ -2028,11 +2028,47 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(names("select name from people where name like 'MAR%'"), prefix)
   }
 
-  test("likeToRegex rejects a pattern with more than 10 wildcards") {
+  test("likeToRegex rejects a pattern with more than 10 percent wildcards") {
     assertEquals(MongoSqlQueryHolder.likeToRegex("a%b%c%d%e%f%g%h%i%j%k").isEmpty, false)
-    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a%b%c%d%e%f%g%h%i%j%k%l"))
+    val e = intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a%b%c%d%e%f%g%h%i%j%k%l"))
+    assert(e.getMessage.contains("at most 10 % wildcards"), e.getMessage)
     intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("%a" * 11))
-    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("_" * 11))
+  }
+
+  test("likeToRegex does not count underscores and a run of percent signs counts once") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("_" * 11), "^" + "." * 11 + "\\z")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("%%%%%%%%%%%%a%%%%%%%%%%%%b"), "^.*a.*b\\z")
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a%_" * 11))
+  }
+
+  test("likeToRegex without a wildcard limit accepts any number of percent signs") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("%a" * 11, maxWildcards = None).isEmpty, false)
+  }
+
+  test("the LIKE regex ends with \\z, so a value with a trailing line break does not match") {
+    val regex = java.util.regex.Pattern.compile(MongoSqlQueryHolder.likeToRegex("abc"), java.util.regex.Pattern.DOTALL)
+    assert(regex.matcher("abc").find())
+    assert(!regex.matcher("abc\n").find())
+  }
+
+  test("LIMIT and OFFSET accept a decimal literal with a zero fractional part") {
+    MongoSqlQueryHolder(s"SELECT * FROM $chainCollection LIMIT 2.0 OFFSET 1.0")
+    val limit = MongoSqlQueryHolder(s"SELECT * FROM $chainCollection LIMIT 2.0").getAggregatePipeline.map(_.toBsonDocument).find(_.containsKey("$limit")).get
+    assertEquals(limit.get("$limit").asNumber().intValue(), 2)
+    List("LIMIT 0.5", "LIMIT 2.7", "LIMIT -0.5", "LIMIT -1.0").foreach {
+      limit =>
+        intercept[IllegalArgumentException](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection $limit"))
+    }
+  }
+
+  test("a SQL text with 100000 opening brackets or parentheses fails fast") {
+    List("[", "(").foreach {
+      open =>
+        val started = System.nanoTime()
+        val e       = intercept[Exception](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE a = " + open * 100000))
+        assert(e.isInstanceOf[java.sql.SQLException] || e.isInstanceOf[IllegalArgumentException], e.toString)
+        assert((System.nanoTime() - started) / 1000000 < 10000, s"took too long for $open")
+    }
   }
 
 }
