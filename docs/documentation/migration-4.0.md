@@ -132,6 +132,10 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 ### Pagination
 
 * A pagination result with a missing facet metadata or data entry returns an empty page instead of throwing `NoSuchElementException`.
+* **Breaking:** `foreach` of `MongoPaginatedFilter` and `MongoPaginatedAggregation` streams all documents over one cursor (`rows` is the batch size) instead of paging with `skip` and a count query. Changes made while iterating can now be seen or missed like with any cursor. The callback runs on the calling thread.
+* **Breaking:** `foreach(rows)` with `rows < 1` throws a `MongoCampPaginationException` (3.3.7 loaded everything in one page). The default `foreach` reads `dev.mongocamp.mongodb.pagination.rows` and throws as well if the configured value is below 1.
+* **Breaking:** the trait `MongoPagination` has two new abstract members, `maxWait` and `cursor(rows)`. Custom implementations must provide them.
+* `paginate` validates `page` and `rows` before the count query and throws a `MongoCampPaginationException` if `(page - 1) * rows` exceeds `Int.MaxValue` (3.3.7 overflowed). The messages read "greater than".
 
 ### Sync
 

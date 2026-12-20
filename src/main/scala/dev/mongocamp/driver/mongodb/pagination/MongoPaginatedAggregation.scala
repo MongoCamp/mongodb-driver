@@ -8,6 +8,7 @@ import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.bson.BsonArray
 import org.mongodb.scala.bson.Document
 import org.mongodb.scala.model.Aggregates
+import org.mongodb.scala.Observable
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
 
@@ -29,13 +30,16 @@ case class MongoPaginatedAggregation[A <: Any](
 
   def paginate(page: Int, rows: Int): PaginationResult[Document] = {
     if (rows <= 0) {
-      throw MongoCampPaginationException("rows per page must be greater then 0.")
+      throw MongoCampPaginationException("rows per page must be greater than 0.")
     }
     if (page <= 0) {
-      throw MongoCampPaginationException("page must be greater then 0.")
+      throw MongoCampPaginationException("page must be greater than 0.")
     }
 
-    val skip = (page - 1) * rows
+    val skip = (page - 1).toLong * rows
+    if (skip > Int.MaxValue) {
+      throw MongoCampPaginationException("page and rows exceed the supported skip range.")
+    }
 
     val pipeline   = aggregationPipeline :+ facetStage(skip, rows)
     val dbResponse = dao.Raw.findAggregated(pipeline, allowDiskUse).result(maxWait)
@@ -55,11 +59,13 @@ case class MongoPaginatedAggregation[A <: Any](
     PaginationResult(list, PaginationInfo(count, rows, page, allPages))
   }
 
-  private def facetStage(skip: Int, limit: Int): Bson = {
+  private def facetStage(skip: Long, limit: Int): Bson = {
     val listOfMetaData: List[Bson] = List(Map("$count" -> AggregationKeyMetaDataTotal))
     val listOfPaging: List[Bson]   = List(Map("$skip" -> skip), Map("$limit" -> limit))
     Aggregates.facet(new Facet(AggregationKeyMetaData, listOfMetaData.asJava), new Facet(AggregationKeyData, listOfPaging.asJava))
   }
+
+  override protected def cursor(rows: Int): Observable[Document] = dao.Raw.aggregateCursor(aggregationPipeline, allowDiskUse, rows)
 
   private[pagination] def countPipeline: Seq[Bson] = aggregationPipeline :+ (Map("$count" -> AggregationKeyMetaDataTotal): Bson)
 
