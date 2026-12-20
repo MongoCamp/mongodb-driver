@@ -70,10 +70,10 @@ class MongoConfigSuite extends FunSuite {
   }
 
   test("toString masks the password") {
-    val config = MongoConfig("db", userName = Some("user"), password = Some("s3cret-pw"))
+    val config = MongoConfig("db", userName = Some("user"), password = Some(Secret("s3cret-pw")))
     assert(!config.toString.contains("s3cret-pw"))
     assert(config.toString.contains("user"))
-    assertEquals(config.copy(host = "h").password, Some("s3cret-pw"))
+    assertEquals(config.copy(host = "h").password, Some(Secret("s3cret-pw")))
   }
 
   test("tls is disabled by default") {
