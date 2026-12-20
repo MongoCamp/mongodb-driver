@@ -11,8 +11,11 @@ object DatabaseInfo {
 
   def apply(document: Document): DatabaseInfo = {
     val name       = document.getString("name")
-    val sizeOnDisk = document.getValue("sizeOnDisk").asInstanceOf[Number].doubleValue()
-    val empty      = document.getBoolean("empty")
+    val sizeOnDisk = document.getDoubleValue("sizeOnDisk")
+    val empty      = document.getValueOption("empty") match {
+      case Some(b: Boolean) => b
+      case _                => false
+    }
     DatabaseInfo(name, sizeOnDisk, empty, new Date(), document.asPlainMap)
 
   }

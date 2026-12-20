@@ -120,6 +120,10 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
   after:  {"d": "2025-12-20T10:15:30.123Z"}
   ```
 
+### Document getters and DatabaseInfo
+
+* **Breaking:** `getLongValue`, `getIntValue` and `getDoubleValue` of a `Document` return `0` for a non numeric string, like for every other non number (3.3.7 threw `NumberFormatException`). `DatabaseInfo(document)` reads a missing `sizeOnDisk` as `0.0` and a missing `empty` as `false` (3.3.7 threw `NullPointerException`).
+
 ### Pagination
 
 * A pagination result with a missing facet metadata or data entry returns an empty page instead of throwing `NoSuchElementException`.
