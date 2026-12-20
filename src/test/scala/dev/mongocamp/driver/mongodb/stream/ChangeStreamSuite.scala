@@ -67,10 +67,10 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
     assertEquals(received.get(), Friend(7L, "Anna"))
   }
 
-  test("plain observer on typed DAO routes decode failure to error callback") {
+  test("plain observer on typed DAO routes decode failure to the decode error callback") {
     val received = new AtomicInteger(0)
     val errors   = new AtomicReference[Throwable]()
-    val observer = ChangeObserver[Friend](_ => received.incrementAndGet(), e => errors.set(e))
+    val observer = ChangeObserver[Friend](_ => received.incrementAndGet(), _ => (), e => errors.set(e))
     FriendDAO.changeAdapter(observer).onNext(fakeEvent(Document("id" -> "x")))
     assertEquals(received.get(), 0)
     assert(errors.get().isInstanceOf[MongoCampDecodingException])
@@ -110,10 +110,10 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
     assertEquals(received.get().fullDocument, None)
   }
 
-  test("typed adapter routes decode failure to error callback") {
+  test("typed adapter routes decode failure to the decode error callback") {
     val received = new AtomicInteger(0)
     val errors   = new AtomicReference[Throwable]()
-    val observer = ChangeObserver.typed[Friend](_ => received.incrementAndGet(), e => errors.set(e))
+    val observer = ChangeObserver.typed[Friend](_ => received.incrementAndGet(), _ => (), e => errors.set(e))
     FriendDAO.changeAdapter(observer).onNext(fakeEvent(Document("id" -> "not-a-number")))
     assertEquals(received.get(), 0)
     assert(errors.get().isInstanceOf[MongoCampDecodingException])
