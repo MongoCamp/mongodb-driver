@@ -850,4 +850,42 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
     finally dao.drop().result()
   }
+
+  private def ownConnection(): Connection =
+    java.sql.DriverManager.getConnection(dev.mongocamp.driver.mongodb.test.TestServer.jdbcUrl, new java.util.Properties())
+
+  test("getters before next() and after the last row throw a SQLException") {
+    val own = ownConnection()
+    try {
+      val rs = own.createStatement().executeQuery("SELECT name FROM people WHERE id = 1")
+      intercept[SQLException](rs.getString(1))
+      intercept[SQLException](rs.getObject("name"))
+      assert(rs.next())
+      assert(rs.getString(1) != null)
+      assert(!rs.next())
+      intercept[SQLException](rs.getString(1))
+      intercept[SQLException](rs.getObject("name"))
+    }
+    finally own.close()
+  }
+
+  test("refreshRow without a current row throws a SQLException") {
+    val rs = initializeResultSet()
+    intercept[SQLException](rs.refreshRow())
+  }
+
+  test("getStatement returns the statement that produced the result set") {
+    val own = ownConnection()
+    try {
+      val st = own.createStatement()
+      val rs = st.executeQuery("SELECT * FROM people WHERE id = 1")
+      assert(rs.getStatement eq st)
+      val ps = own.prepareStatement("SELECT * FROM people WHERE id = ?")
+      ps.setInt(1, 1)
+      val prs = ps.executeQuery()
+      assert(prs.getStatement eq ps)
+    }
+    finally own.close()
+  }
+
 }
