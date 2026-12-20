@@ -212,4 +212,17 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     assertEquals(md.getColumnIndex("b"), 2)
     assertEquals(md.getColumnLabel(1), "a")
   }
+
+  test("table, schema and catalog name of a result set without a collection are empty") {
+    val tables = connection.getMetaData.getTables(null, null, "%", null)
+    val md     = tables.getMetaData
+    assertEquals(md.getTableName(1), "")
+    assertEquals(md.getSchemaName(1), "")
+    assertEquals(md.getCatalogName(1), "")
+    val noCollection = new MongoDbResultSetMetaData(null, List(Document("a" -> 1)), List("a"))
+    assertEquals(noCollection.getTableName(1), "")
+    assertEquals(noCollection.getSchemaName(1), "")
+    assertEquals(noCollection.getCatalogName(1), "")
+  }
+
 }
