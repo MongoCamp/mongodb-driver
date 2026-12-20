@@ -248,11 +248,14 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
           override def close(): Unit       = closed.set(true)
         }
         val observer = GridFSStreamObserver(stream)
-        var seenOpen = false
-        observer.done.failed.foreach(_ => seenOpen = !closed.get())
+        val seenOpen = new AtomicBoolean(true)
+        val seen     = new java.util.concurrent.CountDownLatch(1)
+        observer.done.failed.foreach { _ => seenOpen.set(!closed.get()); seen.countDown() }(scala.concurrent.ExecutionContext.parasitic)
         stop(observer)
+        // the close and the completion of done run on the I/O pool
+        assert(seen.await(5, java.util.concurrent.TimeUnit.SECONDS), "done did not fail")
         assert(closed.get())
-        assert(!seenOpen, "a waiter on done must not see an open stream")
+        assert(!seenOpen.get(), "a waiter on done must not see an open stream")
     }
   }
 
