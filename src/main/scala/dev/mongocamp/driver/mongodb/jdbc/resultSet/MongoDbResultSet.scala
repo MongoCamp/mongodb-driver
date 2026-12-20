@@ -549,8 +549,10 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   override def getObject(columnLabel: String): AnyRef = {
     checkClosed()
     value(columnLabel) match {
-      case Some(v) => BsonConverter.fromBson(v).asInstanceOf[AnyRef]
-      case None    => null
+      // binary data is handed out as a copy (like getBytes), the UUID subtypes are converted to a UUID
+      case Some(b: org.bson.BsonBinary) if b.getType != 3 && b.getType != 4 => b.getData.clone()
+      case Some(v)                                                           => BsonConverter.fromBson(v).asInstanceOf[AnyRef]
+      case None                                                              => null
     }
   }
 
