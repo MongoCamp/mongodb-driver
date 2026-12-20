@@ -253,17 +253,38 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   override def isValid(timeout: Int): Boolean = !isClosed
 
+  private val extraClientInfo = new java.util.concurrent.ConcurrentHashMap[String, String]()
+
+  private def isApplicationNameKey(name: String): Boolean =
+    "ApplicationName".equalsIgnoreCase(name) || "appName".equalsIgnoreCase(name) || "name".equalsIgnoreCase(name)
+
+  /** Sets the `ApplicationName` for the next client: the open client (and its streaming cursors) stays untouched and keeps the old name until it is
+    * recreated. Other keys are only remembered for `getClientInfo`.
+    */
   override def setClientInfo(name: String, value: String): Unit = {
-    checkClosed()
-    if ("ApplicationName".equalsIgnoreCase(name) || "appName".equalsIgnoreCase(name) || "name".equalsIgnoreCase(name)) {
+    if (isClosed) {
+      throw new java.sql.SQLClientInfoException("Connection is closed", java.util.Collections.emptyMap[String, java.sql.ClientInfoStatus]())
+    }
+    if (name == null) {
+      throw new java.sql.SQLClientInfoException("name must not be null", java.util.Collections.emptyMap[String, java.sql.ClientInfoStatus]())
+    }
+    if (isApplicationNameKey(name)) {
       if (value != null) {
-        databaseProvider.closeClient()
         databaseProvider.config.applicationName = value
       }
+    }
+    else if (value == null) {
+      extraClientInfo.remove(name)
+    }
+    else {
+      extraClientInfo.put(name, value)
     }
   }
 
   override def setClientInfo(properties: Properties): Unit = {
+    if (isClosed) {
+      throw new java.sql.SQLClientInfoException("Connection is closed", java.util.Collections.emptyMap[String, java.sql.ClientInfoStatus]())
+    }
     properties.asScala.foreach(
       entry => setClientInfo(entry._1, entry._2)
     )
@@ -271,62 +292,19 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   override def getClientInfo(name: String): String = {
     checkClosed()
-    if ("ApplicationName".equalsIgnoreCase(name) || "appName".equalsIgnoreCase(name) || "name".equalsIgnoreCase(name)) {
+    if (isApplicationNameKey(name)) {
       databaseProvider.config.applicationName
     }
     else {
-      null
+      extraClientInfo.get(name)
     }
   }
 
   override def getClientInfo: Properties = {
+    checkClosed()
     val properties = new Properties()
     properties.setProperty("ApplicationName", databaseProvider.config.applicationName)
-    case class MongoConfigHelper(
-      database: String,
-      host: String = DefaultHost,
-      port: Int = DefaultPort,
-      var applicationName: String = DefaultApplicationName,
-      userName: Option[String] = None,
-      password: Option[String] = None,
-      authDatabase: String = DefaultAuthenticationDatabaseName,
-      poolOptions: MongoPoolOptions = MongoPoolOptions(),
-      compressors: List[String] = List.empty,
-      connectionPoolListener: List[String] = List.empty,
-      commandListener: List[String] = List.empty,
-      customClientSettings: Option[String] = None,
-      serverAddressList: List[String] = List.empty
-    )
-    val logConfig = Option(databaseProvider.config)
-      .map(
-        c =>
-          MongoConfigHelper(
-            c.database,
-            c.host,
-            c.port,
-            c.applicationName,
-            c.userName,
-            c.password,
-            c.authDatabase,
-            c.poolOptions,
-            c.compressors,
-            c.connectionPoolListener.map(_.toString),
-            c.commandListener.map(_.toString),
-            c.customClientSettings.map(_.toString),
-            c.serverAddressList.map(_.toString)
-          )
-      )
-      .get
-    val document = Document(new JsonConverter().toJson(logConfig))
-    BsonConverter
-      .asMap(document)
-      .foreach(
-        entry => {
-          if (entry._2 != null) {
-            properties.setProperty(entry._1, entry._2.toString)
-          }
-        }
-      )
+    extraClientInfo.forEach((k, v) => properties.setProperty(k, v))
     properties
   }
 

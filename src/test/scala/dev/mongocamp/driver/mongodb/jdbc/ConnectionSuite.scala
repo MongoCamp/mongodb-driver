@@ -443,4 +443,51 @@ class ConnectionSuite extends BaseJdbcSuite {
     assert(d.acceptsURL("jdbc:mongodb+srv://cluster.example.com/db"))
     assert(d.acceptsURL("mongodb+srv://cluster.example.com/db"))
   }
+
+  private def ownConnection(): Connection = java.sql.DriverManager.getConnection(TestServer.jdbcUrl, new Properties())
+
+  test("setClientInfo ApplicationName should apply to the effective client settings") {
+    val own = ownConnection()
+    try {
+      own.setClientInfo("ApplicationName", "regressionNewName")
+      val provider = own.asInstanceOf[MongoJdbcConnection].getDatabaseProvider
+      assertEquals(provider.config.clientSettings.getApplicationName, "regressionNewName")
+    }
+    finally own.close()
+  }
+
+  test("setClientInfo ApplicationName should keep an open streaming ResultSet usable") {
+    val own = ownConnection()
+    try {
+      val total = {
+        val rs = own.createStatement().executeQuery("SELECT COUNT(*) AS c FROM people")
+        rs.next()
+        rs.getLong(1)
+      }
+      val statement = own.createStatement()
+      statement.setFetchSize(2)
+      val rs = statement.executeQuery("SELECT * FROM people")
+      assert(rs.next())
+      assert(rs.next())
+      own.setClientInfo("ApplicationName", "regressionStreaming")
+      var count = 2L
+      while (rs.next()) count += 1
+      assertEquals(count, total)
+    }
+    finally own.close()
+  }
+
+  test("getClientInfo should not expose credentials") {
+    val properties = connection.getClientInfo
+    assert(!properties.containsKey("password"))
+    assert(!properties.containsKey("userName"))
+    assert(!properties.containsKey("customClientSettings"))
+    assert(properties.containsKey("ApplicationName"))
+  }
+
+  test("getClientInfo on a closed connection should throw a SQLException") {
+    val own = ownConnection()
+    own.close()
+    intercept[java.sql.SQLException](own.getClientInfo)
+  }
 }
