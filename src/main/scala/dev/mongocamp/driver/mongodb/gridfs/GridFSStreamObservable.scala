@@ -4,6 +4,7 @@ import com.typesafe.scalalogging.LazyLogging
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -15,7 +16,7 @@ import scala.util.control.NonFatal
 
 /** Publishes the content of an InputStream as ByteBuffers of at most `bufferSize` bytes (must be positive). The observable can be subscribed more than once: the
   * lazy variant opens a fresh stream for every subscription, the eager variant (stream passed by the caller) signals onError to a second subscriber because the
-  * stream cannot be read twice. The stream is closed once when the subscription completes, fails or is cancelled.
+  * stream cannot be read twice. The stream is closed once when the subscription completes, fails or is cancelled (a cancel closes it on a pool thread).
   *
   * The stream is read and the subscriber is signalled (`onNext`, `onComplete`, `onError`) on a thread of the shared I/O pool (`mongocamp-gridfs-io-N`), not on
   * the thread that calls `request(n)`: `request` only records the demand and returns. Signals are serialized, so the subscriber never sees two of them at the
@@ -27,8 +28,9 @@ import scala.util.control.NonFatal
   * `onSubscribe` cancels the subscription and is rethrown to the caller of `subscribe`. Thread locals, MDC and the context class loader of the caller are not transferred to the pool
   * thread, which matters for the InputStream and for a lazy `open()`.
   *
-  * A cancel (`unsubscribe()`) closes the stream immediately on the calling thread, even while a read is blocked: closing is the way to release a blocked read of a
-  * socket or pipe. The interrupted read fails with an IOException, which is swallowed (no onNext, no onError after a cancel). On a read error the stream is closed
+  * A cancel (`unsubscribe()`) closes the stream at once as a task of its own on the I/O pool, never on the calling (driver) thread, because closing can block
+  * (e.g. an HTTP response stream drains its body). It also happens while a read is blocked: closing is the way to release a blocked read of a socket or pipe.
+  * If the pool rejects the task, the stream is closed on the calling thread. The interrupted read fails with an IOException, which is swallowed (no onNext, no onError after a cancel). On a read error the stream is closed
   * before onError is signalled, as it is before onComplete.
   *
   * A plain class with identity `equals` and `hashCode` (no `copy` of the case class generated, no `unapply`); the companion `apply` creates instances.
@@ -248,7 +250,15 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
       }
     }
 
-    override def unsubscribe(): Unit = terminate(closeStream = true)
+    // a cancel must not block the calling (driver) thread: closing can be slow (e.g. an HTTP response stream drains its body), so it is a task of its own on the
+    // I/O pool, which runs at once on the unbounded default pool and still unblocks a blocked read. A rejected task closes on the calling thread.
+    override def unsubscribe(): Unit =
+      if (terminate(closeStream = false) && opened.isDefined) {
+        try GridFSIo.Executor.execute(() => closeNow())
+        catch {
+          case _: RejectedExecutionException => closeNow()
+        }
+      }
 
     override def isUnsubscribed: Boolean = terminated.get()
   }

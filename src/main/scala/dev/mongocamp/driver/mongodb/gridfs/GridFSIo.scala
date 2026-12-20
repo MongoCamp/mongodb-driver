@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import scala.util.Try
 
-/** Shared pool for the blocking stream I/O of GridFS (reading the streams of uploads and writing the OutputStreams of downloads), also used to close these streams.
+/** Shared pool for the blocking stream I/O of GridFS (reading the streams of uploads and writing the OutputStreams of downloads), also used to close a stream that is cancelled (the close is a task of its own, so it never runs on the cancelling driver thread).
   *
   * By default the pool is unbounded (cached-pool semantics): every task gets a thread at once, so streams that depend on each other (a download into a
   * PipedOutputStream whose reader is an upload) and callbacks that block on another GridFS operation cannot starve. The system property
