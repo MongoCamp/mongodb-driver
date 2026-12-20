@@ -52,7 +52,7 @@ class SyncStampRereadSuite extends FunSuite {
       insert(syncer.source, IdCollection, numbered(1, 5))
       val recorded = new Recorded(id(SyncDirection.SourceToTarget))
       val result   = recorded.run().head
-      assert(result.acknowleged)
+      assert(result.acknowledged)
       assertEquals(result.synced, 5)
       assertEquals(toList(recorded.stamps), Nil)
       assertEquals(stampedCount(syncer.source, IdCollection), 5L)
@@ -68,7 +68,7 @@ class SyncStampRereadSuite extends FunSuite {
       insert(syncer.source, CustomCollection, Seq(customDoc("c1", "v"), customDoc("c2", "v"), missingId, customDoc("c3", "v"), customDoc("c4", "v")))
       val recorded = new Recorded(custom(SyncDirection.SourceToTarget))
       val result   = recorded.run().head
-      assert(!result.acknowleged)
+      assert(!result.acknowledged)
       assert(result.exception.exists(_.getMessage.contains("customId")))
       assertEquals(toList(recorded.stamps), List(2, 2), "one stamp per side with the 2 ids of batch 1")
       assertEquals(stampedCustomIds(syncer.source, CustomCollection), Set("c1", "c2"))
@@ -84,7 +84,7 @@ class SyncStampRereadSuite extends FunSuite {
       val docs = numbered(1, 5)
       insert(syncer.source, IdCollection, docs)
       val recorded = new Recorded(id(SyncDirection.SourceToTarget))
-      assert(recorded.run().head.acknowleged)
+      assert(recorded.run().head.acknowledged)
       assertEquals(recorded.leftReads, 0)
       assertEquals(recorded.rightReads, 0)
       assertEquals(numberedDocs(syncer.target, IdCollection), docs)
@@ -98,7 +98,7 @@ class SyncStampRereadSuite extends FunSuite {
       val docs = numbered(1, 5)
       insert(syncer.target, IdCollection, docs)
       val recorded = new Recorded(id(SyncDirection.TargetToSource))
-      assert(recorded.run().head.acknowleged)
+      assert(recorded.run().head.acknowledged)
       assertEquals(recorded.leftReads, 0)
       assertEquals(recorded.rightReads, 0)
       assertEquals(numberedDocs(syncer.source, IdCollection), docs)
@@ -114,7 +114,7 @@ class SyncStampRereadSuite extends FunSuite {
       insert(syncer.source, IdCollection, onlySource)
       insert(syncer.target, IdCollection, onlyTarget)
       val recorded = new Recorded(id(SyncDirection.TwoWay))
-      assert(recorded.run().forall(_.acknowleged))
+      assert(recorded.run().forall(_.acknowledged))
       assertEquals(toList(recorded.reads), List("left", "left"), "pass 1: 2 batches without conflict id and no read, pass 2: 2 batches with read")
       assertEquals(numberedDocs(syncer.source, IdCollection), onlySource ++ onlyTarget)
       assertEquals(numberedDocs(syncer.target, IdCollection), onlySource ++ onlyTarget)
@@ -130,7 +130,7 @@ class SyncStampRereadSuite extends FunSuite {
       insert(syncer.source, IdCollection, Seq(Document("_id" -> sharedId, "n" -> 1, "tag" -> "source")))
       insert(syncer.target, IdCollection, Seq(Document("_id" -> sharedId, "n" -> 1, "tag" -> "target")))
       val recorded = new Recorded(id(SyncDirection.TwoWay))
-      assert(recorded.run().forall(_.acknowleged))
+      assert(recorded.run().forall(_.acknowledged))
       assertEquals(recorded.leftReads, 2, "pass 1 reads the conflict id, pass 2 reads the left side")
       val sourceDocs = numberedDocs(syncer.source, IdCollection)
       val targetDocs = numberedDocs(syncer.target, IdCollection)
@@ -148,7 +148,7 @@ class SyncStampRereadSuite extends FunSuite {
           val db = if (direction == SyncDirection.SourceToTarget) syncer.source else syncer.target
           insert(db, CustomCollection, Seq(customDoc("a", "1"), customDoc("b", "2"), customDoc("c", "3")))
           val recorded = new Recorded(custom(direction))
-          assert(recorded.run().head.acknowleged)
+          assert(recorded.run().head.acknowledged)
           assertEquals(recorded.leftReads, 2, s"$direction left reads")
           assertEquals(recorded.rightReads, 2, s"$direction right reads")
         }
@@ -159,7 +159,7 @@ class SyncStampRereadSuite extends FunSuite {
       insert(syncer.source, CustomCollection, Seq(customDoc("s1", "1"), customDoc("s2", "2"), customDoc("s3", "3")))
       insert(syncer.target, CustomCollection, Seq(customDoc("t1", "4"), customDoc("t2", "5"), customDoc("t3", "6")))
       val recorded = new Recorded(custom(SyncDirection.TwoWay))
-      assert(recorded.run().forall(_.acknowleged))
+      assert(recorded.run().forall(_.acknowledged))
       assertEquals(recorded.leftReads, 4, "TwoWay left reads (2 batches per pass)")
       assertEquals(recorded.rightReads, 4, "TwoWay right reads (2 batches per pass)")
     }
@@ -181,7 +181,7 @@ class SyncStampRereadSuite extends FunSuite {
           syncer.source.collection(IdCollection).updateOne(equal("n", 1), set("tag", "changed")).result()
         }
       }
-      assert(operation.excecute(syncer.source, syncer.target).forall(_.acknowleged))
+      assert(operation.excecute(syncer.source, syncer.target).forall(_.acknowledged))
       val sourceDocs = numberedDocs(syncer.source, IdCollection)
       assertEquals(sourceDocs, numberedDocs(syncer.target, IdCollection))
       assertEquals(sourceDocs.head("tag").asString().getValue, "changed")
@@ -204,12 +204,12 @@ class SyncStampRereadSuite extends FunSuite {
         }
       }
       val first = operation.excecute(syncer.source, syncer.target)
-      assert(first.forall(_.acknowleged))
+      assert(first.forall(_.acknowledged))
       assertEquals(first.head.synced, 3)
       assertEquals(numberedDocs(syncer.target, IdCollection), docs)
       assertEquals(numberedDocs(syncer.source, IdCollection), docs.filterNot(_("n").asInt32().getValue == 2))
       val second = id(SyncDirection.TwoWay, batchSize = 10).excecute(syncer.source, syncer.target)
-      assert(second.forall(_.acknowleged))
+      assert(second.forall(_.acknowledged))
       assertEquals(second.map(_.synced), List(0, 1), "pass 2 copies the document back to the source")
       assertEquals(numberedDocs(syncer.source, IdCollection), docs)
       assertEquals(numberedDocs(syncer.target, IdCollection), docs)
@@ -235,7 +235,7 @@ class SyncStampRereadSuite extends FunSuite {
       val results = recorded.run()
       assertEquals(pass1, 1, "the left side is read again in pass 1 (before pass 2 starts)")
       // the server treats NumberInt(1) and NumberLong(1) as the same _id, so replacing one by the other is allowed
-      assert(results.forall(_.acknowleged))
+      assert(results.forall(_.acknowledged))
       assertEquals(syncer.source.dao(IdCollection).find().resultList().map(_("a").asInt32().getValue), Seq(3))
       assertEquals(syncer.target.dao(IdCollection).find().resultList().map(_("a").asInt32().getValue), Seq(3))
     }
@@ -260,7 +260,7 @@ class SyncStampRereadSuite extends FunSuite {
         else if (calls == 2) pass1 = recorded.leftReads
       }
       val results = recorded.run()
-      assert(results.forall(_.acknowleged))
+      assert(results.forall(_.acknowledged))
       assertEquals(results.head.synced, 2, "the source-only document and the remaining conflict")
       assertEquals(pass1, 1, "exactly one left read in pass 1")
       // pass 2 brings the target version of the deleted document back to the source (3.3.7 behaviour)
@@ -282,7 +282,7 @@ class SyncStampRereadSuite extends FunSuite {
       )
       val recorded = new Recorded(custom(SyncDirection.SourceToTarget))
       val result   = recorded.run().head
-      assert(!result.acknowleged)
+      assert(!result.acknowledged)
       assert(result.exception.exists(_.getMessage.contains("customId")))
       assertEquals(toList(recorded.stamps), List(2, 2, 2, 2), "2 chunks of 2 ids, left then right per chunk")
       assertEquals(stampedCustomIds(syncer.source, CustomCollection), Set("c1", "c2", "c3", "c4"))
@@ -307,7 +307,7 @@ class SyncStampRereadSuite extends FunSuite {
         throw new IllegalStateException("stamp failed")
       }
       val result = operation.excecute(syncer.source, syncer.target).head
-      assert(!result.acknowleged)
+      assert(!result.acknowledged)
       val exception = result.exception.get
       assert(exception.isInstanceOf[IllegalArgumentException])
       assert(exception.getMessage.contains("customId"))
@@ -335,12 +335,12 @@ class SyncStampRereadSuite extends FunSuite {
         }
       }
       val first = operation.excecute(syncer.source, syncer.target).head
-      assert(first.acknowleged)
+      assert(first.acknowledged)
       assertEquals(first.synced, 3)
       assertEquals(numberedDocs(syncer.target, IdCollection), docs, "the loaded version of the deleted document is written")
       assertEquals(numberedDocs(syncer.source, IdCollection), docs.filterNot(_("n").asInt32().getValue == 2))
       val second = id(SyncDirection.SourceToTarget, batchSize = 10).excecute(syncer.source, syncer.target).head
-      assert(second.acknowleged)
+      assert(second.acknowledged)
       assertEquals(second.synced, 0)
       assertEquals(second.exception, None)
     }
@@ -356,7 +356,7 @@ class SyncStampRereadSuite extends FunSuite {
       insert(syncer.target, IdCollection, Seq(Document("_id" -> new ObjectId(), "n" -> 9, "tag" -> "target-only")))
       insert(syncer.source, IdCollection, numbered(2, 3))
       val result = id(SyncDirection.SourceToTarget).excecute(syncer.source, syncer.target).head
-      assert(result.acknowleged)
+      assert(result.acknowledged)
       assertEquals(result.synced, 2)
       assertEquals(stampedNumbers(syncer.source, IdCollection), Set(2, 3))
       assertEquals(stampedNumbers(syncer.target, IdCollection), Set(2, 3))
