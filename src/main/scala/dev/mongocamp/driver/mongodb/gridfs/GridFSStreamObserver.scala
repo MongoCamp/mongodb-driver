@@ -28,8 +28,14 @@ import scala.util.control.NonFatal
   * `InterruptedException`), and it is rethrown after that: to the uncaught exception handler of the pool thread when it came from a write, otherwise to the caller of
   * the callback (the copy in `onNext`, the close in `onComplete` or the settling thread) or of `onSubscribe` (a failing `request`). Thread locals, MDC and the context class loader of the driver thread are not transferred to
   * the pool thread, which matters for the OutputStream.
+  *
+  * The OutputStream is closed on the I/O pool as well (also after `onComplete`, `onError` and `cancel()`), never on the driver thread, and only after the write in
+  * flight has ended. `done` is completed after that close. Because the close may run on a pool thread, a fatal error of the close reaches the uncaught exception
+  * handler of that thread. If the pool rejects the close task, the stream is closed on the calling thread.
+  *
+  * A plain class with identity `equals` and `hashCode` (no `copy`, no `unapply`); the companion `apply` creates instances.
   */
-case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[ByteBuffer] with LazyLogging {
+class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[ByteBuffer] with LazyLogging {
   val completed    = new AtomicBoolean(false)
   val resultLength = new AtomicLong(0)
 
@@ -166,12 +172,33 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
       else (false, null)
     }
     if (run) {
-      val fatal = closeStream()
-      if (e != null) promise.tryFailure(e)
-      // a fatal error of the close is not swallowed: it goes to the thread that settles
-      if (fatal != null) throw fatal
+      onIoThread {
+        () =>
+          val fatal = closeStream()
+          if (e != null) promise.tryFailure(e)
+          // a fatal error of the close is not swallowed: it goes to the thread that settles
+          if (fatal != null) throw fatal
+      }
     }
   }
+
+  // closes run on the I/O pool, never on the driver thread; nothing is in flight when this is called. A thread of the pool (or the executor replaced by a test) runs it directly
+  private def onIoThread(task: () => Unit): Unit =
+    if (GridFSIo.isIoThread) task()
+    else {
+      val started = new AtomicBoolean(false)
+      try executor.execute { () =>
+        started.set(true)
+        task()
+      }
+      catch {
+        // a failure of the task itself is not a rejection
+        case t: Throwable if started.get() => throw t
+        case t: Throwable =>
+          logger.debug(t.getMessage, t)
+          task()
+      }
+    }
 
   // a failure of the close never escapes, a fatal error is returned for the caller to rethrow
   private def closeStream(): Throwable =
@@ -378,7 +405,9 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
   }
 
   // runs with inFlight == 1 held for the close
-  private def finishCompletion(): Unit =
+  private def finishCompletion(): Unit = onIoThread(() => finishCompletionNow())
+
+  private def finishCompletionNow(): Unit =
     try {
       streamClosed.set(true)
       outputStream.close()
@@ -400,4 +429,10 @@ case class GridFSStreamObserver(outputStream: OutputStream) extends Observer[Byt
         throw t
     }
     finally end()
+}
+
+object GridFSStreamObserver {
+
+  /** Creates an observer that writes a download to the stream. */
+  def apply(outputStream: OutputStream): GridFSStreamObserver = new GridFSStreamObserver(outputStream)
 }
