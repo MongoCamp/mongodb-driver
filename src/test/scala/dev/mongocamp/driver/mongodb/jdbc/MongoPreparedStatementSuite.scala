@@ -2318,7 +2318,10 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.setBytes(2, buf)
     st.addBatch()
     st.executeBatch()
-    val stored = provider.dao(documentParamCollection).find().resultList().map(d => d.getString("name") -> d.toBsonDocument.getBinary("data").getData.toList).toMap
+    val stored = provider.dao(documentParamCollection).find().resultList().map { d =>
+      val b = d.toBsonDocument
+      b.getString("name").getValue -> b.getBinary("data").getData.toList
+    }.toMap
     assertEquals(stored, Map("a" -> List[Byte](1, 1, 1), "b" -> List[Byte](2, 2, 2)))
   }
 
