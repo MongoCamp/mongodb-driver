@@ -253,9 +253,10 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     _sql = sql
   }
 
+  // a structured parameter is also in `parameters` (its text is only what getString returns), so only parameters without a placeholder count
   // text parameters are substituted into the SQL text: it is parsed without the (static) parse cache; structured parameters stay placeholders, so the text is cacheable
   private def parseWithParameters(sql: String, values: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
-    if (parameters.isEmpty) MongoSqlQueryHolder.withParameters(sql, values)
+    if (parameters.keySet.forall(structuredParameters.contains)) MongoSqlQueryHolder.withParameters(sql, values)
     else MongoSqlQueryHolder.parseUncached(sql, values)
 
   override def executeQuery(): ResultSet = {
