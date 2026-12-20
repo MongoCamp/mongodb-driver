@@ -25,15 +25,19 @@ private[jdbc] trait RowSource {
   def metadataRows: Iterable[Document]
 }
 
-/** The rows of an already loaded result, read by an iterator over a `Vector` (no index lookups, O(1) per row). */
-private[jdbc] class ListRowSource(private[jdbc] val all: Vector[Document]) extends RowSource {
-  private val iterator = all.iterator
+/** The rows of an already loaded result, read by an iterator over a `Vector` (no index lookups, O(1) per row). `close()` releases the rows. */
+private[jdbc] class ListRowSource(rows: Vector[Document]) extends RowSource {
+  private var all: Vector[Document]    = rows
+  private var iterator: Iterator[Document] = rows.iterator
 
   override def hasNext: Boolean = iterator.hasNext
 
   override def next(): Document = iterator.next()
 
-  override def close(): Unit = ()
+  override def close(): Unit = {
+    all = Vector.empty
+    iterator = Iterator.empty
+  }
 
   override def fetched: Int = all.size
 
