@@ -947,4 +947,33 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(lower.getString("l"), "x")
   }
 
+  // ---- review 4.0.0: M3 ----
+
+  test("M3: JDBC returns the right rows for a chain of 300 OR terms") {
+    val dao = TestDatabase.provider.dao("jdbc_or_chain")
+    dao.drop().result()
+    dao.insertMany((1 to 400).map(i => Document("n" -> i))).result()
+    val where = (1 to 300).map(i => s"n = $i").mkString(" OR ")
+    val rs    = connection.createStatement().executeQuery(s"select n from jdbc_or_chain where $where")
+    assertEquals(countRows(rs), 300)
+    dao.drop().result()
+  }
+
+  test("M3: JDBC turns 20000 OR terms and 20000 nested parentheses into an SQLException, never a StackOverflowError") {
+    val deepOr    = (1 to 20000).map(i => s"n = $i").mkString(" OR ")
+    val deepParen = "(" * 20000 + "n = 1" + ")" * 20000
+    List(deepOr, deepParen).foreach {
+      where =>
+        val failure =
+          try {
+            connection.createStatement().executeQuery(s"select n from jdbc_or_chain where $where")
+            None
+          }
+          catch {
+            case e: Throwable => Some(e)
+          }
+        assert(failure.exists(_.isInstanceOf[java.sql.SQLException]), s"expected SQLException but got $failure")
+    }
+  }
+
 }
