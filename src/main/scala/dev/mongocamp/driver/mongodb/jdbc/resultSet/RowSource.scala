@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.jdbc.resultSet
 
-import dev.mongocamp.driver.mongodb.GenericObservable
 import org.mongodb.scala.bson.collection.immutable.Document
 import java.sql.SQLException
 import java.util.concurrent.LinkedBlockingQueue
