@@ -85,6 +85,7 @@ private[mongodb] class StructuredParameterException(message: String) extends Ill
 private[mongodb] class InvalidStatementException(message: String) extends IllegalArgumentException(message)
 
 class MongoSqlQueryHolder {
+  import SqlNames._
   private[sql] val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
   private[sql] var sqlTable: Table                                = _
   private[sql] var alias: Option[String]                          = None
@@ -2072,46 +2073,6 @@ class MongoSqlQueryHolder {
     }
   }
 
-  // the parts of a dotted name; a dot inside "..", `..` or [..] belongs to the part
-  private[sql] def splitName(name: String): List[String] = {
-    val parts   = mutable.ListBuffer[String]()
-    val current = new StringBuilder
-    val noQuote = 0.toChar
-    var closing = noQuote
-    name.foreach {
-      c =>
-        if (closing != noQuote) {
-          current.append(c)
-          if (c == closing) closing = noQuote
-        }
-        else if (c == '.') {
-          parts += current.toString
-          current.clear()
-        }
-        else {
-          if (c == '"' || c == '`') closing = c
-          else if (c == '[') closing = ']'
-          current.append(c)
-        }
-    }
-    parts += current.toString
-    parts.toList
-  }
-
-  // a dotted name without the quotes of its parts
-  private[sql] def unquoteParts(name: String): String = splitName(name).map(unquoteName).mkString(".")
-
-  // a doubled quote inside the quotes stands for one quote: "x""y" is x"y, `x``y` is x`y
-  private[sql] def unquoteName(part: String): String =
-    if (part.length >= 2) {
-      val inner = part.substring(1, part.length - 1)
-      if (part.head == '"' && part.last == '"') inner.replace("\"\"", "\"")
-      else if (part.head == '`' && part.last == '`') inner.replace("``", "`")
-      else if (part.head == '[' && part.last == ']') inner
-      else part
-    }
-    else part
-
   // the field path of a column in the UPDATE: quotes are removed, the qualifier (the alias, or the table name without an alias) is dropped,
   // the qualified name of an unaliased table too, any other qualifier is a nested path; a part that is empty or starts with $ is rejected (it would be an operator or a variable)
   private[sql] def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = columnPathParts(column).mkString(".")
@@ -2331,11 +2292,11 @@ class MongoSqlQueryHolder {
 
 object MongoSqlQueryHolder {
 
-  // quoted text and quoted names
-  private[mongodb] val QuotedTextPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`".r
+  // quoted text and quoted names: the definitions live in SqlNames
+  private[mongodb] val QuotedTextPattern = SqlNames.QuotedTextPattern
 
-  private[mongodb] val KeywordPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
-  private[mongodb] val KeywordFunctions = Set("trim", "substring", "substr")
+  private[mongodb] val KeywordPattern = SqlNames.KeywordPattern
+  private[mongodb] val KeywordFunctions = SqlNames.KeywordFunctions
 
   /** The maximum nesting depth of a WHERE condition (a chain of AND or OR terms is flat and counts as one level). */
   val MaxWhereDepth: Int = 100
