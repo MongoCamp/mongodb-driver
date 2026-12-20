@@ -29,7 +29,7 @@ case class MongoConfig(
   port: Int = DefaultPort,
   var applicationName: String = DefaultApplicationName,
   userName: Option[String] = None,
-  password: Option[String] = None,
+  password: Option[Secret] = None,
   authDatabase: String = DefaultAuthenticationDatabaseName,
   poolOptions: MongoPoolOptions = MongoPoolOptions(),
   compressors: List[String] = List.empty,
@@ -130,7 +130,7 @@ case class MongoConfig(
       }
 
       if (userName.isDefined && password.isDefined) {
-        val credential: MongoCredential = createCredential(userName.get, authDatabase, password.get.toCharArray)
+        val credential: MongoCredential = createCredential(userName.get, authDatabase, password.get.value.toCharArray)
         builder.credential(credential).build()
       }
       else {
@@ -196,7 +196,7 @@ object MongoConfig extends ConfigHelper {
     val host            = stringConfig(configPath, "host", DefaultHost).get
     val database        = stringConfig(configPath, "database").get
     val userName        = stringConfig(configPath, "userName")
-    val password        = stringConfig(configPath, "password")
+    val password        = stringConfig(configPath, "password").map(Secret(_))
     val authDatabase    = stringConfig(configPath, "authDatabase", DefaultAuthenticationDatabaseName).get
     val applicationName = stringConfig(configPath, "applicationName", DefaultApplicationName).get
     val replicaSetName  = stringConfig(configPath, "replicaSetName").map(_.trim).filter(_.nonEmpty)
