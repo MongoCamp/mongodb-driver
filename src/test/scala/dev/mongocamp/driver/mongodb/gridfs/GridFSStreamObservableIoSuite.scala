@@ -93,6 +93,13 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     try { body; None }
     catch { case e: LinkageError => Some(e) }
 
+  // the cancel closes the stream as a task on the I/O pool: wait for it
+  private def awaitCloses(stream: CountingStream, expected: Int, clue: String): Unit = {
+    val deadline = System.nanoTime() + timeoutSeconds * 1000000000L
+    while (stream.closes.get() < expected && System.nanoTime() < deadline) Thread.sleep(10)
+    assertEquals(stream.closes.get(), expected, clue)
+  }
+
   private def awaitLatch(latch: CountDownLatch, clue: String): Unit = {
     // the wait must not run inside `assert`: munit synchronizes its assert on the suite, so a thread that asserts meanwhile would block until the wait ends
     val reached = latch.await(timeoutSeconds, TimeUnit.SECONDS)
@@ -160,7 +167,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     awaitLatch(cancelled, "unsubscribe blocked on the running read")
     // the close releases the blocked read at once
     awaitLatch(readEnded, "the close did not release the blocked read")
-    assertEquals(stream.closes.get(), 1, "stream is closed immediately by the cancel")
+    awaitCloses(stream, 1, "stream is closed by the cancel")
     val polled6 = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
     assertEquals(polled6, null, "onNext after cancel")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
@@ -173,6 +180,51 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
 
   test("cancel while a read is blocked (direct executor): closed once, no onNext, no deadlock") {
     cancelWhileReadIsBlocked(o => o.executor = (r: Runnable) => r.run())
+  }
+
+  test("the close after a cancel runs on an I/O pool thread, not on the cancelling thread") {
+    val closeThreads = new LinkedBlockingQueue[String]()
+    val stream = new CountingStream(Array[Byte](1, 2, 3, 4)) {
+      override def close(): Unit = {
+        closeThreads.add(Thread.currentThread().getName)
+        super.close()
+      }
+    }
+    val observer = new QueueObserver
+    GridFSStreamObservable(stream, 4).subscribe(observer)
+    val callerName = Thread.currentThread().getName
+    observer.subscription.unsubscribe()
+    val closeThread = closeThreads.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(closeThread != null, "the stream was not closed")
+    assert(closeThread.startsWith("mongocamp-gridfs-io-"), "close ran on " + closeThread)
+    assertNotEquals(closeThread, callerName)
+    awaitCloses(stream, 1, "stream is closed exactly once")
+  }
+
+  test("a cancel with a close that does not release the read: no onNext when the blocked read returns data later") {
+    val readStarted = new CountDownLatch(1)
+    val release     = new CountDownLatch(1)
+    val stream = new CountingStream(Array[Byte](1, 2, 3, 4)) {
+      override def read(b: Array[Byte]): Int = {
+        readStarted.countDown()
+        release.await(10, TimeUnit.SECONDS)
+        super.read(b)
+      }
+
+      // a no-op close: the blocked read is not interrupted
+      override def close(): Unit = closes.incrementAndGet()
+    }
+    val observer = new QueueObserver
+    GridFSStreamObservable(stream, 4).subscribe(observer)
+    runInThread(observer.subscription.request(1))
+    awaitLatch(readStarted, "read did not start")
+    observer.subscription.unsubscribe()
+    awaitCloses(stream, 1, "stream is closed by the cancel")
+    release.countDown()
+    val polled = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
+    assertEquals(polled, null, "onNext after cancel")
+    assert(observer.errors.isEmpty && observer.completes.get() == 0, "signal after cancel")
+    assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
   }
 
   test("a read error closes the stream before onError is signalled") {
@@ -384,7 +436,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val polled9 = observer.buffers.poll(300, TimeUnit.MILLISECONDS)
     assertEquals(polled9, null, "onNext after cancel in onSubscribe")
     assertEquals(reads.get(), 0, "read after cancel in onSubscribe")
-    assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
+    awaitCloses(stream, 1, "stream is closed exactly once")
     assert(observer.errors.isEmpty && observer.completes.get() == 0, "signal after cancel in onSubscribe")
     assert(!observable.isPublishing.get())
   }

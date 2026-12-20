@@ -122,7 +122,7 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     assert(closeThread != null && closeThread.startsWith(prefix), "close ran on " + closeThread)
   }
 
-  test("upload cancelled mid-read: the InputStream is closed immediately, which releases the blocked read") {
+  test("upload cancelled mid-read: the InputStream is closed at once on a pool thread, which releases the blocked read") {
     val readStarted = new CountDownLatch(1)
     val closed      = new CountDownLatch(1)
     val readEnded   = new CountDownLatch(1)
@@ -153,7 +153,6 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     subscription.request(1)
     assert(readStarted.await(timeoutSeconds, TimeUnit.SECONDS), "the read did not start")
     subscription.unsubscribe()
-    assertEquals(closes.get(), 1)
     assert(readEnded.await(timeoutSeconds, TimeUnit.SECONDS), "the blocked read was not released")
     Thread.sleep(200)
     assertEquals(errors.get(), 0)
