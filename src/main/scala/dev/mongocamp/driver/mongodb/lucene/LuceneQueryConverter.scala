@@ -37,7 +37,7 @@ object LuceneQueryConverter extends LazyLogging {
     try new MongoCampLuceneQueryParser(defaultField, analyzer).parse(queryString)
     catch {
       case e: org.apache.lucene.util.automaton.TooComplexToDeterminizeException =>
-        throw new IllegalArgumentException("The query contains a wildcard term that is too complex: " + e.getMessage, e)
+        throw new IllegalArgumentException("The query term is too complex: " + e.getMessage, e)
     }
     finally analyzer.close()
   }

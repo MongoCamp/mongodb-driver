@@ -113,7 +113,8 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   // `SELECT *` (or `alias.*`): the documents may differ, a field that is in no row of the metadata (streaming: the first batch only) reads as NULL
   // in a row without it and as its value in a row with it
-  private lazy val selectsAllColumns: Boolean = keySet.exists(label => label == "*" || label.endsWith(".*"))
+  // Only a streaming source may read an unknown label as NULL (its metadata may miss the fields of later batches); in a fully loaded result a unknown label is a typo
+  private lazy val selectsAllColumns: Boolean = source.isInstanceOf[ObservableRowSource] && keySet.exists(label => label == "*" || label.endsWith(".*"))
 
   // the metadata reads the raw rows, nested path labels are resolved by it without copying the rows
   // cached in a var, released on close (it keeps the union of the columns, not the rows)
@@ -132,6 +133,11 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
       // a concurrent close must not be undone: the result set is closed, the metadata is not kept
       if (isClosed) throw new SQLException("the result set is closed")
       cachedMetaData = created
+      // a close between the check and the assignment must not leave the metadata cached
+      if (isClosed) {
+        cachedMetaData = null
+        throw new SQLException("the result set is closed")
+      }
       created
     }
   }
@@ -162,10 +168,11 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
       if (sourceClosed.compareAndSet(false, true)) source.close()
     }
     finally {
+      // the closed flag first, so a concurrent getMetaData cannot cache again after the release
+      super.close()
       cachedMetaData = null
       currentRow = null
       rawRow = null
-      super.close()
     }
   }
 
@@ -541,6 +548,8 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     }
   }
 
+  // like the getters: a label is a column if the metadata knows it; for a streaming `SELECT *` the getters also read a field of a later batch by name
+  // (NULL in a row without it), but it has no column index, so it is not found here
   override def findColumn(columnLabel: String): Int = {
     checkClosed()
     val index = metaData.getColumnIndex(columnLabel)
