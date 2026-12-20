@@ -1915,6 +1915,27 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assert(rs.next())
     assertEquals(rs.getString("x"), "abc" + long)
   }
+
+  test("negative bound numbers work in IN lists, function arguments and UPDATE SET") {
+    seedSigned()
+    var st = connection.prepareStatement(s"SELECT name FROM $reviewCollection WHERE n IN (?, ?)")
+    st.setInt(1, -5)
+    st.setInt(2, 7)
+    assertEquals(reviewNames(st.executeQuery()), List("m5", "p7"))
+    st = connection.prepareStatement(s"SELECT name FROM $reviewCollection WHERE n IN (?)")
+    st.setInt(1, -5)
+    assertEquals(reviewNames(st.executeQuery()), List("m5"))
+    st = connection.prepareStatement(s"SELECT ABS(?) AS a FROM $reviewCollection WHERE name = 'p7'")
+    st.setInt(1, -5)
+    val rs = st.executeQuery()
+    assert(rs.next())
+    assertEquals(rs.getInt("a"), 5)
+    st = connection.prepareStatement(s"UPDATE $reviewCollection SET n = ? WHERE name = 'p7'")
+    st.setInt(1, -7)
+    assertEquals(st.executeUpdate(), 1)
+    val doc = provider.dao(reviewCollection).find(equal("name", "p7")).resultList().head
+    assertEquals(doc.get("n").get.asNumber().intValue(), -7)
+  }
 }
 
 case class ParamHolder(m: Map[String, Any])
