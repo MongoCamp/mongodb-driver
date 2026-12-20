@@ -45,8 +45,32 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     assert(daemon)
   }
 
-  test("the I/O pool never runs more threads than GridFSIo.maxThreads") {
-    val max      = GridFSIo.maxThreads
+  test("the default I/O pool is unbounded: blocked tasks do not hold back later ones") {
+    assertEquals(GridFSIo.maxThreads, Int.MaxValue)
+    val pool     = GridFSIo.newExecutor(None)
+    val total    = 40
+    val release  = new CountDownLatch(1)
+    val started  = new CountDownLatch(total)
+    try {
+      (1 to total).foreach {
+        _ =>
+          pool.execute {
+            () =>
+              started.countDown()
+              release.await(blockedWriteSeconds, TimeUnit.SECONDS)
+          }
+      }
+      assert(started.await(timeoutSeconds, TimeUnit.SECONDS), "not every blocked task got its own thread")
+    }
+    finally {
+      release.countDown()
+      pool.shutdown()
+    }
+  }
+
+  test("a bounded I/O pool never runs more threads than its limit") {
+    val max      = 3
+    val pool     = GridFSIo.newExecutor(Some(max))
     val total    = max + 5
     val release  = new CountDownLatch(1)
     val finished = new CountDownLatch(total)
@@ -54,7 +78,7 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     try {
       (1 to total).foreach {
         _ =>
-          GridFSIo.Executor.execute {
+          pool.execute {
             () =>
               threads.add(Thread.currentThread().getName)
               try release.await(blockedWriteSeconds, TimeUnit.SECONDS)
@@ -66,6 +90,7 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     }
     finally release.countDown()
     assert(finished.await(timeoutSeconds, TimeUnit.SECONDS), "queued tasks did not run")
+    pool.shutdown()
   }
 
   test("download: the OutputStream is closed on an I/O thread") {
@@ -97,48 +122,41 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     assert(closeThread != null && closeThread.startsWith(prefix), "close ran on " + closeThread)
   }
 
-  test("upload cancelled mid-read: the InputStream is closed on an I/O thread after the read returned") {
-    val readStarted      = new CountDownLatch(1)
-    val releaseRead      = new CountDownLatch(1)
-    val reading          = new AtomicBoolean(false)
-    val closedWhileRead  = new AtomicBoolean(false)
-    val closes           = new AtomicInteger(0)
-    val closeThreads     = new LinkedBlockingQueue[String]()
+  test("upload cancelled mid-read: the InputStream is closed immediately, which releases the blocked read") {
+    val readStarted = new CountDownLatch(1)
+    val closed      = new CountDownLatch(1)
+    val readEnded   = new CountDownLatch(1)
+    val closes      = new AtomicInteger(0)
     val in = new InputStream {
       override def read(): Int = read(new Array[Byte](1), 0, 1)
-      override def read(b: Array[Byte], off: Int, len: Int): Int = {
-        reading.set(true)
+      override def read(b: Array[Byte], off: Int, len: Int): Int =
         try {
           readStarted.countDown()
-          releaseRead.await(blockedWriteSeconds, TimeUnit.SECONDS)
-          -1
+          closed.await(blockedWriteSeconds, TimeUnit.SECONDS)
+          throw new java.io.IOException("Stream closed")
         }
-        finally reading.set(false)
-      }
+        finally readEnded.countDown()
       override def close(): Unit = {
-        if (reading.get()) closedWhileRead.set(true)
         closes.incrementAndGet()
-        closeThreads.add(Thread.currentThread().getName)
+        closed.countDown()
       }
     }
     var subscription: Subscription = null
+    val errors                     = new AtomicInteger(0)
     val observer = new Observer[ByteBuffer] {
       override def onSubscribe(s: Subscription): Unit = subscription = s
       override def onNext(b: ByteBuffer): Unit        = ()
-      override def onError(t: Throwable): Unit        = ()
+      override def onError(t: Throwable): Unit        = errors.incrementAndGet()
       override def onComplete(): Unit                 = ()
     }
     GridFSStreamObservable(in, 4).subscribe(observer)
-    try {
-      subscription.request(1)
-      assert(readStarted.await(timeoutSeconds, TimeUnit.SECONDS), "the read did not start")
-      subscription.unsubscribe()
-      Thread.sleep(300)
-      assertEquals(closes.get(), 0)
-    }
-    finally releaseRead.countDown()
-    val closeThread = closeThreads.poll(timeoutSeconds, TimeUnit.SECONDS)
-    assert(closeThread != null && closeThread.startsWith(prefix), "close ran on " + closeThread)
-    assert(!closedWhileRead.get(), "close ran while a read was in flight")
+    subscription.request(1)
+    assert(readStarted.await(timeoutSeconds, TimeUnit.SECONDS), "the read did not start")
+    subscription.unsubscribe()
+    assertEquals(closes.get(), 1)
+    assert(readEnded.await(timeoutSeconds, TimeUnit.SECONDS), "the blocked read was not released")
+    Thread.sleep(200)
+    assertEquals(errors.get(), 0)
+    assertEquals(closes.get(), 1)
   }
 }
