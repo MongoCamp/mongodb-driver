@@ -175,7 +175,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Aggregation projections
 
-* **Breaking:** `Aggregate.compositeProjection` now converts every key with `$convert` to a string instead of using `$substr`. Numbers and missing fields behave as before (a missing field gives an empty string). Changed: `ObjectId` and `Boolean` values are converted instead of failing the aggregation, doubles keep their full precision (before `1.23457e+08`), strings over 99999 bytes are no longer cut, and a value that cannot be converted gives an empty string like a missing field: `BinData`, arrays, documents, regex, `MinKey` (these failed the aggregation in 3.3.7) and `Timestamp` (before `Jan  1 00:00:01:2`).
+* **Breaking:** `Aggregate.compositeProjection` now converts every key with `$convert` to a string instead of using `$substr`. Numbers and missing fields behave as before (a missing field gives an empty string). Changed: `ObjectId` and `Boolean` values are converted instead of failing the aggregation, doubles keep their full precision (before `1.23457e+08`), strings over 99999 bytes are no longer cut, and only strings, numbers (`int`, `long`, `double`, `decimal`), `Boolean`, `ObjectId` and dates are converted. All other types give an empty string like a missing field, on every server version: `BinData`, arrays, documents, regex, `MinKey` (these failed the aggregation in 3.3.7) and `Timestamp` (before `Jan  1 00:00:01:2`).
 
 ### Deprecations
 

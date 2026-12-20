@@ -27,9 +27,9 @@ trait Aggregate extends Field with Filter with Sort {
           key =>
             Map[String, Any](
               "$cond" -> List(
-                Map("$eq" -> List(Map("$type" -> ("$" + key)), "binData")),
-                "",
-                Map[String, Any]("$convert" -> Map[String, Any]("input" -> ("$" + key), "to" -> "string", "onError" -> "", "onNull" -> ""))
+                Map("$in" -> List(Map("$type" -> ("$" + key)), List("string", "int", "long", "double", "decimal", "bool", "objectId", "date"))),
+                Map[String, Any]("$convert" -> Map[String, Any]("input" -> ("$" + key), "to" -> "string", "onError" -> "", "onNull" -> "")),
+                ""
               )
             )
         )
