@@ -37,6 +37,32 @@ class MongoDatabaseMetaDataPatternSuite extends BaseJdbcSuite {
 
   private def tables(tablePattern: String): List[String] = values(metaData.getTables(null, schema, tablePattern, null), "TABLE_NAME").sorted
 
+  test("a collection name with more than 10 underscores is found by its own name as pattern") {
+    val name = "tmp_a_b_c_d_e_f_g_h_i_j_k_l"
+    val dao  = TestDatabase.provider.dao(name)
+    dao.drop().result()
+    dao.insertOne(Document("fieldA" -> 1)).result()
+    try {
+      assertEquals(tables(name), List(name))
+      assertEquals(values(metaData.getColumns(null, schema, name, "fieldA"), "COLUMN_NAME"), List("fieldA"))
+    }
+    finally dao.drop().result()
+  }
+
+  test("a pattern without wildcard does not return a longer name") {
+    val dao = TestDatabase.provider.dao("metaend_abcd")
+    val own = TestDatabase.provider.dao("metaend_abc")
+    own.drop().result()
+    dao.drop().result()
+    own.insertOne(Document("a" -> 1)).result()
+    dao.insertOne(Document("a" -> 1)).result()
+    try assertEquals(tables("metaend_abc"), List("metaend_abc"))
+    finally {
+      own.drop().result()
+      dao.drop().result()
+    }
+  }
+
   test("getSearchStringEscape is the backslash") {
     assertEquals(metaData.getSearchStringEscape, "\\")
   }
