@@ -463,7 +463,14 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getBytes(columnLabel: String): Array[Byte] = {
     checkClosed()
-    val text = getString(columnLabel)
+    value(columnLabel) match {
+      case Some(binary: org.bson.BsonBinary) => binary.getData
+      case _                                 => bytesFromText(getString(columnLabel))
+    }
+  }
+
+  // byte arrays that 3.3.7 stored as a list of numbers
+  private def bytesFromText(text: String): Array[Byte] =
     if (text == null) {
       null
     }
@@ -477,7 +484,6 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
         )
         .map(_.trim.toByte)
     }
-  }
 
   override def getDate(columnLabel: String): Date = getDate(columnLabel, null.asInstanceOf[Calendar])
 
