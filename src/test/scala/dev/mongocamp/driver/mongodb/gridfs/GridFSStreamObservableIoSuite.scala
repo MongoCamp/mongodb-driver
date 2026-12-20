@@ -132,36 +132,35 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
 
   private def cancelWhileReadIsBlocked(configure: GridFSStreamObservable => Unit): Unit = {
     val readStarted = new CountDownLatch(1)
-    val release     = new CountDownLatch(1)
+    val closed      = new CountDownLatch(1)
     val readEnded   = new CountDownLatch(1)
-    // like most real streams, the read fails once the stream is closed
+    // like a socket or a pipe: the read blocks until the stream is closed and then fails
     val stream = new CountingStream(Array[Byte](1, 2, 3, 4)) {
       override def read(b: Array[Byte]): Int =
         try {
           readStarted.countDown()
-          release.await(10, TimeUnit.SECONDS)
+          closed.await(10, TimeUnit.SECONDS)
           if (closes.get() > 0) throw new IOException("Stream closed")
           super.read(b)
         }
         finally readEnded.countDown()
+
+      override def close(): Unit = {
+        super.close()
+        closed.countDown()
+      }
     }
     val observer   = new QueueObserver
     val observable = GridFSStreamObservable(stream, 4)
     configure(observable)
     observable.subscribe(observer)
-    try {
-      val requested = runInThread(observer.subscription.request(1))
-      awaitLatch(readStarted, "read did not start")
-      val cancelled = runInThread(observer.subscription.unsubscribe())
-      awaitLatch(cancelled, "unsubscribe blocked on the running read")
-      // the close never overlaps the read: it waits until the read has returned
-      assertEquals(stream.closes.get(), 0)
-    }
-    finally release.countDown()
-    awaitLatch(readEnded, "read did not end")
-    // the deferred close runs right after the read, on the I/O thread
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
-    while (stream.closes.get() == 0 && System.nanoTime() < deadline) Thread.sleep(10)
+    runInThread(observer.subscription.request(1))
+    awaitLatch(readStarted, "read did not start")
+    val cancelled = runInThread(observer.subscription.unsubscribe())
+    awaitLatch(cancelled, "unsubscribe blocked on the running read")
+    // the close releases the blocked read at once
+    awaitLatch(readEnded, "the close did not release the blocked read")
+    assertEquals(stream.closes.get(), 1, "stream is closed immediately by the cancel")
     val polled6 = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
     assertEquals(polled6, null, "onNext after cancel")
     assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
@@ -174,6 +173,25 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
 
   test("cancel while a read is blocked (direct executor): closed once, no onNext, no deadlock") {
     cancelWhileReadIsBlocked(o => o.executor = (r: Runnable) => r.run())
+  }
+
+  test("a read error closes the stream before onError is signalled") {
+    val closedAtError = new AtomicBoolean(false)
+    val stream = new CountingStream(Array[Byte](1, 2, 3, 4)) {
+      override def read(b: Array[Byte]): Int = throw new IOException("read failed")
+    }
+    val observer = new QueueObserver {
+      override def onError(t: Throwable): Unit = {
+        closedAtError.set(stream.closes.get() == 1)
+        super.onError(t)
+      }
+    }
+    GridFSStreamObservable(stream, 4).subscribe(observer)
+    observer.subscription.request(1)
+    val error = observer.errors.poll(timeoutSeconds, TimeUnit.SECONDS)
+    assert(error != null, "onError was not delivered")
+    assert(closedAtError.get(), "the stream was not closed when onError ran")
+    assertEquals(stream.closes.get(), 1)
   }
 
   test("100 requests of 1 from 4 threads deliver every chunk once, in order, never two onNext at once") {
