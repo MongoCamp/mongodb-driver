@@ -39,7 +39,7 @@ package object mongodb extends ObservableIncludes with DocumentIncludes with Cir
       val value = getValue(key)
       value match {
         case n: Number => n.longValue()
-        case s: String => s.toLong
+        case s: String => s.toLongOption.getOrElse(0L)
         case _         => 0
       }
     }
@@ -49,7 +49,7 @@ package object mongodb extends ObservableIncludes with DocumentIncludes with Cir
     def getDoubleValue(key: String): Double = {
       getValue(key) match {
         case n: Number => n.doubleValue()
-        case s: String => s.toDouble
+        case s: String => s.toDoubleOption.getOrElse(0.0)
         case _         => 0
       }
     }
