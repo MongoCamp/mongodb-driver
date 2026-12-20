@@ -417,6 +417,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   private def copyOf(value: org.bson.BsonValue): org.bson.BsonValue = value match {
     case d: org.bson.BsonDocument => d.clone()
     case a: org.bson.BsonArray    => a.clone()
+    case b: org.bson.BsonBinary   => new org.bson.BsonBinary(b.getType, b.getData.clone())
     case other                    => other
   }
 
@@ -444,9 +445,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       case s: String =>
         putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(s))
       case a: Array[Byte] =>
-        // the JSON of a byte array is a list of numbers (what getString returns), the value itself is stored as BSON binary
+        // the JSON of a byte array is a list of numbers (what getString of a result set returns for binary), the value itself is stored as a copy as BSON binary
         putParameter(parameterIndex, new JsonConverter().toJson(a))
-        structuredParameters.put(parameterIndex, new org.bson.BsonBinary(a))
+        structuredParameters.put(parameterIndex, new org.bson.BsonBinary(a.clone()))
       case c @ (_: Iterable[_] | _: java.util.Collection[_] | _: java.util.Map[_, _] | _: Array[_]) =>
         def rejected() = {
           // a rejected value must not leave the value of an earlier call bound
