@@ -34,6 +34,30 @@ import scala.util.control.NonFatal
   * before onError is signalled, as it is before onComplete.
   *
   * A plain class with identity `equals` and `hashCode` (no `copy` of the case class generated, no `unapply`); the companion `apply` creates instances.
+  *
+  * Subscription states (`wip` is the drain token count, `terminated` is set by CAS so the stream is closed exactly once):
+  * {{{
+  *  subscribe ── eager stream already claimed ──► REJECTED (onSubscribe, then onError; stream untouched)
+  *  subscribe ──► SUBSCRIBING (wip=1: token held, isPublishing+1, onSubscribe runs)
+  *     │  request(n) meanwhile: demand+=n (capped), wip++ (no drain yet)
+  *     │  onSubscribe throws NonFatal ──► logged, unsubscribe ──► CANCELLED
+  *     │  onSubscribe throws fatal ──► unsubscribe ──► CANCELLED, rethrown to the caller (no release)
+  *     ▼  release(): wip 1->0, or start a drain when requests arrived meanwhile
+  *  IDLE (wip=0) ── request(n>0): demand+=n / request(n<=0): pendingError ──► DRAINING
+  *  DRAINING (one task on the executor; further requests only raise wip)
+  *     ├─ pendingError ──► fail ──► FAILED
+  *     ├─ demand>0: read a chunk ──► onNext, demand-- ──► loop
+  *     │     read returns -1 ──► complete ──► COMPLETED
+  *     │     read fails NonFatal / InterruptedException ──► fail ──► FAILED
+  *     │     read fails fatal ──► fail (onError is signalled), then rethrown to the pool thread
+  *     │     onNext throws NonFatal / InterruptedException ──► fail ──► FAILED
+  *     │     onNext or onComplete throws fatal ──► terminate(close), rethrown to the pool thread (no onError)
+  *     └─ demand==0 and no missed requests ──► IDLE
+  *  any state ── unsubscribe() ──► CANCELLED: terminated; the stream is closed as a task on the executor
+  *                                 (inline when rejected), only if it was opened;
+  *                                 a blocked read fails with an IOException, which is swallowed
+  *  COMPLETED / FAILED / CANCELLED: terminal; terminate() closes the stream and decrements isPublishing once.
+  * }}}
   */
 class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
   require(bufferSize > 0, "bufferSize must be positive, was " + bufferSize)
