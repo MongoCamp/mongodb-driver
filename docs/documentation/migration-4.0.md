@@ -22,6 +22,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * A `FILTER` clause of a hand-built `BooleanQuery` is converted like `MUST`.
 * **Breaking:** wildcard terms with more than 10 `*` or longer than 1000 characters are rejected with `IllegalArgumentException`.
 * Anchored wildcard regexes end with `\z` instead of `$`, a value with a trailing line break no longer matches (`name:John*` is the regex `^John(.*?)\z`).
+* `MongoCampTokenizer` throws `IllegalArgumentException` for a `maxTokenLength` below 1 (it looped forever before). Long tokens are no longer split inside a surrogate pair (emoji).
 
 ### Filters
 
