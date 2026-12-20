@@ -185,7 +185,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   test("default bufferSize still compiles next to the lazy overload") {
     val observable = direct(GridFSStreamObservable(new ByteArrayInputStream(bytes(4))))
     assertEquals(observable.bufferSize, 1024 * 64)
-    assert(GridFSStreamObservable.tupled((new ByteArrayInputStream(bytes(4)), 8)).bufferSize == 8)
+    assertEquals(GridFSStreamObservable(new ByteArrayInputStream(bytes(4)), 8).bufferSize, 8)
   }
 
   test("lazy variant: every subscription opens a fresh stream") {
