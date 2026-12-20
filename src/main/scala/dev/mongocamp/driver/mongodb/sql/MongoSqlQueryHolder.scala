@@ -489,6 +489,7 @@ class MongoSqlQueryHolder {
   // the kind of a bound parameter for messages: documents and arrays are structured, NaN, Infinity and decimals are scalar values bound as BSON
   private def parameterKind(name: String): String = structuredParameters.get(name) match {
     case Some(_: org.bson.BsonDocument) | Some(_: org.bson.BsonArray) | None => "a document or array parameter"
+    case Some(_: org.bson.BsonBinary)                                        => "a byte array parameter"
     case _                                                                   => "a bound NaN, Infinity or decimal parameter"
   }
 
@@ -551,6 +552,8 @@ class MongoSqlQueryHolder {
         throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")
       case _ =>
         convertValue(expression) match {
+          // a decimal literal with a zero fractional part (`LIMIT 2.0`) is accepted like in 3.3.7
+          case d: java.lang.Double if d.doubleValue().isWhole && d.doubleValue() >= 0 && d.doubleValue() <= Int.MaxValue => Integer.valueOf(d.intValue())
           case n: java.lang.Number if !isIntegral(n) || n.longValue() < 0 || n.longValue() > Int.MaxValue =>
             throw new IllegalArgumentException(s"the value $n for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}")
           case other => other
@@ -2347,11 +2350,16 @@ object MongoSqlQueryHolder {
     max
   }
 
-  // SQL LIKE (at most 10 wildcards, a run of % counts once): consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
+  // SQL LIKE (at most 10 % wildcards, a run of % counts once, _ is a fixed-width . and does not count; no limit for `maxWildcards = None`): consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
   // `%a%a%a%b`, still backtrack polynomially in the server regex: limit % in untrusted input, see docs sql/index.md), _ matches one
   // char, everything else is literal. With an escape character, the escape followed by %, _ or the escape itself stands for that
   // literal character; any other use is rejected, or with `lenientEscape` (JDBC metadata patterns) the escape character is literal.
-  private[mongodb] def likeToRegex(pattern: String, escape: Option[Char] = None, lenientEscape: Boolean = false): String = {
+  private[mongodb] def likeToRegex(
+      pattern: String,
+      escape: Option[Char] = None,
+      lenientEscape: Boolean = false,
+      maxWildcards: Option[Int] = Some(MaxLikeWildcards)
+  ): String = {
     val builder            = new StringBuilder("^")
     var previousWasPercent = false
     var wildcards          = 0
@@ -2385,7 +2393,6 @@ object MongoSqlQueryHolder {
       }
       else if (c == '_') {
         previousWasPercent = false
-        wildcards += 1
         builder.append(".")
       }
       else {
@@ -2393,15 +2400,18 @@ object MongoSqlQueryHolder {
       }
       i += 1
     }
-    if (wildcards > MaxLikeWildcards) {
-      throw new IllegalArgumentException(s"a LIKE pattern may contain at most $MaxLikeWildcards wildcards")
+    maxWildcards.foreach {
+      max =>
+        if (wildcards > max) {
+          throw new IllegalArgumentException(s"a LIKE pattern may contain at most $max % wildcards")
+        }
     }
-    // a trailing % matches any rest: the regex is an anchored prefix (a case-sensitive index could use it), without a trailing .* and $
+    // a trailing % matches any rest: the regex is an anchored prefix (a case-sensitive index could use it), without a trailing .* and \\z
     if (previousWasPercent) {
       builder.setLength(builder.length - ".*".length)
       builder.toString
     }
-    else builder.append("$").toString
+    else builder.append("\\z").toString
   }
 
   private val MaxLikeWildcards = 10
