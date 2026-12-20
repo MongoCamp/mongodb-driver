@@ -1,7 +1,6 @@
 package dev.mongocamp.driver.mongodb.schema
 
 import dev.mongocamp.driver.mongodb._
-import dev.mongocamp.driver.mongodb.json.JsonConverter
 import org.bson.conversions.Bson
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.Document
@@ -45,7 +44,7 @@ class SchemaExplorer {
         PipelineStage("project", Map("data" -> Map("$concatArrays" -> List("$bS")))),
         PipelineStage("unwind", "$data"),
         PipelineStage("replaceRoot", Map("newRoot" -> "$data")),
-        PipelineStage("group", new JsonConverter().readJsonMapFromFile("schema/schema_stage11_group.json")),
+        PipelineStage("group", Map("_id" -> Map("n" -> "$_id.n", "t" -> "$_id.t"), "S" -> Map("$push" -> Map("c" -> "$c", "n" -> "$_id.n", "t" -> "$_id.t")))),
         PipelineStage("replaceRoot", Map("newRoot" -> Map("$mergeObjects" -> "$S"))),
         PipelineStage("sort", Map("t" -> 1)),
         PipelineStage("group", Map("T" -> Map("$push" -> "$$ROOT"), "_id" -> Map("n" -> "$n"), "c" -> Map("$sum" -> "$c"))),

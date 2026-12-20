@@ -50,7 +50,7 @@ class NativeImageConfigSuite extends munit.FunSuite {
   }
 
   test("resources are matched") {
-    assert(matchesAny("schema/schema_stage11_group.json"))
+    assert(matchesAny("schema/example.json"))
     assert(matchesAny("reference.conf"))
     List("schema", "data", "lambda").foreach(name => assert(!matchesAny(name), s"$name must not match"))
   }
