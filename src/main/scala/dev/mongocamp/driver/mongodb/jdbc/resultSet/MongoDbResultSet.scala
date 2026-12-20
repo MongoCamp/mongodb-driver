@@ -365,7 +365,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   override def getBigDecimal(columnLabel: String, scale: Int): java.math.BigDecimal = {
     checkClosed()
     val value = getBigDecimal(columnLabel)
-    if (value == null) null else value.setScale(scale)
+    if (value == null) null else value.setScale(scale, java.math.RoundingMode.HALF_UP)
   }
 
   private def anyToLong(value: Any): Long = {
@@ -844,7 +844,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     else collectionDao.collection
   private def clientWait: Duration =
     if (queryTimeOut <= 0) Duration.Inf
-    else Duration(queryTimeOut.toLong + (if (serverTimeout) 5 else 0), TimeUnit.SECONDS)
+    else Duration(queryTimeOut.toLong, TimeUnit.SECONDS) + (if (serverTimeout) MongoPreparedStatement.ClientWaitGrace else Duration.Zero)
   private def idFilter(row: Document): Bson =
     Filters.equal("_id", row.get("_id").getOrElse(throw new SQLException("No _id field in current row")))
   private def timed[T](block: => T): T =
