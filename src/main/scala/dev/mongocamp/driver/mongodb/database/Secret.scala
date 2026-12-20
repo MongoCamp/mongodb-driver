@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.database
 
-/** Wraps a clear text secret (for example a password) so it does not show up in `toString`, logs or reflective conversions. */
+/** Wraps a clear text secret (for example a password) so it does not show up in `toString`, logs or reflective conversions. Java serialization contains the clear text. */
+@SerialVersionUID(1L)
 final class Secret(private val clearText: String) extends Serializable {
 
   /** The clear text. */
