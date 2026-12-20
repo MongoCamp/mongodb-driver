@@ -1945,23 +1945,39 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(match1.getArray("$or").get(1).asDocument().getArray("$and").size(), 2, match1.toJson)
   }
 
-  test("M3: 20000 OR terms or nested parentheses never end in a StackOverflowError") {
-    val deepOr    = (1 to 20000).map(i => s"n = $i").mkString(" OR ")
+  test("M3: 20000 OR terms never end in a StackOverflowError") {
+    val deepOr = (1 to 20000).map(i => s"n = $i").mkString(" OR ")
+    val outcome =
+      try {
+        MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE $deepOr")
+        "ok"
+      }
+      catch {
+        case _: StackOverflowError => "StackOverflowError"
+        case _: Exception          => "ok"
+      }
+    assertNotEquals(outcome, "StackOverflowError")
+  }
+
+  test("M3: 20000 nested parentheses are rejected with an SQLException") {
     val deepParen = "(" * 20000 + "n = 1" + ")" * 20000
-    List(deepOr, deepParen).foreach {
-      where =>
-        val outcome =
-          try {
-            MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE $where")
-            "ok"
-          }
-          catch {
-            case _: StackOverflowError => "StackOverflowError"
-            case _: IllegalArgumentException => "ok"
-            case _: Exception          => "ok"
-          }
-        assertNotEquals(outcome, "StackOverflowError")
-    }
+    val e         = intercept[java.sql.SQLException](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE $deepParen"))
+    assert(e.getMessage.contains("nested too deep"), e.getMessage)
+  }
+
+  test("M3: 200 nested parentheses still parse, 201 are rejected") {
+    def sqlWith(depth: Int) = s"SELECT * FROM $chainCollection WHERE " + "(" * depth + "n = 1" + ")" * depth
+    MongoSqlQueryHolder(sqlWith(200))
+    intercept[java.sql.SQLException](MongoSqlQueryHolder(sqlWith(201)))
+  }
+
+  test("M3: parentheses in literals, quoted identifiers and comments do not count") {
+    val quoted = "(" * 1000
+    MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE name = '$quoted'")
+    MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE name = 'it''s $quoted'")
+    MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE name = 'x' -- $quoted\n")
+    MongoSqlQueryHolder(s"SELECT * FROM $chainCollection /* $quoted */ WHERE name = 'x'")
+    MongoSqlQueryHolder(s"""SELECT * FROM $chainCollection WHERE "a$quoted" = 'x'""")
   }
 
 }
