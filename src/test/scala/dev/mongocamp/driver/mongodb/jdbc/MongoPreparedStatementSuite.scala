@@ -2057,6 +2057,25 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     set.add(s2)
     assertEquals(set.size(), 2)
   }
+
+  test("prepared statements with bound parameters bypass the parse cache") {
+    val sql = "SELECT * FROM prepared_cache_bypass WHERE name = ?"
+    dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.withParseCache(256) {
+      val before = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.parseCacheEstimatedSize
+      Seq("secret-token-4711", "secret-token-4712", "secret-token-4713").foreach {
+        value =>
+          val st = connection.prepareStatement(sql)
+          st.setString(1, value)
+          st.executeQuery().close()
+          st.close()
+      }
+      val after = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.parseCacheEstimatedSize
+      assert(after - before < 3L, s"cache grew from $before to $after")
+      // test-only accessor needed: MongoSqlQueryHolder.parseCacheKeys: Set[String] (keys of the current cache)
+      val keys = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.parseCacheKeys
+      assert(!keys.exists(_.contains("secret-token")), s"bound value found in cache keys: ${keys.filter(_.contains("secret-token"))}")
+    }
+  }
 }
 
 case class ParamHolder(m: Map[String, Any])
