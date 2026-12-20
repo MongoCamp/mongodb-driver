@@ -117,7 +117,19 @@ class MongoSqlQueryHolder {
   private[mongodb] def this(statement: net.sf.jsqlparser.statement.Statement, parameters: Map[String, org.bson.BsonValue]) = {
     this()
     this.structuredParameters = parameters
+    convertStatementGuarded(statement)
+    ""
+  }
 
+  // a statement that is nested too deep for the stack is an invalid statement like one that cannot be parsed
+  private def convertStatementGuarded(statement: net.sf.jsqlparser.statement.Statement): Unit = {
+    try convertStatement(statement)
+    catch {
+      case e: StackOverflowError => throw new SQLException("The given SQL is nested too deep.", e)
+    }
+  }
+
+  private def convertStatement(statement: net.sf.jsqlparser.statement.Statement): Unit = {
     if (classOf[Select].isAssignableFrom(statement.getClass)) {
       val select = statement.asInstanceOf[Select]
       convertSelectStatement(select)
@@ -190,7 +202,6 @@ class MongoSqlQueryHolder {
     else {
       throw new SqlCommandNotSupportedException(s"not supported sql command type <${statement.getClass.getSimpleName}>")
     }
-    ""
   }
 
   def this(statement: net.sf.jsqlparser.statement.Statement) = {
@@ -621,7 +632,48 @@ class MongoSqlQueryHolder {
     case _                             => false
   }
 
+  // the nesting depth of the WHERE conditions (NOT and parentheses count, a chain of the same operator is flat)
+  private var whereDepth: Int = 0
+
   private def parseWhere(
+    ex: Expression,
+    queryMap: mutable.Map[String, Any],
+    statementToIgnore: List[Expression],
+    rawPath: Expression => String = _.toString
+  ): Unit = {
+    whereDepth += 1
+    try {
+      if (whereDepth > MongoSqlQueryHolder.MaxWhereDepth) {
+        throw new IllegalArgumentException(s"The WHERE condition is nested deeper than ${MongoSqlQueryHolder.MaxWhereDepth} levels")
+      }
+      parseWhereNode(ex, queryMap, statementToIgnore, rawPath)
+    }
+    finally whereDepth -= 1
+  }
+
+  // the operands of a chain of the same operator in the order of the SQL, found iteratively (no recursion per term)
+  private def flattenChain(ex: Expression, isSameOperator: Expression => Boolean, statementToIgnore: List[Expression]): List[Expression] = {
+    val operands = ArrayBuffer[Expression]()
+    val pending  = mutable.Stack[Expression](ex)
+    while (pending.nonEmpty) {
+      val current = pending.pop()
+      if (isSameOperator(current) && !statementToIgnore.exists(_ eq current)) {
+        val binary = current.asInstanceOf[net.sf.jsqlparser.expression.BinaryExpression]
+        pending.push(binary.getRightExpression)
+        pending.push(binary.getLeftExpression)
+      }
+      else operands += current
+    }
+    operands.toList
+  }
+
+  private def parseOperand(operand: Expression, statementToIgnore: List[Expression], path: Expression => String): mutable.Map[String, Any] = {
+    val result = mutable.Map[String, Any]()
+    parseWhere(operand, result, statementToIgnore, path)
+    result
+  }
+
+  private def parseWhereNode(
     ex: Expression,
     queryMap: mutable.Map[String, Any],
     statementToIgnore: List[Expression],
@@ -685,11 +737,7 @@ class MongoSqlQueryHolder {
         case e: MinorThanEquals =>
           queryMap.put(path(e.getLeftExpression), Map("$lte" -> convertFilterValue(e.getRightExpression)))
         case e: OrExpression =>
-          val left  = mutable.Map[String, Any]()
-          val right = mutable.Map[String, Any]()
-          parseWhere(e.getLeftExpression, left, statementToIgnore, path)
-          parseWhere(e.getRightExpression, right, statementToIgnore, path)
-          queryMap.put("$or", List(left, right))
+          queryMap.put("$or", flattenChain(e, _.isInstanceOf[OrExpression], statementToIgnore).map(parseOperand(_, statementToIgnore, path)))
         case e: NotExpression =>
           val right = mutable.Map[String, Any]()
           parseWhere(e.getExpression, right, statementToIgnore, path)
@@ -703,11 +751,7 @@ class MongoSqlQueryHolder {
               queryMap.put("$nor", List(right))
           }
         case e: AndExpression =>
-          val left  = mutable.Map[String, Any]()
-          val right = mutable.Map[String, Any]()
-          parseWhere(e.getLeftExpression, left, statementToIgnore, path)
-          parseWhere(e.getRightExpression, right, statementToIgnore, path)
-          queryMap.put("$and", List(left, right))
+          queryMap.put("$and", flattenChain(e, _.isInstanceOf[AndExpression], statementToIgnore).map(parseOperand(_, statementToIgnore, path)))
         case e: ParenthesedExpressionList[Expression] =>
           e.asScala.foreach(
             ex => parseWhere(ex, queryMap, statementToIgnore, path)
@@ -2250,6 +2294,9 @@ class MongoSqlQueryHolder {
 
 object MongoSqlQueryHolder {
 
+  /** The maximum nesting depth of a WHERE condition (a chain of AND or OR terms is flat and counts as one level). */
+  val MaxWhereDepth: Int = 100
+
   // SQL LIKE: consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
   // `%a%a%a%b`, still backtrack polynomially in the server regex: limit % in untrusted input, see docs sql/index.md), _ matches one
   // char, everything else is literal. With an escape character, the escape followed by %, _ or the escape itself stands for that
@@ -2385,6 +2432,8 @@ object MongoSqlQueryHolder {
         throw new SQLException("The given SQL is not parsable.", e)
       case e: net.sf.jsqlparser.parser.TokenMgrException =>
         throw new SQLException(s"The given SQL is not parsable: ${e.getMessage}", e)
+      case e: StackOverflowError =>
+        throw new SQLException("The given SQL is nested too deep.", e)
     }
   }
 
