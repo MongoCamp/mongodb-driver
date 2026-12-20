@@ -30,7 +30,16 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
     }
   }
 
-  server.bind(serverConfig.host, serverConfig.port)
+  try server.bind(serverConfig.host, serverConfig.port)
+  catch {
+    case e: Throwable =>
+      // the backend (and a temporary store file) must not outlive a server that never started
+      try shutdown()
+      catch {
+        case suppressed: Throwable => e.addSuppressed(suppressed)
+      }
+      throw e
+  }
 
   def name: String = serverConfig.serverName
 
