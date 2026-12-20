@@ -4,7 +4,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import io.circe.HCursor
-import scala.collection.mutable
+import scala.jdk.CollectionConverters._
 
 case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syncOperations: List[MongoSyncOperation] = List()) {
 
@@ -23,14 +23,16 @@ case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syn
 
   // todo: check if this is correct
 //  private val registry     = fromProviders(classOf[MongoSyncResult])
-  private val operationMap = new mutable.HashMap[String, MongoSyncOperation]()
+  private val operationMap = new java.util.concurrent.ConcurrentHashMap[String, MongoSyncOperation]().asScala
 
   val source: DatabaseProvider = DatabaseProvider(sourceConfig)
   val target: DatabaseProvider = DatabaseProvider(targetConfig)
 
   object MongoSyncResultDAO extends MongoDAO[MongoSyncResult](source, MongoSyncOperation.SyncLogTableName)
 
-  var terminated = false
+  private val terminatedFlag = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  def terminated: Boolean = terminatedFlag.get()
 
   syncOperations.foreach(
     operation => addOperation(operation)
@@ -64,7 +66,7 @@ case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syn
   def terminate(): Unit = {
     source.closeClient()
     target.closeClient()
-    terminated = true
+    terminatedFlag.set(true)
   }
 
 }
