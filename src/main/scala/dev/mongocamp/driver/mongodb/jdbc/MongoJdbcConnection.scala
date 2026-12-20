@@ -97,7 +97,7 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     if (!isClosed) {
       super.close()
       cancelStreams()
-      databaseProvider.closeClient()
+      databaseProvider.closeForever()
     }
   }
 
