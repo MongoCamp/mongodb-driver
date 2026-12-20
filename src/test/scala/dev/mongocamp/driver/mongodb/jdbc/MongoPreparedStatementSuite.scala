@@ -2122,8 +2122,17 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.close()
   }
 
+  test("LIMIT 0 returns no rows, also as a literal and as the decimal -0") {
+    val literal = connection.createStatement().executeQuery("SELECT * FROM people LIMIT 0")
+    assert(!literal.next())
+    val st = connection.prepareStatement("SELECT * FROM people LIMIT ?")
+    st.setBigDecimal(1, new java.math.BigDecimal("-0"))
+    assert(!st.executeQuery().next())
+    st.close()
+  }
+
   test("LIMIT with a decimal that is no integer or out of range is an SQLException with a fitting message") {
-    List("2.5", "-1", "-0", "3000000000").foreach {
+    List("2.5", "-1", "3000000000").foreach {
       value =>
         val st = connection.prepareStatement("SELECT * FROM people LIMIT ?")
         st.setBigDecimal(1, new java.math.BigDecimal(value))
