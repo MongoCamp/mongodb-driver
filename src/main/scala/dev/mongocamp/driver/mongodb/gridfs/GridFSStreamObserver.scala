@@ -59,7 +59,9 @@ import scala.util.control.NonFatal
   *    └── onError(e) / onNext(null) / cancel() / overflow / request fails /     TERMINATED
   *        write fails / copy fails / executor rejects ─────────────────────► (terminated=true,
   *        (all but onError also unsubscribe; a running write is never          resultLength=-1,
-  *         interrupted)                                                        failure=e)
+  *         interrupted)                                                        completed=true,
+  *                                                                              failure=e)
+  *   (a cancel() during COMPLETING while the close is still pending also ends here: done fails)
   *
   *   TERMINATED, inFlight>0:  wait; the write that ends calls end() or terminate(writerDone=true)
   *   TERMINATED, inFlight==0: settle(): settled=true, close the stream once on the I/O pool,
