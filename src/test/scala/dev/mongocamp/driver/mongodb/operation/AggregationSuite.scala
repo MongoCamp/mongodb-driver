@@ -7,10 +7,15 @@ import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import dev.mongocamp.driver.mongodb.Aggregate._
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.model.Aggregates.filter
+import org.mongodb.scala.model.Aggregates.addFields
 import org.mongodb.scala.model.Aggregates.group
+import org.mongodb.scala.model.Aggregates.project
 import org.mongodb.scala.model.Aggregates.sort
 import org.mongodb.scala.model.Filters.and
 import org.mongodb.scala.model.Filters.equal
+import org.mongodb.scala.model.Field
+import org.bson.BsonBinary
+import org.bson.BsonTimestamp
 
 class AggregationSuite extends BasePersonSuite {
 
@@ -50,6 +55,29 @@ class AggregationSuite extends BasePersonSuite {
 
     assertEquals(list.head("age"), 20)
     assertEquals(list.head("balance"), 8333.0)
+  }
+
+  test("compositeProjection of string, number and missing field") {
+    val person = PersonDAO.find().resultList().head
+
+    val aggregated = PersonDAO.Raw.findAggregated(List(filter(equal("id", person.id)), project(compositeProjection("c", List("name", "age", "doesNotExist"))))).resultList()
+
+    assertEquals(aggregated.size, 1)
+    assertEquals(aggregated.head("c").asInstanceOf[org.bson.BsonString].getValue, person.name + person.age.toString)
+  }
+
+  test("compositeProjection converts object id and boolean and gives an empty string for unconvertible values") {
+    val person = PersonDAO.find().resultList().head
+
+    val pipeline = List(
+      filter(equal("id", person.id)),
+      addFields(Field("flag", true), Field("ts", new BsonTimestamp(1, 2)), Field("bin", new BsonBinary(Array[Byte](1, 2, 3)))),
+      project(compositeProjection("c", List("name", "_id", "flag", "ts", "bin", "doesNotExist")))
+    )
+    val aggregated = PersonDAO.Raw.findAggregated(pipeline).resultList()
+
+    assertEquals(aggregated.size, 1)
+    assertEquals(aggregated.head("c").asInstanceOf[org.bson.BsonString].getValue, person.name + person._id.toHexString + "true")
   }
 
 }
