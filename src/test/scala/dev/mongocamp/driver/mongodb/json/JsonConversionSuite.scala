@@ -75,4 +75,11 @@ class JsonConversionSuite extends munit.FunSuite {
       HelloWorld4("hello", List(Option("world"), None))
     )
   }
+
+  test("decode error message is logged readable") {
+    val error   = jsonConverter.toObjectRaw[Map[String, Int]]("{").swap.toOption.get
+    val message = jsonConverter.decodeErrorMessage(error)
+    assert(!message.contains("LeftProjection"), message)
+    assert(message.contains(error.getMessage), message)
+  }
 }
