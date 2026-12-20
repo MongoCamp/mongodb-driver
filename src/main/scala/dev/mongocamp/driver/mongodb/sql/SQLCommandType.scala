@@ -1,7 +1,5 @@
 package dev.mongocamp.driver.mongodb.sql
 
-import net.sf.jsqlparser.statement.create.index.CreateIndex
-
 object SQLCommandType extends Enumeration {
 
   type SQLCommandType = Value
