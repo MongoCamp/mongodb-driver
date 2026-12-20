@@ -89,6 +89,9 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     cachedClient.getOrElse {
       synchronized {
         cachedClient.getOrElse {
+          if (closedForever) {
+            throw new IllegalStateException("The provider was closed, it does not create a new client")
+          }
           cachedDatabaseMap.clear()
           clearDaoCache()
           clientGenerationCounter += 1
@@ -101,6 +104,14 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   }
 
   def isClosed: Boolean = cachedClient.isEmpty
+
+  // set by the close of a JDBC connection: a statement that races with the close must not create a client that nobody closes
+  @volatile private var closedForever = false
+
+  private[mongodb] def closeForever(): Unit = synchronized {
+    closedForever = true
+    closeClient()
+  }
 
   def closeClient(): Unit = synchronized {
     cachedClient.foreach(_.close())
