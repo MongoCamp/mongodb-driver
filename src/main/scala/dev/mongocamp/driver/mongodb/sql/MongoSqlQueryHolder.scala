@@ -426,7 +426,7 @@ class MongoSqlQueryHolder {
         // a quoted value stays text, only a bare word is converted to a number or boolean
         if (name != raw) name else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
       case e: SignedExpression =>
-        val inner = convertValue(e.getExpression)
+        val inner = convertValue(unwrapSingle(e.getExpression))
         e.getSign match {
           case '+' => inner
           case '-' => negate(inner)
@@ -1476,7 +1476,7 @@ class MongoSqlQueryHolder {
       // an array or document is JSON text, a binary field an error of the server (the update is not atomic), a missing or null field is null
       ExpressionPiece(textOf("$" + columnPath))
     case e: SignedExpression =>
-      numberText(e.getExpression) match {
+      numberText(unwrapSingle(e.getExpression)) match {
         case Some(text) if e.getSign == '-' => TextPiece(Some("-" + text))
         case Some(text) if e.getSign == '+' => TextPiece(Some(text))
         case _                              => concatReject("a sign in CONCAT or || is only supported for number literals")
@@ -1794,7 +1794,7 @@ class MongoSqlQueryHolder {
     def negativeLiteral(e: Expression): Boolean = e match {
       case p: ParenthesedExpressionList[?] if p.size == 1 => negativeLiteral(p.get(0).asInstanceOf[Expression])
       case s: SignedExpression =>
-        s.getSign == '-' && (s.getExpression match {
+        s.getSign == '-' && (unwrapSingle(s.getExpression) match {
           case l: net.sf.jsqlparser.expression.LongValue   => l.getValue > 0
           case d: net.sf.jsqlparser.expression.DoubleValue => d.getValue > 0
           case _                                           => false
@@ -1905,7 +1905,7 @@ class MongoSqlQueryHolder {
       case b: Modulo         => arithmetic("$mod", b.getLeftExpression, b.getRightExpression)
       case s: SignedExpression =>
         if (s.getSign != '-' && s.getSign != '+') selectReject(s"the sign ${s.getSign} is not supported in the select list")
-        (s.getSign, s.getExpression) match {
+        (s.getSign, unwrapSingle(s.getExpression)) match {
           case ('-', l: net.sf.jsqlparser.expression.LongValue)   => Calc(integer(-l.getValue), CalcNumber, nullable = false)
           case ('-', d: net.sf.jsqlparser.expression.DoubleValue) => Calc(-d.getValue, CalcNumber, nullable = false)
           case ('-', other) =>
