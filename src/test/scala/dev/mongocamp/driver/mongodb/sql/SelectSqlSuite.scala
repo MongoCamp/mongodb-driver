@@ -87,11 +87,11 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("likeToRegex collapses percent runs, maps underscore and escapes the rest") {
     assertEquals(MongoSqlQueryHolder.likeToRegex("a%%_.b"), "^a.*.\\.b$")
-    assertEquals(MongoSqlQueryHolder.likeToRegex("O'Neil%"), "^O'Neil.*$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("O'Neil%"), "^O'Neil")
   }
 
   test("likeToRegex honours the escape character") {
-    assertEquals(MongoSqlQueryHolder.likeToRegex("a!%b!_c!!d%", Some('!')), "^a%b_c!d.*$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a!%b!_c!!d%", Some('!')), "^a%b_c!d")
     assertEquals(MongoSqlQueryHolder.likeToRegex("a!!.b", Some('!')), "^a!\\.b$")
     intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("!a", Some('!')))
     intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a!", Some('!')))
@@ -1978,6 +1978,40 @@ class SelectSqlSuite extends BasePersonSuite {
     MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE name = 'x' -- $quoted\n")
     MongoSqlQueryHolder(s"SELECT * FROM $chainCollection /* $quoted */ WHERE name = 'x'")
     MongoSqlQueryHolder(s"""SELECT * FROM $chainCollection WHERE "a$quoted" = 'x'""")
+  }
+
+  test("likeToRegex builds an anchored prefix regex without a trailing wildcard for a prefix pattern") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("abc%"), "^abc")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("abc%%"), "^abc")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a.c%"), "^a\\.c")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("%"), "^")
+  }
+
+  test("likeToRegex keeps the end anchor for patterns that do not end with a percent") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("%abc"), "^.*abc$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("abc"), "^abc$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%c"), "^a.*c$")
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%c%"), "^a.*c")
+  }
+
+  test("LIKE with a prefix, suffix and infix pattern keeps its results") {
+    def names(sql: String): Set[String] =
+      MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().map(_.getString("name")).toSet
+    val prefix = names("select name from people where name like 'Mar%'")
+    assert(prefix.nonEmpty)
+    assert(prefix.forall(_.toLowerCase.startsWith("mar")), prefix.toString)
+    val suffix = names("select name from people where name like '%son'")
+    assert(suffix.forall(_.toLowerCase.endsWith("son")), suffix.toString)
+    val infix = names("select name from people where name like '%ar%'")
+    assert(infix.forall(_.toLowerCase.contains("ar")), infix.toString)
+    assertEquals(names("select name from people where name like 'MAR%'"), prefix)
+  }
+
+  test("likeToRegex rejects a pattern with more than 10 wildcards") {
+    assertEquals(MongoSqlQueryHolder.likeToRegex("a%b%c%d%e%f%g%h%i%j%k").isEmpty, false)
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("a%b%c%d%e%f%g%h%i%j%k%l"))
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("%a" * 11))
+    intercept[IllegalArgumentException](MongoSqlQueryHolder.likeToRegex("_" * 11))
   }
 
 }

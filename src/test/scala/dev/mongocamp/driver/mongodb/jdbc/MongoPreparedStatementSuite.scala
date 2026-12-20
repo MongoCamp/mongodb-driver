@@ -2276,6 +2276,13 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(rs.getBytes(1).toList, List[Byte](1, 2, 3))
   }
 
+  test("a LIKE pattern with more than 10 wildcards is rejected with a SQLException") {
+    val st = connection.prepareStatement("SELECT * FROM people WHERE name LIKE ?")
+    st.setString(1, "%a" * 11)
+    intercept[SQLException](st.executeQuery())
+    intercept[SQLException](connection.createStatement().executeQuery("SELECT * FROM people WHERE name LIKE '" + "%a" * 11 + "'"))
+  }
+
 }
 
 case class ParamHolder(m: Map[String, Any])
