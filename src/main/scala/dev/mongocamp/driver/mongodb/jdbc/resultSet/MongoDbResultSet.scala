@@ -284,6 +284,9 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     value(columnLabel) match {
       case Some(v: BsonString)   => v.getValue
       case Some(v: BsonObjectId) => v.getValue.toHexString
+      // generic binary is a list of numbers like in 3.3.7 (UUID subtypes are read as the UUID string)
+      case Some(v: org.bson.BsonBinary) if v.getType != org.bson.BsonBinarySubType.UUID_STANDARD.getValue && v.getType != org.bson.BsonBinarySubType.UUID_LEGACY.getValue =>
+        new dev.mongocamp.driver.mongodb.json.JsonConverter().toJson(v.getData)
       case Some(v)               => Option(BsonConverter.fromBson(v)).map(_.toString).orNull
       case None                  => null
     }
@@ -292,7 +295,10 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   // the single row lookup of every label getter: records whether the value is SQL NULL (missing or null) for wasNull()
   // and checks that the column exists only when the row has no value for it
   private def value(columnLabel: String): Option[BsonValue] = {
-    val result = row.get(columnLabel)
+    // a dotted label whose first segment is a field of the row is a path into the row (a real path is not a typo)
+    val result = row.get(columnLabel).orElse(
+      if (columnLabel.indexOf('.') > 0 && row.contains(columnLabel.substring(0, columnLabel.indexOf('.')))) NestedPath.resolve(row, columnLabel.split('.')) else None
+    )
     if (result.isEmpty && !selectsAllColumns && metaData.getColumnIndex(columnLabel) <= 0) {
       throw new SQLException("Column not found: " + columnLabel)
     }
@@ -471,7 +477,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   override def getBytes(columnLabel: String): Array[Byte] = {
     checkClosed()
     value(columnLabel) match {
-      case Some(binary: org.bson.BsonBinary) => binary.getData
+      case Some(binary: org.bson.BsonBinary) => binary.getData.clone()
       case _                                 => bytesFromText(getString(columnLabel))
     }
   }

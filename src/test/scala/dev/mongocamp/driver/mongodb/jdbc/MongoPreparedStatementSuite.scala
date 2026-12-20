@@ -2276,6 +2276,91 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(rs.getBytes(1).toList, List[Byte](1, 2, 3))
   }
 
+  private def insertBinaryRows(rows: (String, Array[Byte])*): Unit = {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    rows.foreach {
+      case (name, bytes) =>
+        st.setString(1, name)
+        st.setBytes(2, bytes)
+        st.executeUpdate()
+    }
+  }
+
+  private def namesWhere(sql: String)(bind: java.sql.PreparedStatement => Unit): List[String] = {
+    val st = connection.prepareStatement(sql)
+    bind(st)
+    val rs = st.executeQuery()
+    val b  = List.newBuilder[String]
+    while (rs.next()) b += rs.getString("name")
+    b.result().sorted
+  }
+
+  test("getString of binary is the number list, getObject and getBytes return the bytes") {
+    insertBinaryRows("n1" -> Array[Byte](1, 2, 3))
+    val rs = connection.createStatement().executeQuery("SELECT data FROM prepared_document_param")
+    assert(rs.next())
+    assertEquals(rs.getString("data"), "[1,2,3]")
+    assertEquals(rs.getObject("data").asInstanceOf[Array[Byte]].toList, List[Byte](1, 2, 3))
+    assertEquals(rs.getBytes("data").toList, List[Byte](1, 2, 3))
+  }
+
+  test("a reused byte buffer keeps the value of every batch entry") {
+    cleanDocumentParam()
+    val st  = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    val buf = new Array[Byte](3)
+    java.util.Arrays.fill(buf, 1.toByte)
+    st.setString(1, "a")
+    st.setBytes(2, buf)
+    st.addBatch()
+    java.util.Arrays.fill(buf, 2.toByte)
+    st.setString(1, "b")
+    st.setBytes(2, buf)
+    st.addBatch()
+    st.executeBatch()
+    val stored = provider.dao(documentParamCollection).find().resultList().map(d => d.getString("name") -> d.toBsonDocument.getBinary("data").getData.toList).toMap
+    assertEquals(stored, Map("a" -> List[Byte](1, 1, 1), "b" -> List[Byte](2, 2, 2)))
+  }
+
+  test("a changed byte buffer after setBytes does not change the bound value") {
+    cleanDocumentParam()
+    val st  = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    val buf = Array[Byte](1, 2, 3)
+    st.setString(1, "a")
+    st.setBytes(2, buf)
+    buf(0) = 9
+    st.executeUpdate()
+    assertEquals(storedData(), new org.bson.BsonBinary(Array[Byte](1, 2, 3)))
+  }
+
+  test("byte array parameters in WHERE =, IN and UPDATE SET round-trip") {
+    insertBinaryRows("n1" -> Array[Byte](1, 2, 3), "n2" -> Array[Byte](4, 5))
+    assertEquals(namesWhere("SELECT name FROM prepared_document_param WHERE data = ?")(_.setBytes(1, Array[Byte](1, 2, 3))), List("n1"))
+    assertEquals(
+      namesWhere("SELECT name FROM prepared_document_param WHERE data IN (?, ?)") {
+        st =>
+          st.setBytes(1, Array[Byte](1, 2, 3))
+          st.setBytes(2, Array[Byte](4, 5))
+      },
+      List("n1", "n2")
+    )
+    val update = connection.prepareStatement("UPDATE prepared_document_param SET data = ? WHERE name = 'n1'")
+    update.setBytes(1, Array[Byte](9, 9))
+    assertEquals(update.executeUpdate(), 1)
+    assertEquals(namesWhere("SELECT name FROM prepared_document_param WHERE data = ?")(_.setBytes(1, Array[Byte](9, 9))), List("n1"))
+  }
+
+  test("a byte array parameter in ORDER BY and the select list is named in the message") {
+    insertBinaryRows("n1" -> Array[Byte](1, 2, 3))
+    List("SELECT * FROM prepared_document_param ORDER BY ?", "SELECT ? FROM prepared_document_param").foreach {
+      sql =>
+        val st = connection.prepareStatement(sql)
+        st.setBytes(1, Array[Byte](1, 2, 3))
+        val e = intercept[SQLException](st.executeQuery())
+        assert(e.getMessage.contains("a byte array parameter"), e.getMessage)
+    }
+  }
+
   test("a statement obtained before the close of its connection throws and does not open a new client") {
     val own = java.sql.DriverManager.getConnection(dev.mongocamp.driver.mongodb.test.TestServer.jdbcUrl, new java.util.Properties())
     val st  = own.prepareStatement("SELECT * FROM people")
