@@ -171,10 +171,16 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * The native image config now names the existing classes only, includes the `schema/*.json` resources and the `.xml`, `.properties`, `.conf` and native library files by their real suffix, and enables only the `https` URL protocol (3.3.7 also enabled `http`). Native image builds that load `http` URLs must add `--enable-url-protocols=http` themselves.
 
+### Aggregation projections
+
+* `Aggregate.compositeProjection` now converts every key with `$convert` to a string instead of using `$substr`. Numbers and missing fields behave as before (a missing field gives an empty string). Changed: `ObjectId` and `Boolean` values are converted instead of failing the aggregation, doubles keep their full precision (before `1.23457e+08`), strings over 99999 bytes are no longer cut, and a value that cannot be converted gives an empty string like a missing field: `BinData`, arrays, documents, regex, `MinKey` (these failed the aggregation in 3.3.7) and `Timestamp` (before `Jan  1 00:00:01:2`).
+
 ### Deprecations
 
 * `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 4.0.0 and will be removed in a later version. It still works.
 * `FileUtils.resolveResourcePath` is deprecated since 4.0.0 (unused by the library, and it returns a file system the caller must not close).
+* The implicit conversions `observableToResult`, `findObservableToResultList`, `findObservableToResultOption` and `gridFSFindObservableToFiles` in `MongoImplicits` are deprecated since 4.0.0: they block the calling thread. Call `result()`, `resultList()` or `resultOption()` explicitly. The `gridFSFileTo*` conversions stay.
+* `ZeroDividendStrategy.OutcomeDivisor` is deprecated since 4.0.0, use `OutcomeDividend` (it always returned the dividend; both values behave the same).
 
 ## Performance
 
