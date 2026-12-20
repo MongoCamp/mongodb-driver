@@ -289,6 +289,8 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     catch {
       case e: Exception =>
         throw new IllegalArgumentException(s"Cannot parse line $lineNumber of $source, nothing was imported: ${e.getMessage}", e)
+      case e: StackOverflowError =>
+        throw new IllegalArgumentException(s"Cannot parse line $lineNumber of $source, nothing was imported: the document is nested too deeply", e)
     }
   }
 
