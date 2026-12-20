@@ -2276,6 +2276,17 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(rs.getBytes(1).toList, List[Byte](1, 2, 3))
   }
 
+  test("a statement obtained before the close of its connection throws and does not open a new client") {
+    val own = java.sql.DriverManager.getConnection(dev.mongocamp.driver.mongodb.test.TestServer.jdbcUrl, new java.util.Properties())
+    val st  = own.prepareStatement("SELECT * FROM people")
+    val ownProvider = own.asInstanceOf[MongoJdbcConnection].getDatabaseProvider
+    own.close()
+    val generation = ownProvider.clientGeneration
+    intercept[SQLException](st.executeQuery())
+    intercept[SQLException](st.execute())
+    assertEquals(ownProvider.clientGeneration, generation)
+  }
+
   test("a LIKE pattern with more than 10 wildcards is rejected with a SQLException") {
     val st = connection.prepareStatement("SELECT * FROM people WHERE name LIKE ?")
     st.setString(1, "%a" * 11)
