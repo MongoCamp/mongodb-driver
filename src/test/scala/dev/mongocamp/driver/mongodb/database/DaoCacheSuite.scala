@@ -165,6 +165,40 @@ class DaoCacheSuite extends FunSuite {
     }
   }
 
+  test("databaseName and toString follow setDefaultDatabaseName for an unqualified collection name") {
+    withProvider {
+      provider =>
+        val first  = provider.DefaultDatabaseName
+        val second = "dao-cache-other-database"
+        val dao    = provider.dao("dao-cache-name-x")
+        try {
+          assertEquals(dao.databaseName, first)
+          provider.setDefaultDatabaseName(second)
+          assertEquals(dao.databaseName, second)
+          assert(dao.toString.startsWith(second + ":"), dao.toString)
+        }
+        finally provider.setDefaultDatabaseName(first)
+    }
+  }
+
+  test("collectionStatus of a qualified collection name reports that collection") {
+    withProvider {
+      provider =>
+        val databaseName = "dao-cache-status-database"
+        val dao          = provider.dao(s"$databaseName:dao-cache-status-x")
+        try {
+          dao.drop().result()
+          dao.insertOne(org.mongodb.scala.Document("a" -> 1)).result()
+          dao.insertOne(org.mongodb.scala.Document("a" -> 2)).result()
+          dao.insertOne(org.mongodb.scala.Document("a" -> 3)).result()
+          val status = dao.collectionStatus.result()
+          assertEquals(status.count, 3)
+          assertEquals(status.ns, s"$databaseName.dao-cache-status-x")
+        }
+        finally provider.dropDatabase(databaseName).result()
+    }
+  }
+
   test("must not store a derived collection") {
     withProvider {
       provider =>

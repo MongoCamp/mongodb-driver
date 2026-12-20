@@ -91,6 +91,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 ### MongoDAO and DatabaseProvider
 
 * `MongoDAO.collection` is a `def` and resolved lazily, so DAOs survive `closeClient()`. The accessor stays binary compatible, but code that uses `dao.collection` as a stable path (imports, singleton types) loses source compatibility. An overriding `val` is not re-resolved after `closeClient()`.
+* `MongoDAO.databaseName` is a `def` like `collection`: for an unqualified collection name, `dao.collection` and `dao.databaseName` follow `provider.setDefaultDatabaseName` (3.3.7 fixed the database at construction), a qualified name (`db:coll`) keeps its database. `compact`, `collectionStatus` and `toString` use the resolved database. The accessor stays binary compatible, a subclass that overrides it with a `val` still compiles but is not re-resolved.
 * `DatabaseProvider` is thread safe (one `MongoClient` under concurrent access) and `closeClient()` no longer opens a connection on an unused provider.
 
 ### Schema analysis

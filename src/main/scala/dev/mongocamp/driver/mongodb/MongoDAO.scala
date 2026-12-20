@@ -54,7 +54,8 @@ import scala.util.Using
 
 abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(implicit ct: ClassTag[A], decoder: Decoder[A]) extends Crud[A] {
 
-  val databaseName: String = provider.guessDatabaseName(collectionName)
+  // resolved like `collection`: an unqualified collection name follows setDefaultDatabaseName, a qualified name ("db:coll") keeps its database
+  def databaseName: String = provider.guessDatabaseName(collectionName)
 
   val name: String = provider.guessName(collectionName)
 
@@ -151,7 +152,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   def collectionStatus: Observable[CollectionStatus] = {
     provider
-      .runCommand(Map("collStats" -> collectionName))
+      .runCommand(Map("collStats" -> name), databaseName)
       .map(
         document => CollectionStatus(document)
       )
@@ -569,7 +570,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   def importJsonFile(uri: URI): SingleObservable[BulkWriteResult] = importJsonFile(uri.toURL)
 
-  override def toString: String = "%s:%s".format(databaseName, collectionName)
+  override def toString: String = "%s:%s".format(databaseName, name)
 }
 
 object MongoDAO {
