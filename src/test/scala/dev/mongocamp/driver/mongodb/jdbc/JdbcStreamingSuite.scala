@@ -498,4 +498,21 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     assert(MongoSqlQueryHolder(s"select i from $rows").isSelect)
     assert(!MongoSqlQueryHolder(s"delete from $rows where i = -1").isSelect)
   }
+
+  // review 4.0.0 M13c: the metadata stays first-batch based (documented), but a field that first appears after the first batch
+  // is never "Column not found": null for rows without it, the value for rows with it
+  test("M13c: a field that first appears after the first batch is readable by name on every row") {
+    val name = "stream_late_field"
+    val dao  = TestDatabase.provider.dao(name)
+    dao.drop().result()
+    dao.insertMany((1 to 10).map(i => if (i > 8) Document("seq" -> i, "late_field" -> s"l$i") else Document("seq" -> i))).result()
+    try {
+      val rs     = statement(2).executeQuery(s"select * from $name order by seq")
+      val values = ArrayBuffer[String]()
+      while (rs.next()) values += rs.getString("late_field")
+      assertEquals(values.toList, List.fill(8)(null: String) ++ List("l9", "l10"))
+    }
+    finally dao.drop().result()
+  }
+
 }

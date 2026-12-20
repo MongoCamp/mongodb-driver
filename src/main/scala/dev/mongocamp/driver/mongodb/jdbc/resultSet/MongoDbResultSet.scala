@@ -102,8 +102,14 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   // test seam: called with the rows handed to the metadata (must be the rows of the source itself, not copies); keeps nothing
   private[jdbc] var onMetadataRows: Iterable[Document] => Unit = _ => ()
 
+  // `SELECT *` (or `alias.*`): the documents may differ, a field that is in no row of the metadata (streaming: the first batch only) reads as NULL
+  // in a row without it and as its value in a row with it
+  private lazy val selectsAllColumns: Boolean = keySet.exists(label => label == "*" || label.endsWith(".*"))
+
   // the metadata reads the raw rows, nested path labels are resolved by it without copying the rows
   // cached in a var, released on close (it keeps the union of the columns, not the rows)
+  // Note: with a streamed result (setFetchSize) the metadata (column count, labels) is built from the first batch only; fields that first appear in
+  // later documents of a `SELECT *` are not part of it, but can be read by their name.
   private var cachedMetaData: MongoDbResultSetMetaData = _
 
   private def metaData: MongoDbResultSetMetaData = {
@@ -265,7 +271,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   // and checks that the column exists only when the row has no value for it
   private def value(columnLabel: String): Option[BsonValue] = {
     val result = currentRow.get(columnLabel)
-    if (result.isEmpty && metaData.getColumnIndex(columnLabel) <= 0) {
+    if (result.isEmpty && !selectsAllColumns && metaData.getColumnIndex(columnLabel) <= 0) {
       throw new SQLException("Column not found: " + columnLabel)
     }
     lastWasNull = result.forall(_.isNull)
