@@ -22,6 +22,6 @@ val filter = Map() // all files
 ImageFilesDAO.updateMetadataElements(filter, elements)
 ```
 
-
-
-
+::: warning
+Field names are put unescaped into paths and expressions. Never pass unchecked user input as a field name.
+:::
