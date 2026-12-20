@@ -460,14 +460,6 @@
     "name": "de.bwaldvogel.mongo.wire.MongoWireReplyEncoder"
   },
   {
-    "name": "dev.mongocamp.driver.mongodb.model.CodecTest",
-    "allDeclaredFields": true
-  },
-  {
-    "name": "dev.mongocamp.driver.mongodb.model.ImageMetadata",
-    "allDeclaredFields": true
-  },
-  {
     "name": "dev.mongocamp.driver.mongodb.server.ServerBackend$",
     "allDeclaredFields": true,
     "queryAllPublicMethods": true,

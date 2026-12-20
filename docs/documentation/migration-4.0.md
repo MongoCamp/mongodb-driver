@@ -167,6 +167,10 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * `LocalServer` removes its self-generated temporary H2 files on `shutdown()`. Explicitly configured paths are left untouched, and `shutdown()` may be called twice. When the port cannot be bound, the backend is shut down and its temporary store is deleted before the exception is rethrown.
 
+### Native image
+
+* The native image config now names the existing classes only, includes the `schema/*.json` resources and the `.xml`, `.properties`, `.conf` and native library files by their real suffix, and enables only the `https` URL protocol (3.3.7 also enabled `http`). Native image builds that load `http` URLs must add `--enable-url-protocols=http` themselves.
+
 ### Deprecations
 
 * `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 4.0.0 and will be removed in a later version. It still works.
