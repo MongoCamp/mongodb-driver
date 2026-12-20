@@ -440,4 +440,25 @@ class SyncSuite extends FunSuite {
     }
     finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
   }
+
+  test("sync log reads the stored key acknowleged as acknowledged") {
+    val dao    = TestSync.mongoSyncer.MongoSyncResultDAO
+    val coll   = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
+    val marker = "sync-log-raw-acknowleged"
+    val document = org.mongodb.scala.bson.collection.immutable.Document(
+      "collectionName" -> marker,
+      "syncDate"       -> new java.util.Date(),
+      "acknowleged"    -> true,
+      "synced"         -> 1,
+      "countBefore"    -> 1,
+      "countAfter"     -> 1,
+      "syncTime"       -> 1L
+    )
+    try {
+      coll.insertOne(document).result()
+      val loaded = dao.find(equal("collectionName", marker)).resultList().head
+      assertEquals(loaded.acknowledged, true)
+    }
+    finally dao.deleteMany(equal("collectionName", marker)).result()
+  }
 }
