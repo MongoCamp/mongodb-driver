@@ -251,10 +251,10 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
     }
 
     // a cancel must not block the calling (driver) thread: closing can be slow (e.g. an HTTP response stream drains its body), so it is a task of its own on the
-    // I/O pool, which runs at once on the unbounded default pool and still unblocks a blocked read. A rejected task closes on the calling thread.
+    // I/O pool, which runs at once on the unbounded default pool and still unblocks a blocked read (the executor of the reads, so a direct executor closes inline). A rejected task closes on the calling thread.
     override def unsubscribe(): Unit =
       if (terminate(closeStream = false) && opened.isDefined) {
-        try GridFSIo.Executor.execute(() => closeNow())
+        try executor.execute(() => closeNow())
         catch {
           case _: RejectedExecutionException => closeNow()
         }
