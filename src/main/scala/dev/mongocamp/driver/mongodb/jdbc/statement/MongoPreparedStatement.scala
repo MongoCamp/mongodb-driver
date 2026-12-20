@@ -57,6 +57,9 @@ import scala.util.Try
 
 object MongoPreparedStatement {
 
+  /** The time the client waits longer than the server limit, so the server's timeout error is the one reported. */
+  private[jdbc] val ClientWaitGrace: Duration = Duration(5, TimeUnit.SECONDS)
+
   def apply(connection: MongoJdbcConnection): MongoPreparedStatement = new MongoPreparedStatement(connection)
 
   /** A server `MaxTimeMSExpired` (code 50), a driver operation timeout or the client wait for the result timed out. */
@@ -241,7 +244,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (_queryTimeoutSet && _queryTimeout > 0) Duration(_queryTimeout.toLong, TimeUnit.SECONDS) else Duration.Inf
 
   // test seam: the time the client waits longer than the server limit (default 5 seconds)
-  private[jdbc] var clientWaitGrace: Duration = Duration(5, TimeUnit.SECONDS)
+  private[jdbc] var clientWaitGrace: Duration = MongoPreparedStatement.ClientWaitGrace
 
   // with a server limit the client waits a little longer, so the server's timeout error is the one reported; without
   // setQueryTimeout the client waits the default 10 seconds (as in 3.3.7), 0 waits without limit

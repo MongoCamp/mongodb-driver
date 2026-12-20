@@ -268,6 +268,12 @@ class MongoDbResultSetNumericSuite extends FunSuite {
     assertEquals(single(dec("-0")).getBigDecimal("v").signum(), 0)
   }
 
+  test("getBigDecimal with a scale rounds half up instead of throwing ArithmeticException") {
+    assertEquals(single(dec("1.235")).getBigDecimal("v", 2).toPlainString, "1.24")
+    assertEquals(single(dec("-1.235")).getBigDecimal("v", 2).toPlainString, "-1.24")
+    assertEquals(single(dec("1.5")).getBigDecimal(1, 3).toPlainString, "1.500")
+  }
+
   test("getBigDecimal of a Decimal128 negative zero keeps the scale of the value like getObject and getString") {
     assertEquals(single(dec("-0.000")).getBigDecimal("v").scale(), 3)
     assertEquals(single(dec("-0.000")).getBigDecimal(1).signum(), 0)
