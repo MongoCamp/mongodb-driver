@@ -95,6 +95,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * **Breaking:** `MongoConfig.password` is an `Option[Secret]` (`dev.mongocamp.driver.mongodb.database.Secret`) instead of an `Option[String]`. Wrap the clear text with `Secret("…")` and read it with `.value`. `Secret.toString` is `***`, and `BsonConverter.toBson` and `CirceConverter.encodeAnyToJson` render it as `***`. The `password` key read by `MongoConfig.fromPath` is wrapped automatically.
 * **Breaking:** with `customClientSettings` a non-default `applicationName` (as argument or by later assignment) wins over the name in the custom settings, and custom settings without a name get the default name (3.3.7 passed the custom settings unchanged).
 * The built-in fallback of `syncLogTableName` is `mongo-sync-log` (as in `reference.conf`).
+* `ConfigHelper.stringConfig` returns the given default (when it is not empty) for an empty configured value. Before, an empty value returned `None` even with a default.
+* `ServerConfig.fromPath` works without a config at the path and uses the defaults (name, host, port, memory backend). Before, it threw a `NoSuchElementException`.
 
 ### MongoDAO and DatabaseProvider
 

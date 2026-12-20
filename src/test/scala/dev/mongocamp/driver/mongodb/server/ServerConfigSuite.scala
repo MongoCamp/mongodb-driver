@@ -20,4 +20,8 @@ class ServerConfigSuite extends FunSuite {
     assert(config.h2BackendConfig.get.path.isEmpty)
   }
 
+  test("ServerConfig fromPath without config should use the defaults") {
+    assertEquals(ServerConfig.fromPath("missing.server.path"), ServerConfig())
+  }
+
 }
