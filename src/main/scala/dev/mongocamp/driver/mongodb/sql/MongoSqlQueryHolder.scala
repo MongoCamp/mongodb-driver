@@ -85,29 +85,29 @@ private[mongodb] class StructuredParameterException(message: String) extends Ill
 private[mongodb] class InvalidStatementException(message: String) extends IllegalArgumentException(message)
 
 class MongoSqlQueryHolder {
-  private val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
-  private var sqlTable: Table                                = _
-  private var alias: Option[String]                          = None
-  private var sqlCommandType: SQLCommandType                 = _
-  private var updateOrDeleteFilter: Option[Map[String, Any]] = None
-  private var setElement: Option[Bson]                       = None
-  private var updatePipeline: Option[List[Document]]         = None
-  private val documentsToInsert: ArrayBuffer[Document]       = ArrayBuffer.empty
-  private var indexOptions: Option[IndexOptions]             = None
-  private var callFunction: Option[String]                   = None
-  private var keepOneDocument: Boolean                       = false
-  private var functionInSelect: Boolean                      = false
-  private val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
-  private val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
-  private var selectsAllColumns: Boolean                      = false
+  private[sql] val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
+  private[sql] var sqlTable: Table                                = _
+  private[sql] var alias: Option[String]                          = None
+  private[sql] var sqlCommandType: SQLCommandType                 = _
+  private[sql] var updateOrDeleteFilter: Option[Map[String, Any]] = None
+  private[sql] var setElement: Option[Bson]                       = None
+  private[sql] var updatePipeline: Option[List[Document]]         = None
+  private[sql] val documentsToInsert: ArrayBuffer[Document]       = ArrayBuffer.empty
+  private[sql] var indexOptions: Option[IndexOptions]             = None
+  private[sql] var callFunction: Option[String]                   = None
+  private[sql] var keepOneDocument: Boolean                       = false
+  private[sql] var functionInSelect: Boolean                      = false
+  private[sql] val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
+  private[sql] val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
+  private[sql] var selectsAllColumns: Boolean                      = false
   // internal fields of a SELECT pipeline: the merged row of a join, group keys and aggregates that need a generated name
-  private val MergedRowField = "_mongocamp_row"
-  private val GroupKeyPrefix = "_mongocamp_group_"
-  private val AggregatePrefix = "_mongocamp_aggregate_"
-  private val ComputedPrefix = "_mongocamp_computed_"
+  private[sql] val MergedRowField = "_mongocamp_row"
+  private[sql] val GroupKeyPrefix = "_mongocamp_group_"
+  private[sql] val AggregatePrefix = "_mongocamp_aggregate_"
+  private[sql] val ComputedPrefix = "_mongocamp_computed_"
   // the functions that are $group accumulators; every other function is rejected after grouping
   // lower case SQL name -> the $group accumulator (MongoDB operators are case sensitive); also the whitelist of the aggregate functions
-  private val AggregateAccumulators: Map[String, String] = Map(
+  private[sql] val AggregateAccumulators: Map[String, String] = Map(
     "count"      -> "$sum",
     "sum"        -> "$sum",
     "avg"        -> "$avg",
@@ -121,10 +121,14 @@ class MongoSqlQueryHolder {
     "stddevsamp" -> "$stdDevSamp"
   )
   // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
-  private var groupsByColumns: Boolean                            = false
+  private[sql] var groupsByColumns: Boolean                            = false
   // structured JDBC parameters (document, array) by the name of their placeholder; set before the statement is converted
-  private var structuredParameters: Map[String, org.bson.BsonValue] = Map.empty
-  private val countLabels: mutable.ListBuffer[String]             = mutable.ListBuffer.empty
+  private[sql] var structuredParameters: Map[String, org.bson.BsonValue] = Map.empty
+  private[sql] val countLabels: mutable.ListBuffer[String]             = mutable.ListBuffer.empty
+  // the table of the UPDATE: the name and the alias (a table with an alias can only be qualified with the alias)
+  private[sql] var updateTableName: String          = ""
+  private[sql] var updateTableAlias: Option[String] = None
+  private[sql] var updateTableParts: List[String]   = List.empty
 
   private[mongodb] def this(statement: net.sf.jsqlparser.statement.Statement, parameters: Map[String, org.bson.BsonValue]) = {
     this()
@@ -133,14 +137,14 @@ class MongoSqlQueryHolder {
   }
 
   // a statement that is nested too deep for the stack is an invalid statement like one that cannot be parsed
-  private def convertStatementGuarded(statement: net.sf.jsqlparser.statement.Statement): Unit = {
+  private[sql] def convertStatementGuarded(statement: net.sf.jsqlparser.statement.Statement): Unit = {
     try convertStatement(statement)
     catch {
       case e: StackOverflowError => throw new SQLException("The given SQL is nested too deep.", e)
     }
   }
 
-  private def convertStatement(statement: net.sf.jsqlparser.statement.Statement): Unit = {
+  private[sql] def convertStatement(statement: net.sf.jsqlparser.statement.Statement): Unit = {
     if (classOf[Select].isAssignableFrom(statement.getClass)) {
       val select = statement.asInstanceOf[Select]
       convertSelectStatement(select)
@@ -237,7 +241,7 @@ class MongoSqlQueryHolder {
   private[mongodb] def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration, options: RunOptions): Observable[Document] =
     runWithTimeout(provider, allowDiskUsage, maxRows, Some(maxTime).filter(t => t.isFinite && t > Duration.Zero), options)
 
-  private def runWithTimeout(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Option[Duration], options: RunOptions): Observable[Document] = {
+  private[sql] def runWithTimeout(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Option[Duration], options: RunOptions): Observable[Document] = {
     def collection(name: String): MongoCollection[Document] = {
       val plain = provider.collection(name)
       maxTime.fold(plain)(plain.withTimeout(_))
@@ -350,7 +354,7 @@ class MongoSqlQueryHolder {
     }
   }
 
-  private def selectLabel(expression: String, qualifiers: List[String]): String =
+  private[sql] def selectLabel(expression: String, qualifiers: List[String]): String =
     qualifiers
       .find(
         q => expression.length > q.length + 1 && expression.regionMatches(true, 0, q + ".", 0, q.length + 1)
@@ -411,7 +415,7 @@ class MongoSqlQueryHolder {
   private[mongodb] def getAggregatePipeline(excludeUnselectedId: Boolean): List[Document] = buildPipeline(excludeUnselectedId, 0)
 
   // the stages of the query, a further $limit for maxRows and, for a SELECT that does not select _id, the removal of _id as last stage
-  private def buildPipeline(excludeUnselectedId: Boolean, maxRows: Int): List[Document] = {
+  private[sql] def buildPipeline(excludeUnselectedId: Boolean, maxRows: Int): List[Document] = {
     val limited = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
     if (excludeUnselectedId && sqlCommandType == SQLCommandType.Select && !selectsField("_id")) limited :+ Document("$project" -> Document("_id" -> 0))
     else limited
@@ -420,11 +424,11 @@ class MongoSqlQueryHolder {
   /** The labels of the count(...) columns, which are 0 for an empty input without GROUP BY. */
   private[mongodb] def getCountColumns: List[String] = countLabels.toList
 
-  private def getUpdateOrDeleteFilter: Bson = {
+  private[sql] def getUpdateOrDeleteFilter: Bson = {
     updateOrDeleteFilter.getOrElse(Map.empty).toMap
   }
 
-  private def convertValue(expression: Expression): Any = {
+  private[sql] def convertValue(expression: Expression): Any = {
     expression match {
       case e: LongValue   => e.getValue
       case e: DoubleValue => e.getValue
@@ -472,7 +476,7 @@ class MongoSqlQueryHolder {
   }
 
   // the sign of a number literal (`-5`) is a SignedExpression around the number; a value that is no number keeps its old behaviour (the sign is ignored)
-  private def negate(value: Any): Any = value match {
+  private[sql] def negate(value: Any): Any = value match {
     case l: Long                  => -l
     case i: Int                   => -i
     case d: Double                => -d
@@ -485,7 +489,7 @@ class MongoSqlQueryHolder {
     case other => other
   }
 
-  private def negateDecimal128(d: org.bson.types.Decimal128): org.bson.types.Decimal128 = {
+  private[sql] def negateDecimal128(d: org.bson.types.Decimal128): org.bson.types.Decimal128 = {
     if (d.isNaN) d
     else if (d.isInfinite) { if (d.isNegative) org.bson.types.Decimal128.POSITIVE_INFINITY else org.bson.types.Decimal128.NEGATIVE_INFINITY }
     else {
@@ -498,21 +502,21 @@ class MongoSqlQueryHolder {
   }
 
   // the kind of a bound parameter for messages: documents and arrays are structured, NaN, Infinity and decimals are scalar values bound as BSON
-  private def parameterKind(name: String): String = structuredParameters.get(name) match {
+  private[sql] def parameterKind(name: String): String = structuredParameters.get(name) match {
     case Some(_: org.bson.BsonDocument) | Some(_: org.bson.BsonArray) | None => "a document or array parameter"
     case Some(_: org.bson.BsonBinary)                                        => "a byte array parameter"
     case _                                                                   => "a bound NaN, Infinity or decimal parameter"
   }
 
   // a document or array parameter inside an array literal (`[?, 2]`, `[[?], 2]`)
-  private def containsPlaceholder(expression: Expression): Boolean = expression match {
+  private[sql] def containsPlaceholder(expression: Expression): Boolean = expression match {
     case _: JdbcNamedParameter => true
     case a: ArrayConstructor                                => a.getExpressions.asScala.exists(e => containsPlaceholder(e.asInstanceOf[Expression]))
     case _                                                  => false
   }
 
   // a placeholder of a document or array parameter in a clause that cannot take it (select list, GROUP BY, ORDER BY, JOIN) would become a field name
-  private def rejectPlaceholders(clause: String, text: Option[String], scalarsAllowed: Boolean = false): Unit = {
+  private[sql] def rejectPlaceholders(clause: String, text: Option[String], scalarsAllowed: Boolean = false): Unit = {
     if (structuredParameters.nonEmpty) {
       text.foreach {
         t =>
@@ -529,20 +533,20 @@ class MongoSqlQueryHolder {
   }
 
   // a bound double or decimal (NaN and the infinities included) is a scalar value; documents and arrays are not
-  private def scalarParameter(name: String): Option[org.bson.BsonValue] = structuredParameters.get(name).filter {
+  private[sql] def scalarParameter(name: String): Option[org.bson.BsonValue] = structuredParameters.get(name).filter {
     case _: org.bson.BsonDouble | _: org.bson.BsonDecimal128 => true
     case _                                                    => false
   }
 
   // the text of a double or decimal parameter as Java prints it (a decimal keeps its scale: 1.50)
-  private def scalarParameterText(value: org.bson.BsonValue): String = value match {
+  private[sql] def scalarParameterText(value: org.bson.BsonValue): String = value match {
     case d: org.bson.BsonDecimal128 => d.getValue.toString
     case d: org.bson.BsonDouble     => d.getValue.toString
     case other                      => other.toString
   }
 
   // LIMIT and OFFSET take a number: a document or array parameter is rejected with a clear message, a decimal or double is converted when it is an integer
-  private def convertScalarValue(expression: Expression): Any = {
+  private[sql] def convertScalarValue(expression: Expression): Any = {
     expression match {
       case p: JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
         val value = scalarParameter(p.getName).get
@@ -572,13 +576,13 @@ class MongoSqlQueryHolder {
     }
   }
 
-  private def isIntegral(n: java.lang.Number): Boolean = n match {
+  private[sql] def isIntegral(n: java.lang.Number): Boolean = n match {
     case _: java.lang.Long | _: java.lang.Integer | _: java.lang.Short | _: java.lang.Byte => true
     case _                                                                                 => false
   }
 
   // values without time zone offset are interpreted in the default time zone like SQL TIMESTAMP without time zone in JDBC
-  private def dateTimeLiteralToDate(value: String): Date = {
+  private[sql] def dateTimeLiteralToDate(value: String): Date = {
     val isoValue = value.trim.replace(' ', 'T')
     val instant = Try(OffsetDateTime.parse(isoValue).toInstant)
       .orElse(Try(LocalDateTime.parse(isoValue).atZone(ZoneId.systemDefault()).toInstant))
@@ -589,7 +593,7 @@ class MongoSqlQueryHolder {
 
   // the value of a comparison in WHERE and HAVING: `||` and CONCAT(...) of literals are the concatenated text (3.3.7 compared with the document {"$concat": [...]}
   // and never matched), a column or placeholder is rejected; every other value is converted as before
-  private def convertFilterValue(expression: Expression): Any = expression match {
+  private[sql] def convertFilterValue(expression: Expression): Any = expression match {
     case c if isConcat(c)                               => concatFilterText(c)
     case _: SqlFunction | _: TrimFunction               => throw new InvalidStatementException("functions in WHERE are not supported, compare a column with a value")
     case p: ParenthesedExpressionList[?] if p.size == 1 => convertFilterValue(p.get(0).asInstanceOf[Expression])
@@ -597,20 +601,20 @@ class MongoSqlQueryHolder {
   }
 
   // the text of a concatenation in WHERE and HAVING; a NULL argument is rejected (`code = ? || '-x'` with a null parameter would match every document without the field)
-  private def concatFilterText(expression: Expression): String =
+  private[sql] def concatFilterText(expression: Expression): String =
     convertStoredValue(expression, columnsAllowed = false) match {
       case text: String => text
       case _            => throw new InvalidStatementException("CONCAT or || in WHERE/HAVING evaluates to NULL (a NULL argument); use IS NULL")
     }
 
-  private def unwrapSingle(expression: Expression): Expression = expression match {
+  private[sql] def unwrapSingle(expression: Expression): Expression = expression match {
     case p: ParenthesedExpressionList[?] if p.size == 1 => unwrapSingle(p.get(0).asInstanceOf[Expression])
     case other                                          => other
   }
 
   // two literals (numbers, also signed, or strings) compared with each other are a constant (in WHERE and HAVING); numbers compare as numbers, strings by their
   // UTF-8 bytes (like the default collation of MongoDB), values of different types are never equal and never ordered (BSON type order is not mirrored)
-  private def constantComparison(ex: Expression): Option[Boolean] = {
+  private[sql] def constantComparison(ex: Expression): Option[Boolean] = {
     def number(e: Expression): Option[BigDecimal] = e match {
       case l: LongValue   => Some(BigDecimal(l.getStringValue))
       // the text of the literal keeps values beyond the double range (1e400); a text that is no number is not folded
@@ -653,15 +657,15 @@ class MongoSqlQueryHolder {
 
   // `rawPath` maps the left-hand side to the document path (the column resolver of the statement)
   // $not wraps an operator expression of a field (no $not itself)
-  private def isNegatableOperatorMap(value: Any): Boolean = value match {
+  private[sql] def isNegatableOperatorMap(value: Any): Boolean = value match {
     case m: scala.collection.Map[_, _] => m.nonEmpty && m.keys.forall(k => k.toString.startsWith("$") && k != "$not")
     case _                             => false
   }
 
   // the nesting depth of the WHERE conditions (NOT and parentheses count, a chain of the same operator is flat)
-  private var whereDepth: Int = 0
+  private[sql] var whereDepth: Int = 0
 
-  private def parseWhere(
+  private[sql] def parseWhere(
     ex: Expression,
     queryMap: mutable.Map[String, Any],
     statementToIgnore: List[Expression],
@@ -679,14 +683,14 @@ class MongoSqlQueryHolder {
   }
 
   // SQL LIMIT 0 returns no rows, MongoDB rejects $limit 0
-  private def limitStage(rowCount: Expression): Map[String, Any] =
+  private[sql] def limitStage(rowCount: Expression): Map[String, Any] =
     convertScalarValue(rowCount) match {
       case n: java.lang.Number if n.longValue() == 0 => Map("$match" -> Map("$expr" -> false))
       case other                                    => Map("$limit" -> other)
     }
 
   // the operands of a chain of the same operator in the order of the SQL, found iteratively (no recursion per term)
-  private def flattenChain(ex: Expression, isSameOperator: Expression => Boolean, statementToIgnore: List[Expression]): List[Expression] = {
+  private[sql] def flattenChain(ex: Expression, isSameOperator: Expression => Boolean, statementToIgnore: List[Expression]): List[Expression] = {
     val operands = ArrayBuffer[Expression]()
     val pending  = mutable.Stack[Expression](ex)
     while (pending.nonEmpty) {
@@ -701,13 +705,13 @@ class MongoSqlQueryHolder {
     operands.toList
   }
 
-  private def parseOperand(operand: Expression, statementToIgnore: List[Expression], path: Expression => String): mutable.Map[String, Any] = {
+  private[sql] def parseOperand(operand: Expression, statementToIgnore: List[Expression], path: Expression => String): mutable.Map[String, Any] = {
     val result = mutable.Map[String, Any]()
     parseWhere(operand, result, statementToIgnore, path)
     result
   }
 
-  private def parseWhereNode(
+  private[sql] def parseWhereNode(
     ex: Expression,
     queryMap: mutable.Map[String, Any],
     statementToIgnore: List[Expression],
@@ -835,7 +839,7 @@ class MongoSqlQueryHolder {
     * operators: the row without the internal fields is concatenated with the (field, label) pairs of the fields that exist, so a missing internal
     * field leaves the row unchanged. The renamed fields come last in the row, in the given order.
     */
-  private def renameStage(renames: List[(String, String)]): Map[String, Any] = {
+  private[sql] def renameStage(renames: List[(String, String)]): Map[String, Any] = {
     val internalFields = renames.map(_._1)
     val kept = Map(
       "$filter" -> Map(
@@ -856,7 +860,7 @@ class MongoSqlQueryHolder {
     Map("$replaceRoot" -> Map("newRoot" -> Map("$arrayToObject" -> Map("$concatArrays" -> List(kept, renamed)))))
   }
 
-  private def convertSelectStatement(select: Select): Unit = {
+  private[sql] def convertSelectStatement(select: Select): Unit = {
     select.getSelectBody match {
       case plainSelect: PlainSelect =>
         val selectItems   = Option(plainSelect.getSelectItems).map(_.asScala).getOrElse(List.empty)
@@ -1530,7 +1534,7 @@ class MongoSqlQueryHolder {
     }
   }
 
-  private def findEqualStatements(getWhere: Expression) = {
+  private[sql] def findEqualStatements(getWhere: Expression) = {
     val equalStatements = ArrayBuffer[EqualsTo]()
     def findEqualStatementsRec(expression: Expression): Unit = {
       expression match {
@@ -1550,20 +1554,15 @@ class MongoSqlQueryHolder {
   }
 
   // a stored value that has to be evaluated by the server: the update pipeline expression of a CONCAT over columns
-  private case class PipelineExpression(expression: Any)
+  private[sql] case class PipelineExpression(expression: Any)
 
-  private sealed trait ConcatPiece
-  private case class TextPiece(text: Option[String]) extends ConcatPiece
-  private case class ExpressionPiece(expression: Any) extends ConcatPiece
-
-  // the table of the UPDATE: the name and the alias (a table with an alias can only be qualified with the alias)
-  private var updateTableName: String          = ""
-  private var updateTableAlias: Option[String] = None
-  private var updateTableParts: List[String]     = List.empty
+  private[sql] sealed trait ConcatPiece
+  private[sql] case class TextPiece(text: Option[String]) extends ConcatPiece
+  private[sql] case class ExpressionPiece(expression: Any) extends ConcatPiece
 
   // the value of an INSERT or UPDATE SET: `||` and CONCAT(...) of literals are the concatenated text (3.3.7 stored the document {"$concat": [...]}),
   // in an UPDATE SET a column is allowed too (PipelineExpression)
-  private def convertStoredValue(expression: Expression, columnsAllowed: Boolean): Any = expression match {
+  private[sql] def convertStoredValue(expression: Expression, columnsAllowed: Boolean): Any = expression match {
     case _: Concat | _: net.sf.jsqlparser.expression.Function if isConcat(expression) =>
       concatPiece(expression, columnsAllowed) match {
         case TextPiece(text)         => text.orNull
@@ -1573,22 +1572,22 @@ class MongoSqlQueryHolder {
     case other => convertValue(other)
   }
 
-  private def isConcat(expression: Expression): Boolean = expression match {
+  private[sql] def isConcat(expression: Expression): Boolean = expression match {
     case _: Concat                                  => true
     case f: net.sf.jsqlparser.expression.Function => f.getName != null && f.getName.equalsIgnoreCase("concat")
     case _                                          => false
   }
 
-  private def concatReject(message: String): Nothing = throw new InvalidStatementException(message)
+  private[sql] def concatReject(message: String): Nothing = throw new InvalidStatementException(message)
 
-  private def numberText(expression: Expression): Option[String] = expression match {
+  private[sql] def numberText(expression: Expression): Option[String] = expression match {
     case e: LongValue   => Some(e.getStringValue)
     case e: DoubleValue => Some(e.toString)
     case _                                           => None
   }
 
   // a text piece is a literal (a NULL argument gives NULL, SQL standard and MySQL; PostgreSQL's CONCAT would skip it), anything else needs the server
-  private def concatPiece(expression: Expression, columnsAllowed: Boolean): ConcatPiece = {
+  private[sql] def concatPiece(expression: Expression, columnsAllowed: Boolean): ConcatPiece = {
     val allowed = if (columnsAllowed) "literals and columns" else "literals"
     expression match {
     case e: Concat =>
@@ -1639,7 +1638,7 @@ class MongoSqlQueryHolder {
     }
   }
 
-  private def combinePieces(pieces: List[ConcatPiece]): ConcatPiece = {
+  private[sql] def combinePieces(pieces: List[ConcatPiece]): ConcatPiece = {
     val texts = pieces.collect { case TextPiece(text) => text }
     if (texts.size == pieces.size) {
       if (texts.contains(None)) TextPiece(None) else TextPiece(Some(texts.flatten.mkString))
@@ -1656,24 +1655,24 @@ class MongoSqlQueryHolder {
 
   // --- functions and arithmetic in the select list ---
 
-  private type SqlFunction = net.sf.jsqlparser.expression.Function
+  private[sql] type SqlFunction = net.sf.jsqlparser.expression.Function
 
-  private sealed trait CalcKind
-  private case object CalcText   extends CalcKind
-  private case object CalcNumber extends CalcKind
-  private case object CalcOther  extends CalcKind
+  private[sql] sealed trait CalcKind
+  private[sql] case object CalcText   extends CalcKind
+  private[sql] case object CalcNumber extends CalcKind
+  private[sql] case object CalcOther  extends CalcKind
 
   // an aggregation expression with the kind of its value (a text or a number is known, a column can hold anything) and whether it can be NULL
-  private case class Calc(expression: Any, kind: CalcKind, nullable: Boolean)
+  private[sql] case class Calc(expression: Any, kind: CalcKind, nullable: Boolean)
 
-  private def selectReject(message: String): Nothing = throw new InvalidStatementException(message)
+  private[sql] def selectReject(message: String): Nothing = throw new InvalidStatementException(message)
 
-  private def isAggregateFunction(expression: Expression): Boolean = expression match {
+  private[sql] def isAggregateFunction(expression: Expression): Boolean = expression match {
     case f: SqlFunction => f.getName != null && AggregateAccumulators.contains(f.getName.toLowerCase)
     case _              => false
   }
 
-  private def isLiteralValue(expression: Expression): Boolean = expression match {
+  private[sql] def isLiteralValue(expression: Expression): Boolean = expression match {
     case _: LongValue | _: DoubleValue | _: StringValue |
         _: BooleanValue | _: NullValue =>
       true
@@ -1682,20 +1681,20 @@ class MongoSqlQueryHolder {
   }
 
   // a function that is no aggregate function, `||`, the arithmetic operators and a literal (a constant column) of the select list
-  private def isComputedExpression(expression: Expression): Boolean = expression match {
+  private[sql] def isComputedExpression(expression: Expression): Boolean = expression match {
     case _: SqlFunction => !isAggregateFunction(expression)
     case _: TrimFunction | _: Concat | _: Addition | _: Subtraction | _: Multiplication | _: Division | _: Modulo | _: SignedExpression => true
     case other => isLiteralValue(other)
   }
 
   // a function call (an aggregate or another function) anywhere in the expression
-  private def containsFunctionCall(expression: Expression): Boolean = expression match {
+  private[sql] def containsFunctionCall(expression: Expression): Boolean = expression match {
     case _: SqlFunction | _: TrimFunction => true
     case other                            => computedOperands(other).exists(containsFunctionCall)
   }
 
   // the construct of an expression that the select list, ORDER BY and GROUP BY do not support, for the message
-  private def constructName(expression: Expression): String = expression match {
+  private[sql] def constructName(expression: Expression): String = expression match {
     case _: net.sf.jsqlparser.expression.CastExpression     => "CAST"
     case _: net.sf.jsqlparser.expression.CaseExpression     => "CASE"
     case _: net.sf.jsqlparser.expression.AnalyticExpression => "a window function (OVER)"
@@ -1706,13 +1705,13 @@ class MongoSqlQueryHolder {
   // only inside such a call (a column named From or Both keeps its case); quoted text and quoted names are matched first and kept as they are
 
   // the next character after the whitespace behind `from` is an opening parenthesis
-  private def followedByParenthesis(text: String, from: Int): Boolean = {
+  private[sql] def followedByParenthesis(text: String, from: Int): Boolean = {
     val index = text.indexWhere(_ > ' ', from)
     index >= 0 && text.charAt(index) == '('
   }
 
   // the text of an expression with lower case function names and keywords: `LOWER(name)` and `lower(name)` are the same computed field
-  private def expressionKey(expression: Expression): String = {
+  private[sql] def expressionKey(expression: Expression): String = {
     val text = expression.toString
     val out  = new StringBuilder
     // for every open parenthesis: does it belong to a function that has keywords
@@ -1745,12 +1744,12 @@ class MongoSqlQueryHolder {
     out.toString
   }
 
-  private def functionArguments(f: SqlFunction): List[Expression] =
+  private[sql] def functionArguments(f: SqlFunction): List[Expression] =
     Option(f.getParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty) ++
       Option(f.getNamedParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty)
 
   // the operands of a computed expression (and of a parenthesis)
-  private def computedOperands(expression: Expression): List[Expression] = expression match {
+  private[sql] def computedOperands(expression: Expression): List[Expression] = expression match {
     case f: SqlFunction                                                       => functionArguments(f)
     case t: TrimFunction                                                      => List(t.getExpression, t.getFromExpression).filter(_ != null)
     case b: BinaryExpression if isComputedExpression(b) => List(b.getLeftExpression, b.getRightExpression)
@@ -1760,7 +1759,7 @@ class MongoSqlQueryHolder {
   }
 
   // the aggregate functions of an expression, also inside functions and arithmetic (ROUND(AVG(age), 1))
-  private def aggregatesIn(expression: Expression): List[SqlFunction] =
+  private[sql] def aggregatesIn(expression: Expression): List[SqlFunction] =
     expression match {
       case f: SqlFunction if isAggregateFunction(f) => List(f)
       case other                                    => computedOperands(other).flatMap(aggregatesIn)
@@ -1777,16 +1776,16 @@ class MongoSqlQueryHolder {
   // of failWith keeps it from folding, so it must stay. constantText is only a shortcut.
   // BSON depth budget: one level of nesting needs 14 nested documents and arrays, so textMaxDepth = 8 takes about 120 of the 200 levels that
   // MongoDB allows for a pipeline (the statement around it comes on top). Do not increase it.
-  private val textMaxDepth = 8
+  private[sql] val textMaxDepth = 8
 
-  private val textEscapes: List[List[String]] = {
+  private[sql] val textEscapes: List[List[String]] = {
     val short = List("\\" -> "\\\\", "\"" -> "\\\"", "\b" -> "\\b", "\f" -> "\\f", "\n" -> "\\n", "\r" -> "\\r", "\t" -> "\\t")
     val other = (0 to 31).filterNot(Set(8, 9, 10, 12, 13)).map(c => c.toChar.toString -> ("\\" + "u" + "%04x".format(c)))
     (short ++ other).map { case (find, by) => List(find, by) }
   }
 
   // a shortcut: the text of a null, boolean, int or long constant in Scala, None for everything else (a double is converted by the server, its text differs from Java)
-  private def constantText(value: Any): Option[Option[String]] = value match {
+  private[sql] def constantText(value: Any): Option[Option[String]] = value match {
     case null       => Some(None)
     case b: Boolean => Some(Some(b.toString))
     case i: Int     => Some(Some(i.toString))
@@ -1794,7 +1793,7 @@ class MongoSqlQueryHolder {
     case _ => None
   }
 
-  private def textOf(input: Any): Any = {
+  private[sql] def textOf(input: Any): Any = {
     val typeOfV: Any = Map("$type" -> "$$v")
     def typeIn(types: String*): Any = Map("$in" -> List(typeOfV, types.toList))
     def toText: Any = Map("$toString" -> "$$v")
@@ -1891,7 +1890,7 @@ class MongoSqlQueryHolder {
   // resolved by the caller (`column` and `aggregate` return the field path with its leading $). SQL semantics: a NULL or missing operand gives
   // NULL; MongoDB would return "" for $toLower, $toUpper and $substrCP and fail for $strLenCP, so these are wrapped. Everything that works on a text
   // converts a number to its text first (textOf, an array or a document is JSON text).
-  private def selectCalc(expression: Expression, column: Column => String, aggregate: SqlFunction => String): Calc = {
+  private[sql] def selectCalc(expression: Expression, column: Column => String, aggregate: SqlFunction => String): Calc = {
     def calc(e: Expression): Calc = selectCalc(e, column, aggregate)
     def number(c: Calc, what: String): Any = {
       if (c.kind == CalcText) selectReject(s"$what needs numbers, not text")
@@ -2074,7 +2073,7 @@ class MongoSqlQueryHolder {
   }
 
   // the parts of a dotted name; a dot inside "..", `..` or [..] belongs to the part
-  private def splitName(name: String): List[String] = {
+  private[sql] def splitName(name: String): List[String] = {
     val parts   = mutable.ListBuffer[String]()
     val current = new StringBuilder
     val noQuote = 0.toChar
@@ -2100,10 +2099,10 @@ class MongoSqlQueryHolder {
   }
 
   // a dotted name without the quotes of its parts
-  private def unquoteParts(name: String): String = splitName(name).map(unquoteName).mkString(".")
+  private[sql] def unquoteParts(name: String): String = splitName(name).map(unquoteName).mkString(".")
 
   // a doubled quote inside the quotes stands for one quote: "x""y" is x"y, `x``y` is x`y
-  private def unquoteName(part: String): String =
+  private[sql] def unquoteName(part: String): String =
     if (part.length >= 2) {
       val inner = part.substring(1, part.length - 1)
       if (part.head == '"' && part.last == '"') inner.replace("\"\"", "\"")
@@ -2115,9 +2114,9 @@ class MongoSqlQueryHolder {
 
   // the field path of a column in the UPDATE: quotes are removed, the qualifier (the alias, or the table name without an alias) is dropped,
   // the qualified name of an unaliased table too, any other qualifier is a nested path; a part that is empty or starts with $ is rejected (it would be an operator or a variable)
-  private def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = columnPathParts(column).mkString(".")
+  private[sql] def updateColumnPath(column: net.sf.jsqlparser.schema.Column): String = columnPathParts(column).mkString(".")
 
-  private def columnPathParts(column: net.sf.jsqlparser.schema.Column): List[String] = {
+  private[sql] def columnPathParts(column: net.sf.jsqlparser.schema.Column): List[String] = {
     val parts = splitName(column.getFullyQualifiedName).map(unquoteName)
     // like in SELECT: the first part is compared (ignoring the case); the qualified name of an unaliased table (db.t.col for the table db.t) is
     // the table qualifier, the table name after an alias is an error
@@ -2138,7 +2137,7 @@ class MongoSqlQueryHolder {
     path
   }
 
-  private def convertInsertStatement(insert: Insert): Unit = {
+  private[sql] def convertInsertStatement(insert: Insert): Unit = {
     val baseExpressionList: ExpressionList[?] = insert.getSelect match {
       case v: net.sf.jsqlparser.statement.select.Values => v.getExpressions
       case null                                         => throw new InvalidStatementException("INSERT needs a VALUES list")
@@ -2195,7 +2194,7 @@ class MongoSqlQueryHolder {
     sqlTable = insert.getTable
   }
 
-  private def convertUpdateStatement(update: Update): Unit = {
+  private[sql] def convertUpdateStatement(update: Update): Unit = {
     if (update.getStartJoins != null && !update.getStartJoins.isEmpty) throw new InvalidStatementException("UPDATE with a JOIN is not supported")
     if (update.getJoins != null && !update.getJoins.isEmpty) throw new InvalidStatementException("UPDATE with a JOIN is not supported")
     if (update.getFromItem != null) throw new InvalidStatementException("UPDATE ... FROM is not supported")
@@ -2269,7 +2268,7 @@ class MongoSqlQueryHolder {
   }
 
   // the left side of a comparison in the WHERE of UPDATE and DELETE: a column is resolved like the target of SET, every other expression keeps its text
-  private def whereColumnPath(expression: Expression): String = {
+  private[sql] def whereColumnPath(expression: Expression): String = {
     val unwrapped = unwrapSingle(expression)
     rejectExpressionInWhere(unwrapped)
     unwrapped match {
@@ -2279,7 +2278,7 @@ class MongoSqlQueryHolder {
   }
 
   // a function or an arithmetic expression on the left side of a comparison would be a field named like its text and match no or every document
-  private def rejectExpressionInWhere(expression: Expression): Unit = unwrapSingle(expression) match {
+  private[sql] def rejectExpressionInWhere(expression: Expression): Unit = unwrapSingle(expression) match {
     case _: SqlFunction | _: TrimFunction => throw new InvalidStatementException("functions in WHERE are not supported, compare a column")
     case _: Addition | _: Subtraction | _: Multiplication | _: Division | _: Modulo | _: SignedExpression | _: net.sf.jsqlparser.expression.CastExpression |
         _: net.sf.jsqlparser.expression.CaseExpression =>
@@ -2289,7 +2288,7 @@ class MongoSqlQueryHolder {
     case _ => throw new InvalidStatementException("the left side of a comparison in WHERE must be a column")
   }
 
-  private def convertDeleteStatement(delete: Delete): Unit = {
+  private[sql] def convertDeleteStatement(delete: Delete): Unit = {
     if (delete.getJoins != null && !delete.getJoins.isEmpty) throw new InvalidStatementException("DELETE with a JOIN is not supported")
     if (delete.getUsingFromItemList != null && !delete.getUsingFromItemList.isEmpty) throw new InvalidStatementException("DELETE ... USING is not supported")
     if (delete.getTables != null && !delete.getTables.isEmpty && !(delete.getTables.size == 1 && delete.getTable != null && delete.getTables.get(0).toString == delete.getTable.toString)) {
@@ -2313,7 +2312,7 @@ class MongoSqlQueryHolder {
     sqlTable = delete.getTable
   }
 
-  private def convertCreateIndexStatement(createIndex: CreateIndex): Unit = {
+  private[sql] def convertCreateIndexStatement(createIndex: CreateIndex): Unit = {
     sqlTable = createIndex.getTable
     sqlCommandType = SQLCommandType.CreateIndex
     val mongoIndexOptions = IndexOptions()
