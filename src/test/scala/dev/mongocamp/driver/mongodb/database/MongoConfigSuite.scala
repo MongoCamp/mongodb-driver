@@ -111,4 +111,12 @@ class MongoConfigSuite extends FunSuite {
     assert(!plain.tls)
     assert(!plain.tlsAllowInvalidHostnames)
   }
+
+  test("clientSettings keep the application name of the custom client settings until it is changed") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, "myApp")
+    config.applicationName = "otherApp"
+    assertEquals(config.clientSettings.getApplicationName, "otherApp")
+  }
 }
