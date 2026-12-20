@@ -1,0 +1,840 @@
+package dev.mongocamp.driver.mongodb.sql
+
+import com.mongodb.client.cursor.TimeoutMode
+import com.mongodb.client.model.DropIndexOptions
+import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
+import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
+import dev.mongocamp.driver.mongodb.sql.SQLCommandType.SQLCommandType
+import dev.mongocamp.driver.mongodb.utils.RegexEscape
+import java.sql.SQLException
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+import java.util.Date
+import net.sf.jsqlparser.expression.operators.arithmetic.Addition
+import net.sf.jsqlparser.expression.operators.arithmetic.Concat
+import net.sf.jsqlparser.expression.operators.arithmetic.Division
+import net.sf.jsqlparser.expression.operators.arithmetic.Modulo
+import net.sf.jsqlparser.expression.operators.arithmetic.Multiplication
+import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction
+import net.sf.jsqlparser.expression.operators.conditional.AndExpression
+import net.sf.jsqlparser.expression.operators.conditional.OrExpression
+import net.sf.jsqlparser.expression.operators.relational._
+import net.sf.jsqlparser.expression.ArrayConstructor
+import net.sf.jsqlparser.expression.Expression
+import net.sf.jsqlparser.expression.LongValue
+import net.sf.jsqlparser.expression.DoubleValue
+import net.sf.jsqlparser.expression.StringValue
+import net.sf.jsqlparser.expression.BooleanValue
+import net.sf.jsqlparser.expression.DateValue
+import net.sf.jsqlparser.expression.TimeValue
+import net.sf.jsqlparser.expression.TimestampValue
+import net.sf.jsqlparser.expression.DateTimeLiteralExpression
+import net.sf.jsqlparser.expression.NullValue
+import net.sf.jsqlparser.expression.TimeKeyExpression
+import net.sf.jsqlparser.expression.JdbcNamedParameter
+import net.sf.jsqlparser.expression.BinaryExpression
+import net.sf.jsqlparser.expression.NotExpression
+import net.sf.jsqlparser.expression.SignedExpression
+import net.sf.jsqlparser.expression.TrimFunction
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.schema.Table
+import net.sf.jsqlparser.statement.alter.Alter
+import net.sf.jsqlparser.statement.create.index.CreateIndex
+import net.sf.jsqlparser.statement.create.table.CreateTable
+import net.sf.jsqlparser.statement.delete.Delete
+import net.sf.jsqlparser.statement.drop.Drop
+import net.sf.jsqlparser.statement.execute.Execute
+import net.sf.jsqlparser.statement.insert.Insert
+import net.sf.jsqlparser.statement.select.FromItem
+import net.sf.jsqlparser.statement.select.PlainSelect
+import net.sf.jsqlparser.statement.select.Select
+import net.sf.jsqlparser.statement.select.SelectItem
+import net.sf.jsqlparser.statement.show.ShowTablesStatement
+import net.sf.jsqlparser.statement.truncate.Truncate
+import net.sf.jsqlparser.statement.update.Update
+import net.sf.jsqlparser.statement.ShowStatement
+import net.sf.jsqlparser.statement.Statement
+import org.bson.conversions.Bson
+import org.mongodb.scala.model.IndexOptions
+import org.mongodb.scala.model.Sorts.ascending
+import org.mongodb.scala.Document
+import org.mongodb.scala.MongoCollection
+import org.mongodb.scala.Observable
+import org.mongodb.scala.SingleObservable
+import scala.collection.immutable.ListMap
+import scala.collection.mutable
+import scala.collection.mutable.ArrayBuffer
+import scala.concurrent.duration.Duration
+import scala.jdk.CollectionConverters._
+import scala.util.Try
+
+private[sql] object SelectPlanner {
+
+  // internal fields of a SELECT pipeline: the merged row of a join, group keys and aggregates that need a generated name
+  private[sql] val MergedRowField = "_mongocamp_row"
+  private[sql] val GroupKeyPrefix = "_mongocamp_group_"
+  private[sql] val AggregatePrefix = "_mongocamp_aggregate_"
+  private[sql] val ComputedPrefix = "_mongocamp_computed_"
+  // the functions that are $group accumulators; every other function is rejected after grouping
+  // lower case SQL name -> the $group accumulator (MongoDB operators are case sensitive); also the whitelist of the aggregate functions
+  private[sql] val AggregateAccumulators: Map[String, String] = Map(
+    "count"      -> "$sum",
+    "sum"        -> "$sum",
+    "avg"        -> "$avg",
+    "min"        -> "$min",
+    "max"        -> "$max",
+    "first"      -> "$first",
+    "last"       -> "$last",
+    "push"       -> "$push",
+    "addtoset"   -> "$addToSet",
+    "stddevpop"  -> "$stdDevPop",
+    "stddevsamp" -> "$stdDevSamp"
+  )
+}
+
+private[sql] trait SelectPlanner {
+  self: MongoSqlQueryHolder =>
+  import SelectPlanner._
+  import SqlNames._
+
+  private[sql] def selectLabel(expression: String, qualifiers: List[String]): String =
+    qualifiers
+      .find(
+        q => expression.length > q.length + 1 && expression.regionMatches(true, 0, q + ".", 0, q.length + 1)
+      )
+      .map(
+        q => expression.substring(q.length + 1)
+      )
+      .getOrElse(expression)
+
+  // SQL LIMIT 0 returns no rows, MongoDB rejects $limit 0
+  private[sql] def limitStage(rowCount: Expression): Map[String, Any] =
+    convertScalarValue(rowCount) match {
+      case n: java.lang.Number if n.longValue() == 0 => Map("$match" -> Map("$expr" -> false))
+      case other                                    => Map("$limit" -> other)
+    }
+
+  /**
+    * The stage that renames internal fields to their labels (a label with a dot cannot be a field name of $addFields / $project). Only MongoDB 4.4
+    * operators: the row without the internal fields is concatenated with the (field, label) pairs of the fields that exist, so a missing internal
+    * field leaves the row unchanged. The renamed fields come last in the row, in the given order.
+    */
+  private[sql] def renameStage(renames: List[(String, String)]): Map[String, Any] = {
+    val internalFields = renames.map(_._1)
+    val kept = Map(
+      "$filter" -> Map(
+        "input" -> Map("$objectToArray" -> "$$ROOT"),
+        "as"    -> "entry",
+        "cond"  -> Map("$not" -> List(Map("$in" -> List("$$entry.k", internalFields))))
+      )
+    )
+    val renamed = Map(
+      "$filter" -> Map(
+        "input" -> renames.map {
+          case (field, label) => Map("k" -> Map("$literal" -> label), "v" -> ("$" + field))
+        },
+        "as"   -> "pair",
+        "cond" -> Map("$ne" -> List(Map("$type" -> "$$pair.v"), "missing"))
+      )
+    )
+    Map("$replaceRoot" -> Map("newRoot" -> Map("$arrayToObject" -> Map("$concatArrays" -> List(kept, renamed)))))
+  }
+
+  private[sql] def convertSelectStatement(select: Select): Unit = {
+    select.getSelectBody match {
+      case plainSelect: PlainSelect =>
+        val selectItems   = Option(plainSelect.getSelectItems).map(_.asScala).getOrElse(List.empty)
+        val maybeDistinct = Option(plainSelect.getDistinct)
+        rejectPlaceholders("the select list", Option(plainSelect.getSelectItems).map(_.toString), scalarsAllowed = true)
+        rejectPlaceholders("GROUP BY", Option(plainSelect.getGroupBy).map(_.toString))
+        rejectPlaceholders("ORDER BY", Option(plainSelect.getOrderByElements).map(_.toString))
+        rejectPlaceholders("JOIN", Option(plainSelect.getJoins).map(_.toString))
+
+        // DISTINCT groups by the selected columns: a computed expression cannot be such a key
+        if (maybeDistinct.nonEmpty && selectItems.exists(sI => isComputedExpression(unwrapSingle(sI.getExpression.asInstanceOf[Expression])))) {
+          throw new IllegalArgumentException("DISTINCT is not supported with functions or arithmetic in the select list")
+        }
+        selectItems.foreach(
+          sI => {
+            val item = unwrapSingle(sI.getExpression.asInstanceOf[Expression])
+            if (containsFunctionCall(item)) {
+              functionInSelect = maybeDistinct.isEmpty
+            }
+            // an aggregate function (also inside a function or arithmetic) makes the query one group
+            if (aggregatesIn(item).nonEmpty) {
+              keepOneDocument = maybeDistinct.isEmpty
+            }
+            sI match {
+              case se: SelectItem[Expression] =>
+                val expressionName = se.getExpression.toString
+                Option(se.getAlias).map(a => unquoteName(a.getName)).filter(_.startsWith("$")).foreach {
+                  _ => throw new InvalidStatementException("an output label must not start with $")
+                }
+                // the same label as labelOfItem (a parenthesis around the item is no part of it)
+                val keyFromSelect =
+                  Option(se.getAlias).map(a => unquoteName(a.getName)).getOrElse(if (item.isInstanceOf[Column]) unquoteParts(item.toString) else item.toString)
+                if (keyFromSelect != "*" && !keyFromSelect.endsWith(".*")) {
+                  keysFromSelect += keyFromSelect
+                }
+                if (expressionName == "*" || expressionName.endsWith(".*")) {
+                  selectsAllColumns = true
+                }
+            }
+          }
+        )
+        val aliasList = ArrayBuffer[String]()
+        sqlCommandType = SQLCommandType.Select
+        def convertFromItemToTable(fromItem: FromItem): Table = fromItem match {
+          // keep the parsed table: new Table(String) re-quotes `a`.`b` wrongly; the fully qualified name has no alias
+          case t: Table => t
+          case other    => convertOtherFromItem(other)
+        }
+        def convertOtherFromItem(fromItem: FromItem): Table = {
+          val tableName = Option(fromItem.getAlias)
+            .map(
+              a => fromItem.toString.replace(a.toString, "")
+            )
+            .getOrElse(fromItem)
+            .toString
+          new Table(tableName)
+        }
+        sqlTable = convertFromItemToTable(plainSelect.getFromItem)
+        alias = Option(plainSelect.getFromItem.getAlias).map(
+          alias => {
+            val aliasName = unquoteName(alias.getName)
+            aliasList += aliasName
+            aggregatePipeline += Map("$project" -> Map("_id" -> 0, aliasName -> "$$ROOT"))
+            aliasName
+          }
+        )
+        val baseAliased = alias.nonEmpty
+        // an unaliased base table of a join is addressed by its table name like an alias
+        if (alias.isEmpty && Option(plainSelect.getJoins).exists(!_.isEmpty)) {
+          val tableAlias = unquoteName(sqlTable.getName.trim)
+          alias = Some(tableAlias)
+          aliasList += tableAlias
+          aggregatePipeline += Map("$project" -> Map("_id" -> 0, tableAlias -> "$$ROOT"))
+        }
+        val matchedJoinStatements                  = ArrayBuffer[Expression]()
+        val joinNames                              = ArrayBuffer[String]()
+        val baseTableName                          = unquoteName(sqlTable.getName.trim)
+        // the parts of the qualified name of an unaliased base table (`db.people`): the full name is a qualifier like the table name
+        val baseFullParts = if (baseAliased) List.empty[String] else splitName(sqlTable.getFullyQualifiedName).map(unquoteName)
+        def stripBaseSchema(parts: List[String]): List[String] =
+          if (baseFullParts.size > 1 && parts.size > baseFullParts.size && parts.zip(baseFullParts).forall(p => p._1.equalsIgnoreCase(p._2))) baseTableName :: parts.drop(baseFullParts.size)
+          else parts
+        // table names that have an alias are no qualifiers any more
+        val aliasedTableNames = ArrayBuffer[String]()
+        if (baseAliased) aliasedTableNames += baseTableName
+        var usesMergedRow = false
+        // The column resolver of every clause (select list, ON, WHERE, GROUP BY, aggregate arguments, HAVING, ORDER BY).
+        // Returns the document path before any $group and whether the column was qualified by a table or alias.
+        // - single table without alias: the row is the document, `people.col` and `col` are `col`
+        // - alias or join: every table is nested under its alias (or table name); `t.col` is `t.col`,
+        //   an unqualified `col` is `alias.col` for a single table and the merged row of all tables in FROM order
+        //   (a later table wins on the same field name, like `*`) for a join
+        // - a dotted name whose prefix is no table or alias is a nested field (`address.city`)
+        // - a table name used after it got an alias is an error
+        // a part that is empty or starts with $ would be an operator or a variable in a field path
+        def rejectInvalidParts(parts: List[String]): Unit =
+          if (parts.exists(part => part.isEmpty || part.startsWith("$"))) {
+            concatReject(s"the column <${parts.mkString(".")}> is not a valid field path")
+          }
+        def resolveColumn(name: String, tables: Seq[String]): (String, Boolean) = {
+          // every part is unquoted ("people".name, "address"."city"); only the first part is compared with a table or alias
+          val parts     = stripBaseSchema(splitName(name).map(unquoteName))
+          rejectInvalidParts(parts)
+          val dot       = parts.size > 1
+          val qualifier = if (dot) parts.head else ""
+          val rest      = parts.tail.mkString(".")
+          val plain     = parts.mkString(".")
+          tables.find(_.equalsIgnoreCase(qualifier)) match {
+            case Some(table) => (table + "." + rest, true)
+            case None =>
+              if (dot && alias.isEmpty && qualifier.equalsIgnoreCase(baseTableName)) (rest, true)
+              else if (dot && aliasedTableNames.exists(_.equalsIgnoreCase(qualifier))) throw new IllegalArgumentException(s"unknown table or alias $qualifier")
+              else if (alias.isEmpty) (plain, false)
+              else if (joinNames.isEmpty) (alias.get + "." + plain, false)
+              else {
+                usesMergedRow = true
+                (MergedRowField + "." + plain, false)
+              }
+          }
+        }
+        def columnPath(expression: Expression): String =
+          expression match {
+            case c: Column => resolveColumn(c.toString, alias.toList ++ joinNames)._1
+            case other     => other.toString
+          }
+        Option(plainSelect.getJoins)
+          .map(_.asScala)
+          .getOrElse(List.empty)
+          .foreach(
+            join => {
+              var lookupMap = Map[String, Any]()
+              // the collection of the joined table from its parsed name (unquoted, no alias; a single quote is dropped like in getCollection)
+              val joinCollection = join.getRightItem match {
+                case t: Table =>
+                  if (t.getSchemaName != null) {
+                    throw new InvalidStatementException("a JOIN on a collection of another database is not supported, $lookup reads collections of the same database")
+                  }
+                  splitName(t.getFullyQualifiedName).map(part => unquoteName(part.trim).replace("'", "")).mkString(".")
+                case _: net.sf.jsqlparser.statement.select.ParenthesedSelect =>
+                  throw new InvalidStatementException("a subquery in JOIN is not supported")
+                case other => unquoteParts(Option(other.getAlias).fold(other.toString)(a => other.toString.replace(a.toString, "")).trim)
+              }
+              join.getRightItem.getAlias match {
+                case null =>
+                  lookupMap += "from" -> joinCollection
+                  lookupMap += "as"   -> joinCollection
+                case _ =>
+                  lookupMap += "from" -> joinCollection
+                  lookupMap += "as"   -> unquoteName(join.getRightItem.getAlias.getName)
+                  aliasedTableNames += (join.getFromItem match {
+                    case t: Table => unquoteName(t.getName.trim)
+                    case _        => unquoteName(lookupMap("from").toString.trim)
+                  })
+              }
+              val joinName             = lookupMap("as").toString
+              val earlierTables        = alias.toList ++ joinNames
+              joinNames += joinName
+              // the field of a column qualified by a table (quotes removed, qualifier matched ignoring case): "j""k".pid is pid for the table j"k
+              def fieldOf(c: Column, table: String): Option[String] = {
+                val fieldParts = stripBaseSchema(splitName(c.getFullyQualifiedName).map(unquoteName))
+                rejectInvalidParts(fieldParts)
+                val text = fieldParts.mkString(".")
+                if (text.length > table.length + 1 && text.regionMatches(true, 0, table + ".", 0, table.length + 1)) Some(text.substring(table.length + 1))
+                else None
+              }
+
+              if (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) {
+                join.getOnExpressions.asScala.foreach(
+                  e => {
+                    val equalsTo = e.asInstanceOf[EqualsTo]
+                    aliasList += joinName
+                    // one side is a column of the joined table, the other a qualified column of an earlier table
+                    val (joinSide, otherSide) = List(equalsTo.getLeftExpression, equalsTo.getRightExpression).partition {
+                      case c: Column => fieldOf(c, joinName).isDefined
+                      case _         => false
+                    }
+                    val localField = otherSide match {
+                      case List(c: Column) => Some(resolveColumn(c.toString, earlierTables)).filter(_._2).map(_._1)
+                      case _               => None
+                    }
+                    (joinSide, localField) match {
+                      case (List(foreign: Column), Some(local)) =>
+                        lookupMap += "localField"   -> local
+                        lookupMap += "foreignField" -> fieldOf(foreign, joinName).getOrElse("")
+                      case _ =>
+                        throw new IllegalArgumentException("join on expression must contain collection and lookup collection")
+                    }
+                  }
+                )
+              }
+              else {
+                // comma join: every `a.x = b.y` of the WHERE clause (AND only) that compares a column of the joined table with a qualified
+                // column of an earlier table is a condition of this lookup, in either order; it is not part of the $match
+                def qualifiedBy(c: Column, table: String): Boolean = fieldOf(c, table).isDefined
+                val conditions = findEqualStatements(plainSelect.getWhere).toList.flatMap {
+                  stmt =>
+                    (stmt.getLeftExpression, stmt.getRightExpression) match {
+                      case (l: Column, r: Column) =>
+                        def earlier(c: Column) = earlierTables.exists(qualifiedBy(c, _))
+                        if (qualifiedBy(l, joinName) && earlier(r)) Some((stmt, r, l))
+                        else if (qualifiedBy(r, joinName) && earlier(l)) Some((stmt, l, r))
+                        else None
+                      case _ => None
+                    }
+                }
+                matchedJoinStatements ++= conditions.map(_._1)
+                lookupMap += "let" -> conditions.zipWithIndex.map {
+                  case ((_, local, _), i) => s"localVariable$i" -> ("$" + resolveColumn(local.toString, earlierTables)._1)
+                }.toMap
+                val matches = conditions.zipWithIndex.map {
+                  case ((_, _, foreign), i) => Map("$eq" -> List("$$localVariable" + i, "$" + fieldOf(foreign, joinName).getOrElse("")))
+                }
+                // without a condition the comma join is a cross join
+                lookupMap += "pipeline" -> (if (matches.isEmpty) List.empty else List(Map("$match" -> Map("$expr" -> Map("$and" -> matches)))))
+              }
+
+              if (!aliasList.contains(lookupMap("as").toString)) {
+                aliasList += lookupMap("as").toString
+              }
+              aggregatePipeline += Map("$lookup" -> lookupMap)
+              aggregatePipeline += Map("$unwind" -> Map("path" -> s"$$${lookupMap("as")}", "preserveNullAndEmptyArrays" -> false))
+            }
+          )
+        // a merged row of all tables is added here when an unqualified column of a join is used (see resolveColumn)
+        val rowStageIndex = aggregatePipeline.size
+        // a function on the left side of a WHERE comparison would be a field named like the call and match nothing
+        def wherePath(expression: Expression): String = {
+          val unwrapped = unwrapSingle(expression)
+          rejectExpressionInWhere(unwrapped)
+          columnPath(unwrapped)
+        }
+        Option(plainSelect.getWhere).foreach {
+          where =>
+            val filterQuery = mutable.Map[String, Any]()
+            parseWhere(where, filterQuery, matchedJoinStatements.toList, wherePath)
+            aggregatePipeline += Map("$match" -> filterQuery)
+        }
+        val maybeGroupByElement = Option(plainSelect.getGroupBy)
+        def isAllColumns(item: Any): Boolean = item.toString.equalsIgnoreCase("*") || item.toString.endsWith(".*")
+        val hasAllColumns = selectItems.exists(
+          i => isAllColumns(i)
+        )
+        val qualifiers = ((if (baseFullParts.size > 1) List(baseFullParts.mkString(".")) else List.empty[String]) ++ alias.toList ++ List(baseTableName) ++ joinNames).filter(_.nonEmpty)
+        def isStar(se: SelectItem[?]): Boolean = isAllColumns(se)
+        // `distinct(name)` selects the column name
+        def itemExpression(se: SelectItem[?]): Expression = unwrapSingle(se.getExpression.asInstanceOf[Expression])
+        def isFunction(expression: Expression): Boolean = expression.isInstanceOf[net.sf.jsqlparser.expression.Function]
+        def isComputedItem(se: SelectItem[?]): Boolean = isComputedExpression(itemExpression(se))
+        // GROUP BY, DISTINCT (grouped by the selected columns) and aggregate functions without GROUP BY group the rows
+        val grouped = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || keepOneDocument || plainSelect.getHaving != null
+        // no fallback row in the JDBC statement: a HAVING decides about the single group of an aggregate query (see the $facet below)
+        groupsByColumns = maybeGroupByElement.nonEmpty || maybeDistinct.nonEmpty || plainSelect.getHaving != null
+        // an aggregate without GROUP BY and DISTINCT returns at most one row: its whole ORDER BY cannot change the order and is
+        // ignored (as in 3.3.7), whatever it contains; HAVING is still validated
+        val singleRow = maybeGroupByElement.isEmpty && maybeDistinct.isEmpty && grouped
+        if (grouped && hasAllColumns) {
+          selectItems.find(se => !isStar(se) && !se.getExpression.isInstanceOf[Column]).foreach {
+            se => throw new IllegalArgumentException(s"expression '${se.getExpression}' next to * is not supported, select columns or aliased columns only")
+          }
+          throw new IllegalArgumentException("* cannot be combined with GROUP BY, DISTINCT or aggregate functions")
+        }
+        // without grouping every item is a column, a function or arithmetic expression, or a literal (the grouped items are checked below)
+        if (!grouped) {
+          selectItems.filterNot(isStar(_)).foreach {
+            se =>
+              itemExpression(se) match {
+                case _: Column => ()
+                case e if isComputedExpression(e) => ()
+                case other => selectReject(s"${constructName(other)} is not supported in the select list")
+              }
+          }
+        }
+        def labelOf(expression: Expression): String =
+          if (expression.isInstanceOf[Column]) selectLabel(unquoteParts(expression.toString), qualifiers) else expression.toString
+        def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(a => unquoteName(a.getName)).getOrElse(labelOf(itemExpression(se)))
+        // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
+        def expandTable(qualifier: String): Any = {
+          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(unquoteName(qualifier)))
+          joined match {
+            case Some(name) => "$" + name
+            case None =>
+              if (unquoteName(qualifier).equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
+              else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
+          }
+        }
+        // with an alias or a join a column that names no table is read from its resolved path and copied to its label
+        def rowResolved(expression: Expression): Boolean =
+          alias.nonEmpty && !grouped && (expression match {
+            case c: Column => !resolveColumn(c.toString, alias.toList ++ joinNames)._2
+            case _         => false
+          })
+        // the keys: the GROUP BY columns, with DISTINCT the selected columns (DISTINCT with GROUP BY and without aggregates:
+        // the selected GROUP BY columns, so an unselected GROUP BY column does not split the rows)
+        val selectedColumns = selectItems.toList.map(itemExpression).filterNot(isFunction).distinctBy(columnPath)
+        maybeGroupByElement.foreach {
+          groupBy =>
+            groupBy.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrapSingle(e)).foreach {
+              case _: Column => ()
+              case e if isLiteralValue(e) => selectReject("positions and literals are not supported in GROUP BY, group by a column")
+              case _ => selectReject("expressions in GROUP BY are not supported, group by a column")
+            }
+        }
+        val keyExpressions: List[Expression] = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrapSingle(e))) match {
+          case Some(groupBy) if maybeDistinct.nonEmpty && !selectItems.exists(se => isFunction(itemExpression(se))) =>
+            selectedColumns.foreach {
+              c =>
+                if (!groupBy.exists(g => columnPath(g) == columnPath(c))) {
+                  throw new IllegalArgumentException(s"column '$c' must be in GROUP BY or inside an aggregate function")
+                }
+            }
+            selectedColumns
+          case Some(groupBy)                     => groupBy
+          case None if maybeDistinct.nonEmpty    => selectedColumns
+          case None                              => List.empty
+        }
+        // group key field after $group -> resolved path before $group; a key keeps its plain name unless that name
+        // is used by another key, contains a dot or is `_id`, then it gets a generated field name
+        val groupKeys: List[(String, String)] = {
+          val labels = keyExpressions.map(labelOf)
+          keyExpressions.zip(labels).zipWithIndex.map {
+            case ((g, label), i) =>
+              val plain = label != "_id" && !label.contains('.') && labels.count(_.equalsIgnoreCase(label)) == 1
+              (if (plain) label else s"$GroupKeyPrefix$i") -> columnPath(g)
+          }
+        }
+        // the field of a group key after $group: a column is matched by its resolved path
+        def groupKeyOf(expression: Expression): Option[String] =
+          expression match {
+            case c: Column if groupKeys.nonEmpty =>
+              val path = columnPath(c)
+              groupKeys.find(_._2 == path).map(_._1)
+            case _ => None
+          }
+        // ORDER BY and HAVING: a select alias names its item (the output column wins over a source column of the same name)
+        val selectAliases: Map[String, Expression] =
+          selectItems.toList.flatMap(se => Option(se.getAlias).map(a => unquoteName(a.getName).toLowerCase -> itemExpression(se))).toMap
+        def aliasTarget(expression: Expression): Expression =
+          unwrapSingle(expression) match {
+            // the parser splits a dot inside quotes ("p.q" is the qualified column p.q), so a column with a dot is never an alias
+            case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(unquoteName(c.toString).toLowerCase, c)
+            case other                                  => other
+          }
+        // The functions and the arithmetic of the select list are computed in one $addFields stage (after $group): every distinct
+        // expression gets an internal field, the output column is a copy of it under its label. A function or arithmetic expression of
+        // ORDER BY that is not selected is computed too (the final $project drops its field); the same expression (by its normalized text) is one field.
+        val orderTargets: List[Expression] =
+          Option(plainSelect.getOrderByElements).filterNot(_ => singleRow).map(_.asScala.toList).getOrElse(List.empty).map(e => aliasTarget(e.getExpression))
+        // a signed literal (ORDER BY -1, -(-1), -'x') is a position like ORDER BY 1; checked here, not in isLiteralValue, so SELECT -1 stays a constant column
+        def isSignedNumber(e: Expression): Boolean = e match {
+          case s: SignedExpression =>
+            val inner = unwrapSingle(s.getExpression)
+            isLiteralValue(inner) || isSignedNumber(inner)
+          case _ => false
+        }
+        // a position (ORDER BY 1) or a literal (also NULL) sorts by no field: it is rejected instead of ignored (also when the ORDER BY of an aggregate query is not used);
+        // the raw element is checked, a label that stands for a literal (SELECT 'x' AS k ... ORDER BY k) is a column
+        Option(plainSelect.getOrderByElements).map(_.asScala.toList).getOrElse(List.empty).map(e => unwrapSingle(e.getExpression)).find(e => isLiteralValue(e) || isSignedNumber(e)).foreach {
+          _ => selectReject("positions and literals are not supported in ORDER BY, order by a column")
+        }
+        // an aggregate needs a group: without grouping it would sort by a field named like the call
+        orderTargets.find(e => aggregatesIn(e).nonEmpty).foreach {
+          e => if (!grouped) selectReject(s"an aggregate function in ORDER BY needs GROUP BY or an aggregate select list, '$e' is not supported here")
+        }
+        def isOrderComputed(e: Expression): Boolean = isComputedExpression(e) && !isLiteralValue(e)
+        val computedExpressions: List[Expression] = (selectItems.toList.map(itemExpression).filter(isComputedExpression) ++ orderTargets.filter(isOrderComputed)).distinctBy(expressionKey)
+        val computedFields: Map[String, String] = computedExpressions.zipWithIndex.map { case (e, i) => expressionKey(e) -> s"$ComputedPrefix$i" }.toMap
+        def computedField(expression: Expression): Option[String] = if (isComputedExpression(expression)) computedFields.get(expressionKey(expression)) else None
+        // the aggregate functions of a HAVING condition
+        def functionsIn(expression: Expression): List[net.sf.jsqlparser.expression.Function] =
+          aliasTarget(expression) match {
+            case f: net.sf.jsqlparser.expression.Function if isConcat(f) =>
+              Option(f.getParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty).flatMap(a => functionsIn(a))
+            case f: net.sf.jsqlparser.expression.Function                    => List(f)
+            case b: BinaryExpression           => functionsIn(b.getLeftExpression) ++ functionsIn(b.getRightExpression)
+            case n: NotExpression                                           => functionsIn(n.getExpression)
+            case b: Between                                                 => functionsIn(b.getLeftExpression)
+            case i: InExpression                                            => functionsIn(i.getLeftExpression)
+            case i: IsNullExpression                                        => functionsIn(i.getLeftExpression)
+            case p: ParenthesedExpressionList[?]                            => p.asScala.toList.flatMap(e => functionsIn(e))
+            case _                                                          => List.empty
+          }
+        // every aggregate of the query (select list, HAVING, ORDER BY), matched by its text with lower case function names (the column names keep their case); its field after $group
+        // is its text, or a generated name when the text contains a dot (not allowed in a field name)
+        val aggregates: List[net.sf.jsqlparser.expression.Function] =
+          if (!grouped) List.empty
+          else
+            (selectItems.toList.map(itemExpression).flatMap(aggregatesIn) ++ orderTargets.filter(isOrderComputed).flatMap(aggregatesIn) ++
+              (Option(plainSelect.getHaving).toList.flatMap(functionsIn) ++ orderTargets).collect {
+                // a selected function or arithmetic expression (also by its alias) is computed, not an aggregate
+                case f: net.sf.jsqlparser.expression.Function if computedField(f).isEmpty => f
+              }).distinctBy(expressionKey)
+        // only aggregate functions can be evaluated after grouping, other functions of HAVING and ORDER BY (lower(name), ...) are rejected
+        aggregates.find(f => !AggregateAccumulators.contains(f.getName.toLowerCase)).foreach {
+          f => throw new IllegalArgumentException(s"function '$f' is not an aggregate function and is not supported with GROUP BY, DISTINCT, HAVING or aggregate functions")
+        }
+        val aggregateFields: Map[String, String] = aggregates.zipWithIndex.map {
+          case (f, i) => expressionKey(f) -> (if (f.toString.contains(".")) s"$AggregatePrefix$i" else f.toString)
+        }.toMap
+        def aggregateField(expression: Expression): String = aggregateFields.getOrElse(expressionKey(expression), expression.toString)
+        // the field of a group key or an aggregate after $group
+        def groupedField(expression: Expression): Option[String] =
+          groupKeyOf(expression).orElse(if (isAggregateFunction(expression)) Some(aggregateField(expression)) else None)
+        def outputPath(se: SelectItem[?]): String =
+          computedField(itemExpression(se)).getOrElse(
+            if (grouped) groupedField(itemExpression(se)).getOrElse(columnPath(itemExpression(se))) else columnPath(itemExpression(se))
+          )
+        // an aggregate function as $group accumulator, plus the value computed from the collected set for DISTINCT (SQL: NULL is no value):
+        // count(*) / count(1) count rows, count(x) the rows where x is not NULL, sum/avg/min/max/... are the accumulator of the same name
+        def accumulator(f: net.sf.jsqlparser.expression.Function, field: String): (Any, Option[Any]) = {
+          val name = f.getName.toLowerCase
+          val arguments: List[Expression] = Option(f.getParameters).map(_.asScala.toList.map(e => unwrapSingle(e))).getOrElse(List.empty)
+          arguments match {
+            case Nil if name == "count" && !f.isDistinct                                                            => (Map("$sum" -> 1), None)
+            case List(a) if name == "count" && !f.isDistinct && (a.toString == "*" || a.isInstanceOf[LongValue]) =>
+              (Map("$sum" -> 1), None)
+            case List(c: Column) =>
+              val path = "$" + columnPath(c)
+              if (f.isDistinct && name != "min" && name != "max") {
+                val values = Map("$filter" -> Map("input" -> ("$" + field), "cond" -> Map("$ne" -> List("$$this", null))))
+                val value = name match {
+                  case "count"         => Map("$size" -> values)
+                  case "sum" | "avg"   => Map(AggregateAccumulators(name) -> values)
+                  case _               => throw new IllegalArgumentException(s"DISTINCT is not supported in the aggregate function '$f'")
+                }
+                (Map("$addToSet" -> path), Some(value))
+              }
+              else if (name == "count") {
+                (Map("$sum" -> Map("$cond" -> List(Map("$eq" -> List(Map("$ifNull" -> List(path, null)), null)), 0, 1))), None)
+              }
+              else {
+                (Map(AggregateAccumulators(name) -> path), None)
+              }
+            case _ => throw new IllegalArgumentException(s"aggregate function '$f' needs a column as argument")
+          }
+        }
+        if (grouped) {
+          selectItems.foreach {
+            se =>
+              itemExpression(se) match {
+                case c: Column =>
+                  if (groupKeyOf(c).isEmpty) {
+                    throw new IllegalArgumentException(s"column '$c' must be in GROUP BY or inside an aggregate function")
+                  }
+                case e if isAggregateFunction(e) =>
+                // functions and arithmetic are checked when they are computed
+                case e if isComputedExpression(e) =>
+                case other =>
+                  throw new IllegalArgumentException(s"expression '$other' is not supported with GROUP BY, DISTINCT or aggregate functions")
+              }
+          }
+          val computed     = aggregates.map(f => aggregateField(f) -> accumulator(f, aggregateField(f)))
+          val accumulators = computed.map { case (field, (acc, _)) => field -> acc }
+          val groupId      = ListMap.from(groupKeys.map { case (field, path) => field -> ("$" + path) })
+          val firsts       = groupKeys.map { case (field, path) => field -> Map("$first" -> ("$" + path)) }
+          val groupMap     = ListMap[String, Any]("_id" -> groupId) ++ accumulators ++ firsts
+          val distinctValues = computed.collect { case (field, (_, Some(value))) => field -> value }
+          val groupStages: List[Map[String, Any]] =
+            List(Map[String, Any]("$group" -> groupMap)) ++ (if (distinctValues.nonEmpty) List(Map[String, Any]("$addFields" -> ListMap.from(distinctValues))) else Nil)
+          if (singleRow && (plainSelect.getHaving != null || computedExpressions.nonEmpty)) {
+            // HAVING without GROUP BY: an empty input is one group of the empty aggregate (count 0, every other aggregate NULL) that
+            // the HAVING condition decides about; $facet always outputs one document, so the group falls back to that row.
+            // The same for a function or arithmetic expression over aggregates (`coalesce(max(age), 0)`, `count(*) * 2`): it is computed on the empty aggregate
+            val emptyAggregate = ListMap.from(aggregates.map(f => aggregateField(f) -> (if (f.getName.equalsIgnoreCase("count")) 0 else null)))
+            aggregatePipeline += Map("$facet" -> Map("g" -> groupStages))
+            aggregatePipeline += Map("$unwind" -> Map("path" -> "$g", "preserveNullAndEmptyArrays" -> true))
+            aggregatePipeline += Map("$replaceRoot" -> Map("newRoot" -> Map("$ifNull" -> List("$g", Map("$literal" -> emptyAggregate)))))
+          }
+          else {
+            groupStages.foreach(stage => aggregatePipeline += stage)
+          }
+        }
+        // functions and arithmetic: columns are the resolved path before $group, with $group only a group key (a column outside GROUP BY is
+        // not defined for the group), an aggregate function is its accumulator field
+        val computedStage: Option[Map[String, Any]] = if (computedExpressions.isEmpty) None
+        else {
+          val stage = computedExpressions.map {
+            item =>
+              def column(c: Column): String = {
+                if (grouped) {
+                  "$" + groupKeyOf(c).getOrElse(selectReject(s"'$item' uses the column '$c' which is not in GROUP BY"))
+                }
+                else {
+                  val path = columnPath(c)
+                  // a numeric part is no array index in an aggregation expression
+                  if (path.split('.').exists(part => part.nonEmpty && part.forall(ch => ch >= '0' && ch <= '9'))) {
+                    selectReject("an array index is not supported in a column of a function or arithmetic in the select list")
+                  }
+                  "$" + path
+                }
+              }
+              // a number, a boolean or NULL as the whole expression is a literal ($addFields takes a text as a field path)
+              val expression = selectCalc(item, column, f => aggregateField(f)).expression match {
+                case value if value == null || value.isInstanceOf[Number] || value.isInstanceOf[Boolean] => Map("$literal" -> value)
+                case other                                                                               => other
+              }
+              computedFields(expressionKey(item)) -> expression
+          }
+          Some(Map("$addFields" -> ListMap.from(stage)))
+        }
+        // without ORDER BY or HAVING on a computed field the non-grouped query computes the fields after $sort, $skip and $limit (only the returned rows)
+        val lateComputed = !grouped && !hasAllColumns && computedStage.nonEmpty && !orderTargets.exists(t => computedField(t).isDefined)
+        if (!lateComputed) computedStage.foreach(stage => aggregatePipeline += stage)
+        // before $group the resolved path, after $group the field of the group key or aggregate; a computed expression is its internal field
+        def orderPath(expression: Expression): String = {
+          val target = aliasTarget(expression)
+          if (computedField(target).isDefined) computedField(target).get
+          else if (grouped) {
+            groupedField(target).getOrElse(
+              throw new IllegalArgumentException(s"expression '$target' is not supported in ORDER BY or HAVING with GROUP BY, DISTINCT or aggregate functions, use a group column, an aggregate function or an alias")
+            )
+          }
+          else columnPath(target)
+        }
+        Option(plainSelect.getHaving()).foreach {
+          having =>
+            val filterQuery = mutable.Map[String, Any]()
+            parseWhere(having, filterQuery, List.empty, orderPath)
+            aggregatePipeline += Map("$match" -> filterQuery)
+        }
+        // DISTINCT with GROUP BY and aggregates: the rows are grouped by every GROUP BY column first, then the rows that are equal
+        // in all selected output fields collapse (without aggregates the selected GROUP BY columns are the keys, see keyExpressions)
+        if (maybeDistinct.nonEmpty && maybeGroupByElement.nonEmpty && selectItems.exists(se => isFunction(itemExpression(se)))) {
+          val fields = selectItems.toList.map(outputPath).distinct
+          aggregatePipeline += Map(
+            "$group" -> (ListMap[String, Any]("_id" -> ListMap.from(fields.map(f => f -> ("$" + f)))) ++ fields.map(f => f -> Map("$first" -> ("$" + f))))
+          )
+        }
+        // with DISTINCT only the selected output exists after $group: ORDER BY must name a selected column, alias or aggregate (standard SQL)
+        def selected(expression: Expression): Boolean =
+          selectItems.exists {
+            se =>
+              (itemExpression(se), expression) match {
+                case (c: Column, o: Column) => columnPath(c) == columnPath(o)
+                case (item, o)              => isFunction(item) && expressionKey(item) == expressionKey(o)
+              }
+          }
+        Option(plainSelect.getOrderByElements).foreach {
+          orderBy =>
+            if (maybeDistinct.nonEmpty) {
+              orderBy.asScala.map(_.getExpression).find(e => !selected(aliasTarget(e))).foreach {
+                e => throw new IllegalArgumentException(s"ORDER BY with DISTINCT needs a selected column, '$e' is not selected")
+              }
+            }
+            val elements = if (singleRow) List.empty else orderBy.asScala.toList
+            // a column, an aggregate function, a function or arithmetic expression (computed) or a literal; everything else would sort by no field
+            orderTargets.foreach {
+              case _: Column => ()
+              case e if isComputedExpression(e) || isAggregateFunction(e) => ()
+              case other => selectReject(s"${constructName(other)} is not supported in ORDER BY")
+            }
+            val keys = elements.map(e => orderPath(e.getExpression) -> (if (e.isAsc) 1 else -1))
+            // in ORDER BY order, the first occurrence of a field decides
+            if (keys.nonEmpty) aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
+        }
+        if (lateComputed) {
+          Option(plainSelect.getOffset).foreach(offset => aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset)))
+          Option(plainSelect.getLimit).foreach(limit => aggregatePipeline += limitStage(limit.getRowCount))
+          computedStage.foreach(stage => aggregatePipeline += stage)
+        }
+        val seenLabels = mutable.Map[String, String]()
+        selectItems.foreach {
+          case se: SelectItem[?] =>
+            val expression = se.getExpression.toString
+            if (isStar(se)) {
+              selectColumns += expression
+            }
+            else {
+              val label = labelOfItem(se)
+              // the same resolved column twice is one column, different columns with the same label are ambiguous
+              val source = itemExpression(se) match {
+                case c: Column => columnPath(c)
+                case other     => expressionKey(other)
+              }
+              seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
+                _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
+              }
+              seenLabels += label.toLowerCase -> source
+              itemExpression(se) match {
+                case f: net.sf.jsqlparser.expression.Function if f.getName.equalsIgnoreCase("count") => countLabels += label
+                case _                                                                          =>
+              }
+              selectColumns += label
+            }
+        }
+        // a select list with `*` or `t.*` is built in select order, a later item wins over an earlier field of the same name;
+        // `*` expands every table of the FROM clause in order
+        if (hasAllColumns) {
+          val parts = selectItems.zipWithIndex.flatMap {
+            case (se: SelectItem[?], index) =>
+              val expression = se.getExpression.toString
+              if (expression == "*") (alias.getOrElse(baseTableName) :: joinNames.toList).map(expandTable)
+              else if (expression.endsWith(".*")) List(expandTable(expression.substring(0, expression.length - 2)))
+              else {
+                if (!se.getExpression.isInstanceOf[Column]) {
+                  throw new IllegalArgumentException(s"expression '$expression' next to * is not supported, select columns or aliased columns only")
+                }
+                val label = selectColumns(index)
+                if (label.contains(".")) {
+                  throw new IllegalArgumentException(s"column '$label' next to * needs an alias (the label must not contain a dot)")
+                }
+                List(Map(label -> ("$" + outputPath(se))))
+              }
+          }
+          aggregatePipeline += Map("$replaceWith" -> Map("$mergeObjects" -> parts.toList))
+          // the fields of an ORDER BY expression are no part of the output (`select * from people order by lower(name)`)
+          if (computedFields.nonEmpty) aggregatePipeline += Map("$project" -> ListMap.from(computedFields.values.toList.sorted.map(f => f -> 0)))
+        }
+        // an aggregate label with a dot (`sum(p.age)`) cannot be a field name of $addFields / $project: the row holds it under its
+        // internal field, which the rename stage below renames to the label
+        def flatAggregateLabel(se: SelectItem[?]): Boolean = grouped && se.getAlias == null && isAggregateFunction(itemExpression(se)) && labelOfItem(se).contains(".")
+        // the label of a computed expression with a dot (also an alias) would create a nested document: its field is renamed like an aggregate
+        def flatLabel(se: SelectItem[?]): Boolean = flatAggregateLabel(se) || (isComputedItem(se) && labelOfItem(se).contains("."))
+        val flatLabels = selectItems.toList.filter(flatLabel)
+        if (selectItems.nonEmpty && !hasAllColumns) {
+          // a column whose output field is not its label (alias, unqualified column of a nested row, renamed group key) is copied to the label
+          def copied(se: SelectItem[?]): Boolean =
+            !flatLabel(se) && (se.getAlias != null || isComputedItem(se) || rowResolved(itemExpression(se)) || (grouped && groupedField(itemExpression(se)).exists(_ != labelOfItem(se))))
+          val fields: Map[String, Any] = selectItems.toList
+            .filter(copied)
+            .map(
+              se => labelOfItem(se) -> ("$" + outputPath(se))
+            )
+            .toMap
+
+          if (fields.nonEmpty) {
+            aggregatePipeline += Map("$addFields" -> fields)
+          }
+          aggregatePipeline += Map(
+            "$project" -> selectItems.toList
+              .map(
+                se => (if (copied(se)) labelOfItem(se) else outputPath(se)) -> 1
+              )
+              .toMap
+          )
+
+        }
+        if (aliasList.nonEmpty && !hasAllColumns) {
+          aliasList += "$$ROOT"
+          aggregatePipeline += Map(
+            "$replaceWith" -> Map(
+              "$mergeObjects" -> aliasList
+                .map(
+                  string => if (string.startsWith("$")) string else "$" + string
+                )
+                .toList
+            )
+          )
+        }
+        // the internal field of a label with a dot is renamed to the label inside the pipeline (MongoDB 4.4 compatible, a missing field stays missing)
+        if (flatLabels.nonEmpty) {
+          // a case variant of the same aggregate or expression shares the internal field and label: only the first is kept
+          aggregatePipeline += renameStage(flatLabels.map(se => outputPath(se) -> labelOfItem(se)).distinctBy(pair => (pair._1, pair._2.toLowerCase)))
+        }
+        if (usesMergedRow) {
+          aggregatePipeline.insert(
+            rowStageIndex,
+            Map("$addFields" -> Map(MergedRowField -> Map("$mergeObjects" -> (alias.toList ++ joinNames).map("$" + _))))
+          )
+        }
+        if (!lateComputed) {
+          Option(plainSelect.getOffset).foreach {
+            offset =>
+              aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset))
+          }
+          Option(plainSelect.getLimit).foreach {
+            limit =>
+              aggregatePipeline += limitStage(limit.getRowCount)
+          }
+        }
+      case _ => throw new IllegalArgumentException("not supported sql command type")
+    }
+  }
+
+  private[sql] def findEqualStatements(getWhere: Expression) = {
+    val equalStatements = ArrayBuffer[EqualsTo]()
+    def findEqualStatementsRec(expression: Expression): Unit = {
+      expression match {
+        case e: EqualsTo =>
+          equalStatements += e
+        case e: AndExpression =>
+          findEqualStatementsRec(e.getLeftExpression)
+          findEqualStatementsRec(e.getRightExpression)
+        case e: ParenthesedExpressionList[?] if e.size == 1 =>
+          findEqualStatementsRec(e.get(0))
+        case _ =>
+          ()
+      }
+    }
+    findEqualStatementsRec(getWhere)
+    equalStatements
+  }
+}
