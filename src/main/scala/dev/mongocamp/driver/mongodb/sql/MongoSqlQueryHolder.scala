@@ -549,7 +549,12 @@ class MongoSqlQueryHolder {
         }
       case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
         throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")
-      case _ => convertValue(expression)
+      case _ =>
+        convertValue(expression) match {
+          case n: java.lang.Number if n.longValue() < 0 || n.longValue() > Int.MaxValue =>
+            throw new IllegalArgumentException(s"the value $n for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}")
+          case other => other
+        }
     }
   }
 
@@ -648,10 +653,18 @@ class MongoSqlQueryHolder {
       if (whereDepth > MongoSqlQueryHolder.MaxWhereDepth) {
         throw new IllegalArgumentException(s"The WHERE condition is nested deeper than ${MongoSqlQueryHolder.MaxWhereDepth} levels")
       }
-      parseWhereNode(ex, queryMap, statementToIgnore, rawPath)
+      // redundant parentheses around a condition add no nesting to the filter
+      parseWhereNode(unwrapSingle(ex), queryMap, statementToIgnore, rawPath)
     }
     finally whereDepth -= 1
   }
+
+  // SQL LIMIT 0 returns no rows, MongoDB rejects $limit 0
+  private def limitStage(rowCount: Expression): Map[String, Any] =
+    convertScalarValue(rowCount) match {
+      case n: java.lang.Number if n.longValue() == 0 => Map("$match" -> Map("$expr" -> false))
+      case other                                    => Map("$limit" -> other)
+    }
 
   // the operands of a chain of the same operator in the order of the SQL, found iteratively (no recursion per term)
   private def flattenChain(ex: Expression, isSameOperator: Expression => Boolean, statementToIgnore: List[Expression]): List[Expression] = {
@@ -1381,7 +1394,7 @@ class MongoSqlQueryHolder {
         }
         if (lateComputed) {
           Option(plainSelect.getOffset).foreach(offset => aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset)))
-          Option(plainSelect.getLimit).foreach(limit => aggregatePipeline += Map("$limit" -> convertScalarValue(limit.getRowCount)))
+          Option(plainSelect.getLimit).foreach(limit => aggregatePipeline += limitStage(limit.getRowCount))
           computedStage.foreach(stage => aggregatePipeline += stage)
         }
         val seenLabels = mutable.Map[String, String]()
@@ -1491,7 +1504,7 @@ class MongoSqlQueryHolder {
           }
           Option(plainSelect.getLimit).foreach {
             limit =>
-              aggregatePipeline += Map("$limit" -> convertScalarValue(limit.getRowCount))
+              aggregatePipeline += limitStage(limit.getRowCount)
           }
         }
       case _ => throw new IllegalArgumentException("not supported sql command type")
