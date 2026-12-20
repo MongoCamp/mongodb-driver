@@ -622,6 +622,16 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     new MongoDbResultSet(null, data, 0, List("id", "address.city", "address.zip"))
   }
 
+  test("a path into a field of the row resolves in a fully loaded result, an unknown path throws") {
+    val data = List(Document("id" -> 1, "address" -> Document("city" -> "Berlin", "zip" -> 12345)))
+    val rs   = new MongoDbResultSet(null, data, 0, List("id", "address"))
+    assert(rs.next())
+    assertEquals(rs.getLong("address.zip"), 12345L)
+    assertEquals(rs.getString("address.city"), "Berlin")
+    intercept[SQLException](rs.getString("address.nope"))
+    intercept[SQLException](rs.getString("other.zip"))
+  }
+
   test("characterization: nested path labels are readable by label and not part of the written row") {
     val rs = nestedResultSet()
     assert(rs.next())
