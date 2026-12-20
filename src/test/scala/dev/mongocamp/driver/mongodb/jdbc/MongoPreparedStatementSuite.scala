@@ -1936,6 +1936,61 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val doc = provider.dao(reviewCollection).find(equal("name", "p7")).resultList().head
     assertEquals(doc.get("n").get.asNumber().intValue(), -7)
   }
+
+  test("execute of an update statement returns false with the update count") {
+    val conn = connection.asInstanceOf[MongoJdbcConnection]
+    val stmt = conn.createStatement()
+    val dao  = conn.getDatabaseProvider.dao("jdbc_regression_exec")
+    dao.insertOne(org.mongodb.scala.Document("k" -> 1, "v" -> 1)).result()
+    try {
+      assertEquals(stmt.execute("UPDATE jdbc_regression_exec SET v = 2 WHERE k = 1"), false)
+      assertEquals(stmt.getUpdateCount, 1)
+      assertEquals(stmt.getResultSet, null)
+      assertEquals(stmt.execute("INSERT INTO jdbc_regression_exec (k, v) VALUES (2, 2)"), false)
+      assertEquals(stmt.getUpdateCount, 1)
+      assertEquals(stmt.getResultSet, null)
+      assertEquals(stmt.execute("DELETE FROM jdbc_regression_exec WHERE k = 2"), false)
+      assertEquals(stmt.getUpdateCount, 1)
+      assertEquals(stmt.getResultSet, null)
+    }
+    finally dao.drop().result()
+  }
+
+  test("execute of a select returns true and update count -1") {
+    val stmt = connection.createStatement()
+    stmt.executeUpdate("DELETE FROM table_name WHERE column2 = 123;")
+    assertEquals(stmt.execute("SELECT * FROM people"), true)
+    assertEquals(stmt.getUpdateCount, -1)
+    assert(stmt.getResultSet != null)
+  }
+
+  test("execute loop terminates after a previous executeUpdate on the same statement") {
+    val stmt = connection.createStatement()
+    stmt.executeUpdate("DELETE FROM table_name WHERE column2 = 123;")
+    var hasResult = stmt.execute("SELECT * FROM people WHERE id = 1")
+    var iterations = 0
+    var finished   = false
+    while (!finished && iterations < 10) {
+      iterations += 1
+      if (hasResult) {
+        assert(stmt.getResultSet != null)
+      }
+      else if (stmt.getUpdateCount == -1) finished = true
+      if (!finished) hasResult = stmt.getMoreResults
+    }
+    assert(finished, "the execute/getMoreResults loop must terminate")
+  }
+
+  test("two statements of one connection are not equal") {
+    val conn = connection
+    val s1   = conn.createStatement()
+    val s2   = conn.prepareStatement("SELECT * FROM people")
+    assertNotEquals(s1, s2)
+    val set = new java.util.HashSet[AnyRef]()
+    set.add(s1)
+    set.add(s2)
+    assertEquals(set.size(), 2)
+  }
 }
 
 case class ParamHolder(m: Map[String, Any])
@@ -1947,5 +2002,4 @@ class SqlLikeNumber extends Number {
   override def floatValue(): Float   = 1f
   override def doubleValue(): Double = 1d
   override def toString: String      = "1) OR (1=1"
-
 }
