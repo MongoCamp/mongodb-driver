@@ -398,18 +398,24 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
     assertEquals(out.closes.get(), 1)
   }
 
-  test("a fatal error of close in onComplete without a write in flight reaches the caller and fails done") {
+  test("a fatal error of close in onComplete without a write in flight reaches the pool thread's uncaught handler and fails done") {
     val fatal = new GridFSFatalTestError
     val out = new TestOutput() {
       override def close(): Unit = throw fatal
     }
-    val (observer, _)       = subscribed(out)
-    var caught: Throwable = null
-    try observer.onComplete()
-    catch { case t: Throwable => caught = t }
-    assert(caught eq fatal, "onComplete threw " + caught)
-    val failure = doneFailure(observer)
-    assert(failure.isInstanceOf[ExecutionException] && (failure.getCause eq fatal), "done failed with " + failure)
+    val (observer, _) = subscribed(out)
+    val uncaught      = new LinkedBlockingQueue[Throwable]()
+    val previous      = Thread.getDefaultUncaughtExceptionHandler
+    Thread.setDefaultUncaughtExceptionHandler((_, t) => uncaught.add(t))
+    try {
+      // the close runs on the pool: onComplete itself returns normally
+      observer.onComplete()
+      val failure = doneFailure(observer)
+      assert(failure.isInstanceOf[ExecutionException] && (failure.getCause eq fatal), "done failed with " + failure)
+      val reported = uncaught.poll(timeoutSeconds, TimeUnit.SECONDS)
+      assert(reported eq fatal, "uncaught handler got " + reported)
+    }
+    finally Thread.setDefaultUncaughtExceptionHandler(previous)
   }
 
   test("onNext without onSubscribe fails done with an IllegalStateException and writes nothing") {
