@@ -11,7 +11,6 @@ import java.util.concurrent.atomic.AtomicReference
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
-import scala.runtime.AbstractFunction2
 import scala.util.control.NonFatal
 
 /** Publishes the content of an InputStream as ByteBuffers of at most `bufferSize` bytes (must be positive). The observable can be subscribed more than once: the
@@ -27,8 +26,13 @@ import scala.util.control.NonFatal
   * (synchronously in `subscribe`) and a rejected execution (on the thread of `request` or `subscribe`, after `onSubscribe` has returned). A fatal error thrown by
   * `onSubscribe` cancels the subscription and is rethrown to the caller of `subscribe`. Thread locals, MDC and the context class loader of the caller are not transferred to the pool
   * thread, which matters for the InputStream and for a lazy `open()`.
+  *
+  * The stream is closed on the I/O pool as well, never on the thread of `unsubscribe()` while a read is running: a cancel during a blocked read closes the stream after
+  * that read has returned, so a close never overlaps a read. If the pool rejects the close task, the stream is closed on the calling thread.
+  *
+  * A plain class with identity `equals` and `hashCode` (no `copy` of the case class generated, no `unapply`); the companion `apply` creates instances.
   */
-case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
+class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
   require(bufferSize > 0, "bufferSize must be positive, was " + bufferSize)
 
   /** true while at least one subscription of this observable is active (subscribed and not yet completed, failed or cancelled). It is false again after completion, so do not use it as a completed flag. */
@@ -100,12 +104,62 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       val stream = openStream.map(open => open()).getOrElse(inputStream)
       opened = Some(stream)
       // cancelled while the stream was being opened: nobody else will close it
-      if (terminated.get()) closeOnce()
+      if (terminated.get()) closeOnce(runInline = true)
       stream
     }
 
+    // guards `reading` and `closePending`: a close never runs while a read is in flight, the reader closes after its read returned
+    private val ioLock                  = new Object
+    private var reading                 = false
+    private var closePending            = false
+
+    // true when the read may start (not terminated yet); the stream cannot be closed before endRead
+    private def beginRead(): Boolean = ioLock.synchronized {
+      if (terminated.get()) false
+      else {
+        reading = true
+        true
+      }
+    }
+
+    private def endRead(): Unit = {
+      val close = ioLock.synchronized {
+        reading = false
+        closePending
+      }
+      if (close) closeNow()
+    }
+
+    // runInline: the caller is the draining I/O thread. Otherwise (unsubscribe) the close runs on the I/O pool, after the read in flight
+    private def closeOnce(runInline: Boolean): Unit = {
+      val action = ioLock.synchronized {
+        if (reading) {
+          closePending = true
+          0
+        }
+        else if (runInline) 1
+        else 2
+      }
+      if (action == 1) closeNow()
+      else if (action == 2) {
+        if (GridFSIo.isIoThread) closeNow()
+        else {
+          val started = new AtomicBoolean(false)
+          try executor.execute { () =>
+            started.set(true)
+            closeNow()
+          }
+          catch {
+            case NonFatal(e) if !started.get() =>
+              logger.debug(e.getMessage, e)
+              closeNow()
+          }
+        }
+      }
+    }
+
     // terminate and a concurrent open both may try to close: the stream is closed by the first one only
-    private def closeOnce(): Unit =
+    private def closeNow(): Unit =
       opened.foreach {
         stream =>
           if (streamClosed.compareAndSet(false, true)) {
@@ -117,10 +171,10 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       }
 
     // true for the one call that terminates the subscription: the stream is closed exactly once
-    private def terminate(closeStream: Boolean): Boolean =
+    private def terminate(closeStream: Boolean, runInline: Boolean = true): Boolean =
       if (terminated.compareAndSet(false, true)) {
         adjustSubscriptions(-1)
-        if (closeStream) closeOnce()
+        if (closeStream) closeOnce(runInline)
         true
       }
       else false
@@ -204,24 +258,29 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
 
     private def emitNext(): Unit = {
       // everything thrown while allocating, opening or reading is a publisher failure and ends in onError
+      // a close requested meanwhile (unsubscribe) waits in `closePending` and is performed by endRead, after the read has returned
       val read =
-        try {
-          // a fresh array per emission: consumers may process the buffer asynchronously
-          val chunk = new Array[Byte](bufferSize)
-          Some((chunk, source.read(chunk)))
-        }
-        catch {
-          case e: InterruptedException =>
-            fail(e)
-            Thread.currentThread.interrupt()
-            None
-          case NonFatal(t) =>
-            fail(t)
-            None
-          case t: Throwable =>
-            fail(t)
-            throw t
-        }
+        if (!beginRead()) None
+        else
+          try
+            try {
+              // a fresh array per emission: consumers may process the buffer asynchronously
+              val chunk = new Array[Byte](bufferSize)
+              Some((chunk, source.read(chunk)))
+            }
+            catch {
+              case e: InterruptedException =>
+                fail(e)
+                Thread.currentThread.interrupt()
+                None
+              case NonFatal(t) =>
+                fail(t)
+                None
+              case t: Throwable =>
+                fail(t)
+                throw t
+            }
+          finally endRead()
       read.foreach {
         case (chunk, len) =>
           if (len < 0) complete()
@@ -239,13 +298,16 @@ case class GridFSStreamObservable(inputStream: InputStream, bufferSize: Int = 10
       }
     }
 
-    override def unsubscribe(): Unit = terminate(closeStream = true)
+    override def unsubscribe(): Unit = terminate(closeStream = true, runInline = false)
 
     override def isUnsubscribed: Boolean = terminated.get()
   }
 }
 
-object GridFSStreamObservable extends AbstractFunction2[InputStream, Int, GridFSStreamObservable] {
+object GridFSStreamObservable {
+
+  /** Creates an observable for the stream (eager variant). */
+  def apply(inputStream: InputStream, bufferSize: Int = 1024 * 64): GridFSStreamObservable = new GridFSStreamObservable(inputStream, bufferSize)
 
   /** Creates an observable that opens its stream not before the first request of a subscription, so an unused or immediately cancelled observable never holds a file handle. Every subscription opens its own stream. */
   def apply(open: () => InputStream, bufferSize: Int): GridFSStreamObservable = {
