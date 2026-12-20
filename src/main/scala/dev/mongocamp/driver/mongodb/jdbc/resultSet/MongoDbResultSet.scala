@@ -22,7 +22,6 @@ import java.sql.ResultSet
 import java.sql.ResultSetMetaData
 import java.sql.RowId
 import java.sql.SQLException
-import java.sql.SQLTimeoutException
 import java.sql.SQLWarning
 import java.sql.SQLXML
 import java.sql.Statement
@@ -138,12 +137,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   private def sourceHasNext: Boolean =
     try source.hasNext
     catch {
-      case e: SQLException => throw e
-      case e: InterruptedException =>
-        Thread.currentThread().interrupt()
-        throw new SQLException(e.getMessage, e)
-      case e: Exception if MongoPreparedStatement.isTimeout(e) => throw new SQLTimeoutException(e.getMessage, e)
-      case e: Exception => throw new SQLException(e.getMessage, e)
+      case e: Exception => throw MongoPreparedStatement.toSqlException(e)
     }
 
   /** Set by the statement of a streaming result set: the fetch size it reads with (0 for a materialised result). */
@@ -799,8 +793,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   private def timed[T](block: => T): T =
     try block
     catch {
-      case e: SQLException                                                                => throw e
-      case e: Exception if dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement.isTimeout(e) => throw new java.sql.SQLTimeoutException(e.getMessage, e)
+      case e: Exception => throw MongoPreparedStatement.toSqlException(e)
     }
 
   override def insertRow(): Unit = {
@@ -868,21 +861,100 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def getObject[T](columnIndex: Int, `type`: Class[T]): T = {
     checkClosed()
-    val ref = getObject(columnIndex)
-    ref match {
-      case null => null.asInstanceOf[T]
-      case t: T => t
-      case _    => throw new SQLException("Invalid type")
-    }
+    convertObject(getObject(columnIndex), `type`)
   }
 
   override def getObject[T](columnLabel: String, `type`: Class[T]): T = {
     checkClosed()
-    val ref = getObject(columnLabel)
-    ref match {
-      case null => null.asInstanceOf[T]
-      case t: T => t
-      case _    => throw new SQLException("Invalid type")
+    convertObject(getObject(columnLabel), `type`)
+  }
+
+  // explicit conversion by the requested class (an erased type test would accept everything); an impossible conversion is a SQLException
+  private def convertObject[T](value: Any, `type`: Class[T]): T = {
+    if (`type` == null) {
+      throw new SQLException("type must not be null")
+    }
+    if (value == null) {
+      null.asInstanceOf[T]
+    }
+    else {
+      val target = `type`.asInstanceOf[Class[_]]
+      def fail(cause: Throwable = null): Nothing =
+        throw new SQLException("Cannot convert %s to %s".format(value.getClass.getName, target.getName), cause)
+      def bigDecimal: java.math.BigDecimal = value match {
+        case d: java.math.BigDecimal => d
+        case d: BigDecimal           => d.bigDecimal
+        case d: org.bson.types.Decimal128 => d.bigDecimalValue()
+        case d: java.math.BigInteger => new java.math.BigDecimal(d)
+        case d: java.lang.Double     => java.math.BigDecimal.valueOf(d)
+        case d: java.lang.Float      => new java.math.BigDecimal(d.toString)
+        case n: Number               => java.math.BigDecimal.valueOf(n.longValue())
+        case s: String               => new java.math.BigDecimal(s.trim)
+        case _                       => fail()
+      }
+      def number: Number = value match {
+        case d: org.bson.types.Decimal128 => d.bigDecimalValue()
+        case n: Number                    => n
+        case _: String                    => bigDecimal
+        case b: java.lang.Boolean         => java.lang.Integer.valueOf(if (b) 1 else 0)
+        case _                            => fail()
+      }
+      def instant: java.time.Instant = value match {
+        case d: java.sql.Timestamp          => d.toInstant
+        case d: java.sql.Date               => new java.util.Date(d.getTime).toInstant
+        case d: java.util.Date              => d.toInstant
+        case i: java.time.Instant           => i
+        case l: java.time.LocalDateTime     => l.atZone(java.time.ZoneId.systemDefault()).toInstant
+        case o: java.time.OffsetDateTime    => o.toInstant
+        case z: java.time.ZonedDateTime     => z.toInstant
+        case _                              => fail()
+      }
+      def zone = java.time.ZoneId.systemDefault()
+      try {
+        val converted: Any =
+          if (target.isInstance(value)) value
+          else if (target == classOf[java.lang.String]) value match {
+            case bytes: Array[Byte] => java.util.Base64.getEncoder.encodeToString(bytes)
+            case other              => other.toString
+          }
+          else if (target == classOf[java.lang.Long]) java.lang.Long.valueOf(bigDecimal.longValueExact())
+          else if (target == classOf[java.lang.Integer]) java.lang.Integer.valueOf(bigDecimal.intValueExact())
+          else if (target == classOf[java.lang.Short]) java.lang.Short.valueOf(bigDecimal.shortValueExact())
+          else if (target == classOf[java.lang.Byte]) java.lang.Byte.valueOf(bigDecimal.byteValueExact())
+          else if (target == classOf[java.lang.Double]) java.lang.Double.valueOf(number.doubleValue())
+          else if (target == classOf[java.lang.Float]) java.lang.Float.valueOf(number.floatValue())
+          else if (target == classOf[java.math.BigDecimal]) bigDecimal
+          else if (target == classOf[java.math.BigInteger]) bigDecimal.toBigIntegerExact()
+          else if (target == classOf[java.lang.Boolean]) value match {
+            case n: Number  => java.lang.Boolean.valueOf(n.doubleValue() != 0)
+            case s: String  =>
+              s.trim.toLowerCase match {
+                case "true" | "1"  => java.lang.Boolean.TRUE
+                case "false" | "0" => java.lang.Boolean.FALSE
+                case _             => fail()
+              }
+            case _          => fail()
+          }
+          else if (target == classOf[java.sql.Timestamp]) java.sql.Timestamp.from(instant)
+          else if (target == classOf[java.sql.Date]) new java.sql.Date(instant.toEpochMilli)
+          else if (target == classOf[java.sql.Time]) new java.sql.Time(instant.toEpochMilli)
+          else if (target == classOf[java.util.Date]) java.util.Date.from(instant)
+          else if (target == classOf[java.time.Instant]) instant
+          else if (target == classOf[java.time.LocalDateTime]) java.time.LocalDateTime.ofInstant(instant, zone)
+          else if (target == classOf[java.time.LocalDate]) java.time.LocalDateTime.ofInstant(instant, zone).toLocalDate
+          else if (target == classOf[java.time.LocalTime]) java.time.LocalDateTime.ofInstant(instant, zone).toLocalTime
+          else if (target == classOf[java.time.OffsetDateTime]) java.time.OffsetDateTime.ofInstant(instant, zone)
+          else if (target == classOf[java.util.UUID]) value match {
+            case s: String => java.util.UUID.fromString(s)
+            case _         => fail()
+          }
+          else fail()
+        converted.asInstanceOf[T]
+      }
+      catch {
+        case e: SQLException => throw e
+        case e: Exception    => fail(e)
+      }
     }
   }
 
