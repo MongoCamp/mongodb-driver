@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.bson.BsonArray
@@ -16,6 +17,7 @@ import java.io.Reader
 import java.net.URL
 import java.sql.Date
 import java.sql.SQLException
+import java.sql.SQLFeatureNotSupportedException
 import java.sql.Time
 import java.sql.Timestamp
 import java.util.Calendar
@@ -25,6 +27,14 @@ import scala.jdk.CollectionConverters._
 
 class MongoPreparedStatementSuite extends BaseJdbcSuite {
   var preparedStatement: MongoPreparedStatement = _
+
+  test("an unsupported sql command is reported as SQLFeatureNotSupportedException") {
+    val cause     = new SqlCommandNotSupportedException("not supported function")
+    val exception = MongoPreparedStatement.toSqlException(cause)
+    assert(exception.isInstanceOf[SQLFeatureNotSupportedException])
+    assertEquals(exception.getMessage, "not supported function")
+    assert(exception.getCause eq cause)
+  }
 
   override def beforeAll(): Unit = {
     super.beforeAll()
