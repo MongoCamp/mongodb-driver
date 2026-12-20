@@ -346,4 +346,22 @@ class SyncStampRereadSuite extends FunSuite {
     }
     finally reset(syncer, IdCollection)
   }
+
+  test("only the transferred documents are stamped, a document that was not part of the diff keeps its previous state on both sides") {
+    reset(syncer, IdCollection)
+    try {
+      val same = numbered(1, 1).head
+      insert(syncer.source, IdCollection, Seq(same))
+      insert(syncer.target, IdCollection, Seq(same))
+      insert(syncer.target, IdCollection, Seq(Document("_id" -> new ObjectId(), "n" -> 9, "tag" -> "target-only")))
+      insert(syncer.source, IdCollection, numbered(2, 3))
+      val result = id(SyncDirection.SourceToTarget).excecute(syncer.source, syncer.target).head
+      assert(result.acknowleged)
+      assertEquals(result.synced, 2)
+      assertEquals(stampedNumbers(syncer.source, IdCollection), Set(2, 3))
+      assertEquals(stampedNumbers(syncer.target, IdCollection), Set(2, 3))
+    }
+    finally reset(syncer, IdCollection)
+  }
+
 }
