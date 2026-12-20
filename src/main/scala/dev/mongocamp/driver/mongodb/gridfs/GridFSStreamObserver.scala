@@ -155,7 +155,7 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
     catch {
       case t: Throwable => fatal = t
     }
-    if (won && !e.isInstanceOf[CancellationException]) logger.error(e.getMessage, e)
+    if (won && !e.isInstanceOf[CancellationException]) logger.debug(e.getMessage, e)
     if (won && unsubscribe) Option(subscription.get()).foreach(unsubscribeGuarded)
     if (fatal != null) throw fatal
     won
