@@ -1880,7 +1880,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.setBigDecimal(2, new java.math.BigDecimal(big))
     st.executeUpdate()
     assertEquals(storedData(), viaObject)
-    assertEquals(storedData().asNumber().longValue(), 9007199254740993L)
+    assertEquals(storedData().asDecimal128().getValue.bigDecimalValue(), new java.math.BigDecimal(big))
     val del = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = ?")
     del.setBigDecimal(1, new java.math.BigDecimal(big))
     assertEquals(del.executeUpdate(), 1)
