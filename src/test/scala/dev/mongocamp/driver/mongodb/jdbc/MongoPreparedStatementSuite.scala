@@ -2112,6 +2112,27 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     }
   }
 
+  test("getMoreResults rejects KEEP_CURRENT_RESULT and invalid values, CLOSE_ALL_RESULTS closes the current result") {
+    val st = connection.prepareStatement("SELECT * FROM people LIMIT 1")
+    val rs = st.executeQuery()
+    intercept[java.sql.SQLFeatureNotSupportedException](st.getMoreResults(java.sql.Statement.KEEP_CURRENT_RESULT))
+    intercept[SQLException](st.getMoreResults(42))
+    assert(!st.getMoreResults(java.sql.Statement.CLOSE_ALL_RESULTS))
+    assert(rs.isClosed)
+    st.close()
+  }
+
+  test("LIMIT with a decimal that is no integer or out of range is an SQLException with a fitting message") {
+    List("2.5", "-1", "-0", "3000000000").foreach {
+      value =>
+        val st = connection.prepareStatement("SELECT * FROM people LIMIT ?")
+        st.setBigDecimal(1, new java.math.BigDecimal(value))
+        val e = intercept[SQLException](st.executeQuery())
+        assert(e.getMessage.contains("must be an integer between 0 and 2147483647"), e.getMessage)
+        st.close()
+    }
+  }
+
   test("re-executing a statement closes the previous ResultSet") {
     val st  = connection.prepareStatement("SELECT * FROM people LIMIT 3")
     try {

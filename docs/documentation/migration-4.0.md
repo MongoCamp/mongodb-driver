@@ -115,6 +115,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 ### GridFS
 
 * `GridFSDAO.bucket` (protected) is a `def` instead of a `var`, resolved from the provider on every use. A subclass that assigns it no longer compiles, and the change is binary incompatible. The DAO keeps working after `closeClient()`, and the `with*` methods of a DAO created for `db:bucket` target that database and bucket.
+* `GridFSDAO.toString` and the names of subclasses follow `setDefaultDatabaseName` of the provider, they are resolved on every use.
 * The `with*` methods (`withReadConcern`, `withWriteConcern`, `withChunkSizeBytes`, `withReadPreference`) compose: later calls keep the settings of earlier calls instead of replacing them.
 * `downloadFileResult` and `downloadStreamResult` throw stream errors (for example an unknown file id) instead of returning `-1`, and a failing `OutputStream` throws as well. Catch the exception instead of checking for `-1`.
 * **Waiting:** the overloads without `maxWait` wait without a limit, exactly like 3.3.7 (they do not time out after 10 seconds). The overloads with `maxWait` bound the wait: on timeout they throw `TimeoutException`, cancel the download and close the `OutputStream` or file, which then holds an incomplete download. An interrupted wait also cancels the download and closes the output. Cancelling does not close the output during a running write.
