@@ -1839,4 +1839,46 @@ class SelectSqlSuite extends BasePersonSuite {
     assert(constant.nonEmpty)
     assertEquals(num(constant.head, "m"), -1L)
   }
+
+  // ---- review 4.0.0 fixes ----
+
+  private val reviewCollection = "review_fixes_sql"
+
+  private def reviewSeed(): Unit = {
+    MongoSqlQueryHolder(s"DELETE FROM $reviewCollection").run(TestDatabase.provider).resultList()
+    List(
+      "('r1', 1, 1, 1, 'abc')",
+      "('r2', 1, 2, 3, 'bcd')",
+      "('r3', 2, 2, 7, 'ace')",
+      "('r4', 2, 3, 10, 'zzz')"
+    ).foreach(
+      v => MongoSqlQueryHolder(s"INSERT INTO $reviewCollection (id, a, b, x, name) VALUES $v").run(TestDatabase.provider).resultList()
+    )
+  }
+
+  private def reviewIds(where: String): List[String] =
+    MongoSqlQueryHolder(s"SELECT id FROM $reviewCollection WHERE $where").run(TestDatabase.provider).resultList().map(_.getString("id")).sorted
+
+  test("NOT BETWEEN excludes the bounds, BETWEEN includes them") {
+    reviewSeed()
+    assertEquals(reviewIds("x BETWEEN 3 AND 10"), List("r2", "r3", "r4"))
+    assertEquals(reviewIds("x NOT BETWEEN 3 AND 10"), List("r1"))
+    assertEquals(reviewIds("x NOT BETWEEN 1 AND 7"), List("r4"))
+  }
+
+  test("NOT with a parenthesed OR, AND, BETWEEN and NOT LIKE builds a valid filter") {
+    reviewSeed()
+    assertEquals(reviewIds("NOT (a = 1 OR b = 2)"), List("r4"))
+    assertEquals(reviewIds("NOT (a = 1 AND b = 2)"), List("r1", "r3", "r4"))
+    assertEquals(reviewIds("NOT (x BETWEEN 1 AND 5)"), List("r3", "r4"))
+    assertEquals(reviewIds("NOT (name NOT LIKE 'a%')"), List("r1", "r3"))
+  }
+
+  test("a computed select expression with a 20000 character string literal does not overflow the stack") {
+    reviewSeed()
+    val long = "y" * 20000
+    val rows = MongoSqlQueryHolder(s"SELECT CONCAT(name, '$long') AS c FROM $reviewCollection WHERE id = 'r1'").run(TestDatabase.provider).resultList()
+    assertEquals(rows.size, 1)
+    assertEquals(rows.head.getString("c"), "abc" + long)
+  }
 }
