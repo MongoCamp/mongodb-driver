@@ -1,11 +1,8 @@
 package dev.mongocamp.driver.mongodb.sql
 
-import com.github.benmanes.caffeine.cache.Cache
-import com.github.benmanes.caffeine.cache.Caffeine
 import com.mongodb.client.cursor.TimeoutMode
 import com.mongodb.client.model.DropIndexOptions
 import dev.mongocamp.driver.mongodb._
-import dev.mongocamp.driver.mongodb.database.ConfigHelper
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
@@ -44,8 +41,6 @@ import net.sf.jsqlparser.expression.BinaryExpression
 import net.sf.jsqlparser.expression.NotExpression
 import net.sf.jsqlparser.expression.SignedExpression
 import net.sf.jsqlparser.expression.TrimFunction
-import net.sf.jsqlparser.parser.CCJSqlParser
-import net.sf.jsqlparser.parser.StringProvider
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.schema.Table
 import net.sf.jsqlparser.statement.alter.Alter
@@ -2304,51 +2299,23 @@ object MongoSqlQueryHolder {
   /** The maximum nesting depth of parentheses in a SQL text, checked before the text is handed to the parser (its lookahead is super-linear). */
   val MaxParenthesisDepth: Int = 200
 
-  /** The maximum number of characters the lexer may scan ahead for `[` quoted identifiers (each `[` scans to the next `]` or line break). */
-  private[mongodb] val MaxBracketScanLength: Long = 10000000L
+  private[mongodb] val MaxBracketScanLength: Long = SqlParsing.MaxBracketScanLength
 
-  // With square-bracket quotation disabled the lexer still matches `[` (~["\n","\r","]"])* `]` greedily: every `[` scans forward to the next `]`, `\n`
-  // or `\r` (or the end of the text) before it backs up to a single `[`. A long run of `[` is therefore quadratic. One backwards pass keeps the
-  // nearest following terminator and sums the scan length of every `[`.
-  private[mongodb] def bracketScanLength(sql: String): Long = {
-    var total      = 0L
-    var terminator = sql.length
-    var i          = sql.length - 1
-    while (i >= 0) {
-      val c = sql.charAt(i)
-      if (c == ']' || c == '\n' || c == '\r') terminator = i
-      else if (c == '[') total += terminator - i
-      i -= 1
-    }
-    total
-  }
+  private[mongodb] def bracketScanLength(sql: String): Long = SqlParsing.bracketScanLength(sql)
 
-  // one linear pass over the tokens of the parser's own lexer (so comments, literals and quoted identifiers are skipped exactly like the parser does):
-  // the maximum parenthesis depth. A lexer error is not handled here, the normal parse reports it.
-  private[mongodb] def maxParenthesisDepth(sql: String): Int = {
-    var depth = 0
-    var max   = 0
-    try {
-      val tokenManager = new net.sf.jsqlparser.parser.CCJSqlParserTokenManager(new net.sf.jsqlparser.parser.SimpleCharStream(new net.sf.jsqlparser.parser.StringProvider(sql)))
-      var token        = tokenManager.getNextToken()
-      while (token != null && token.kind != net.sf.jsqlparser.parser.CCJSqlParserConstants.EOF) {
-        token.image match {
-          case "(" =>
-            depth += 1
-            if (depth > max) max = depth
-          case ")" =>
-            if (depth > 0) depth -= 1
-          case _ =>
-        }
-        token = tokenManager.getNextToken()
-      }
-    }
-    catch {
-      case _: net.sf.jsqlparser.parser.TokenMgrException => ()
-      case _: java.io.IOException                        => ()
-    }
-    max
-  }
+  private[mongodb] def maxParenthesisDepth(sql: String): Int = SqlParsing.maxParenthesisDepth(sql)
+
+  // number of SQL texts handed to the parser (test seam)
+  private[mongodb] def parseCount: java.util.concurrent.atomic.AtomicLong = SqlParsing.parseCount
+
+  // test seam: runs the body with a parse cache of the given size and restores the previous one afterwards
+  private[mongodb] def withParseCache[T](size: Long)(body: => T): T = SqlParsing.withParseCache(size)(body)
+
+  // test seam
+  private[mongodb] def parseCacheEstimatedSize: Long = SqlParsing.parseCacheEstimatedSize
+
+  // test seam
+  private[mongodb] def parseCacheKeys: Set[String] = SqlParsing.parseCacheKeys
 
   // SQL LIKE (at most 10 % wildcards, a run of % counts once, _ is a fixed-width . and does not count; no limit for `maxWildcards = None`): consecutive % collapse to one .* (this removes the nested-quantifier case, but several % separated by literals, e.g.
   // `%a%a%a%b`, still backtrack polynomially in the server regex: limit % in untrusted input, see docs sql/index.md), _ matches one
@@ -2416,111 +2383,29 @@ object MongoSqlQueryHolder {
 
   private val MaxLikeWildcards = 10
 
-  private val ParseCacheConfigPath = "dev.mongocamp.mongodb.sql"
-  private val ParseCacheDefaultSize = 256
-
-  private object ParseCacheConfig extends ConfigHelper
-
-  private def newParseCache(size: Long): Option[Cache[String, Statement]] =
-    if (size > 0) Some(Caffeine.newBuilder().maximumSize(size).build[String, Statement]()) else None
-
-  // key: the SQL text, value: the parsed statement. The cache shares the Statement between holders, so a holder must never mutate the AST
-  // (no setter of the parsed statement is called). Parse errors are not cached. Size 0 turns the cache off.
-  @volatile private var parseCache: Option[Cache[String, Statement]] =
-    newParseCache(configuredParseCacheSize)
-
-  // an invalid value (not a number) falls back to the default; zero or a negative value turns the cache off
-  private def configuredParseCacheSize: Long =
-    try ParseCacheConfig.intConfig(ParseCacheConfigPath, "parseCacheSize", ParseCacheDefaultSize).toLong
-    catch {
-      case _: com.typesafe.config.ConfigException => ParseCacheDefaultSize.toLong
-    }
-
-  // texts longer than this are not cached (one-off texts with big literals would only fill the cache)
-  private val MaxCachedSqlLength = 16 * 1024
-
-  // number of SQL texts handed to the parser (test seam)
-  private[mongodb] val parseCount: java.util.concurrent.atomic.AtomicLong = new java.util.concurrent.atomic.AtomicLong(0)
-
-  // test seam: runs the body with a parse cache of the given size and restores the previous one afterwards
-  private[mongodb] def withParseCache[T](size: Long)(body: => T): T = synchronized {
-    val previous = parseCache
-    parseCache = newParseCache(size)
-    try body
-    finally parseCache = previous
-  }
-
-  // test seam
-  private[mongodb] def parseCacheEstimatedSize: Long = parseCache.map {
-    c =>
-      c.cleanUp()
-      c.estimatedSize()
-  }.getOrElse(0L)
-
-  // test seam
-  private[mongodb] def parseCacheKeys: Set[String] = parseCache.map {
-    c =>
-      import scala.jdk.CollectionConverters._
-      c.asMap().keySet().asScala.toSet
-  }.getOrElse(Set.empty)
-
   /** Parses a SQL text without using the parse cache (one-off texts, e.g. JDBC batch entries). */
-  private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(parse(sql))
+  private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(SqlParsing.parse(sql))
 
   /**
     * Like `apply(sql)`, the placeholders named `:name` of the SQL text are resolved with the structured values (documents and arrays of JDBC parameters), the
     * parsed statement is shared through the parse cache.
     */
   private[mongodb] def withParameters(sql: String, parameters: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
-    new MongoSqlQueryHolder(cachedStatement(sql), parameters)
+    new MongoSqlQueryHolder(SqlParsing.cachedStatement(sql), parameters)
 
   /** Like `parseUncached`, with structured parameter values. */
   private[mongodb] def parseUncached(sql: String, parameters: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
-    new MongoSqlQueryHolder(parse(sql), parameters)
+    new MongoSqlQueryHolder(SqlParsing.parse(sql), parameters)
 
   /** Parses the SQL text without the parse cache and returns a fresh statement every time. */
-  def stringToStatement(sql: String): Statement = parse(sql)
+  def stringToStatement(sql: String): Statement = SqlParsing.parse(sql)
 
   @deprecated("the charset is ignored since 4.0.0, the SQL string is parsed directly", "4.0.0")
   def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = stringToStatement(sql)
 
-  // identical texts (up to 16 KB) are served from the parse cache
-  private def cachedStatement(sql: String): Statement =
-    parseCache match {
-      case Some(cache) if sql.length <= MaxCachedSqlLength =>
-        cache.get(sql, (key: String) => parse(key))
-      case _ => parse(sql)
-    }
-
-  private def parse(sql: String): Statement = {
-    parseCount.incrementAndGet()
-    if (bracketScanLength(sql) > MaxBracketScanLength) {
-      throw new SQLException("The given SQL has too many [ brackets.")
-    }
-    if (maxParenthesisDepth(sql) > MaxParenthesisDepth) {
-      throw new SQLException(s"The given SQL is nested too deep (more than $MaxParenthesisDepth parentheses).")
-    }
-    try {
-      val jSqlParser = new CCJSqlParser(new StringProvider(sql))
-      val statements = jSqlParser.Statements().getStatements.asScala
-      if (statements.size != 1) {
-        throw new IllegalArgumentException("only one statement is supported")
-      }
-      statements.head
-    }
-    catch {
-      case e: net.sf.jsqlparser.parser.ParseException =>
-        throw new SQLException("The given SQL is not parsable.", e)
-      case e: net.sf.jsqlparser.parser.TokenMgrException =>
-        throw new SQLException(s"The given SQL is not parsable: ${e.getMessage}", e)
-      case e: StackOverflowError =>
-        throw new SQLException("The given SQL is nested too deep.", e)
-    }
-  }
-
   def apply(statement: net.sf.jsqlparser.statement.Statement): MongoSqlQueryHolder = new MongoSqlQueryHolder(statement)
 
-  def apply(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(cachedStatement(sql))
+  def apply(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(SqlParsing.cachedStatement(sql))
 
   @deprecated("the charset is ignored since 4.0.0, the SQL string is parsed directly", "4.0.0")
   def apply(sql: String, charset: String = "UTF-8"): MongoSqlQueryHolder = apply(sql)
