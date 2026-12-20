@@ -34,6 +34,40 @@ import scala.util.control.NonFatal
   * handler of that thread. If the pool rejects the close task, the stream is closed on the calling thread.
   *
   * A plain class with identity `equals` and `hashCode` (no `copy`, no `unapply`); the companion `apply` creates instances.
+  *
+  * State machine. The fields marked in `state` are only changed under that lock; every close runs through `onIoThread`, and `done` is completed only after it.
+  * {{{
+  *   NEW ── onSubscribe(s) [first] ──► ACTIVE: request(1), outstanding=1, inFlight=0
+  *    │       (already terminated: s is unsubscribed, nothing is requested)
+  *    │  onSubscribe(s2) [second]: s2.unsubscribe, no state change
+  *    │  onNext before onSubscribe: outstanding=0, so it is an overflow ───────────┐
+  *    │                                                                            │
+  *   ACTIVE ── onNext(chunk) [outstanding>0] ──► WRITING                           │
+  *    │          (outstanding--, inFlight++, chunk copied, queued, executor        │
+  *    │           runs one drain task that writes the queue one chunk at a time)   │
+  *    │                                                                            │
+  *    │  WRITING ── write ok, end() ──► requestNext ──► ACTIVE                     │
+  *    │  WRITING ── onComplete ──► completePending=true (stays WRITING)            │
+  *    │  WRITING ── last write ends and completePending ──► COMPLETING             │
+  *    │                                                                            │
+  *    ├── onComplete [inFlight==0] ──► COMPLETING (inFlight=1)                     │
+  *    │     on the I/O thread: close the stream, terminated=true, completed=true,  │
+  *    │     done.success(resultLength); then end() ─► settle (nothing to fail)     │
+  *    │     ─► SETTLED(ok)                                                         │
+  *    │     close throws ──► onError(t) ──► TERMINATED (fatal: rethrown after)     │
+  *    │                                                                            ▼
+  *    └── onError(e) / onNext(null) / cancel() / overflow / request fails /     TERMINATED
+  *        write fails / copy fails / executor rejects ─────────────────────► (terminated=true,
+  *        (all but onError also unsubscribe; a running write is never          resultLength=-1,
+  *         interrupted)                                                        failure=e)
+  *
+  *   TERMINATED, inFlight>0:  wait; the write that ends calls end() or terminate(writerDone=true)
+  *   TERMINATED, inFlight==0: settle(): settled=true, close the stream once on the I/O pool,
+  *                            then done.failure(failure) ─► SETTLED(failed)
+  *
+  *   SETTLED: terminal. onNext is dropped (begin() is false), onComplete is ignored,
+  *            onError and cancel lose the race (terminate returns false), settle is a no-op.
+  * }}}
   */
 class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[ByteBuffer] with LazyLogging {
   val completed    = new AtomicBoolean(false)
