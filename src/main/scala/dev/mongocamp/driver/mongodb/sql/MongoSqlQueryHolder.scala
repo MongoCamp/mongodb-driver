@@ -2344,18 +2344,21 @@ object MongoSqlQueryHolder {
   /** The maximum nesting depth of parentheses in a SQL text, checked before the text is handed to the parser (its lookahead is super-linear). */
   val MaxParenthesisDepth: Int = 200
 
-  /** The maximum number of characters the lexer may scan ahead for unterminated `[` quoted identifiers (each scans to the end of the text). */
+  /** The maximum number of characters the lexer may scan ahead for `[` quoted identifiers (each `[` scans to the next `]` or line break). */
   private[mongodb] val MaxBracketScanLength: Long = 10000000L
 
-  // The lexer of the parser reads `[` as the start of a quoted identifier and scans to the next `]`: every `[` after the last `]` scans to the
-  // end of the text and fails, so a long run of them is quadratic. One linear pass sums that scan length.
-  private[mongodb] def unterminatedBracketScanLength(sql: String): Long = {
-    val lastClose = sql.lastIndexOf(']')
-    var total     = 0L
-    var i         = lastClose + 1
-    while (i < sql.length) {
-      if (sql.charAt(i) == '[') total += sql.length - i
-      i += 1
+  // With square-bracket quotation disabled the lexer still matches `[` (~["\n","\r","]"])* `]` greedily: every `[` scans forward to the next `]`, `\n`
+  // or `\r` (or the end of the text) before it backs up to a single `[`. A long run of `[` is therefore quadratic. One backwards pass keeps the
+  // nearest following terminator and sums the scan length of every `[`.
+  private[mongodb] def bracketScanLength(sql: String): Long = {
+    var total      = 0L
+    var terminator = sql.length
+    var i          = sql.length - 1
+    while (i >= 0) {
+      val c = sql.charAt(i)
+      if (c == ']' || c == '\n' || c == '\r') terminator = i
+      else if (c == '[') total += terminator - i
+      i -= 1
     }
     total
   }
@@ -2531,8 +2534,8 @@ object MongoSqlQueryHolder {
 
   private def parse(sql: String): Statement = {
     parseCount.incrementAndGet()
-    if (unterminatedBracketScanLength(sql) > MaxBracketScanLength) {
-      throw new SQLException("The given SQL has too many unterminated [ brackets.")
+    if (bracketScanLength(sql) > MaxBracketScanLength) {
+      throw new SQLException("The given SQL has too many [ brackets.")
     }
     if (maxParenthesisDepth(sql) > MaxParenthesisDepth) {
       throw new SQLException(s"The given SQL is nested too deep (more than $MaxParenthesisDepth parentheses).")
