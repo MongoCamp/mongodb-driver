@@ -59,6 +59,8 @@ abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Uni
   }
 
   override def onError(throwable: Throwable): Unit = {
+    // the stream has ended: its subscription no longer counts as active
+    removeEnded()
     if (!cancelled.get()) {
       logger.error(throwable.getMessage, throwable)
       try onErrorCallback(throwable)
@@ -69,7 +71,14 @@ abstract class CancellableChangeObserver[T, A](onErrorCallback: Throwable => Uni
     }
   }
 
-  override def onComplete(): Unit = {}
+  override def onComplete(): Unit = removeEnded()
+
+  // onError / onComplete carry no subscription: drop the ones that are unsubscribed already and, with a single subscription (the common case), the one that ended.
+  // With several live subscriptions the ended one cannot be told apart, it stays until cancel() (unsubscribing an ended subscription is harmless).
+  private def removeEnded(): Unit = {
+    subscriptions.removeIf(_.isUnsubscribed)
+    if (subscriptions.size() == 1) subscriptions.poll()
+  }
 
   /** An event whose full document cannot be decoded: reported to the decode error callback, the stream continues. A failing callback is logged. */
   protected def decodeFailed(failure: Throwable): Unit =

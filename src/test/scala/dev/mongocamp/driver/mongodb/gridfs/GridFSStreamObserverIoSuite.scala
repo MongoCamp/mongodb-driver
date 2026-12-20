@@ -412,8 +412,14 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
       observer.onComplete()
       val failure = doneFailure(observer)
       assert(failure.isInstanceOf[ExecutionException] && (failure.getCause eq fatal), "done failed with " + failure)
-      val reported = uncaught.poll(timeoutSeconds, TimeUnit.SECONDS)
-      assert(reported eq fatal, "uncaught handler got " + reported)
+      // other pool threads may report unrelated errors meanwhile: wait for this one
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+      var found    = false
+      while (!found && System.nanoTime() < deadline) {
+        val reported = uncaught.poll(100, TimeUnit.MILLISECONDS)
+        found = reported eq fatal
+      }
+      assert(found, "the uncaught handler did not receive the fatal error")
     }
     finally Thread.setDefaultUncaughtExceptionHandler(previous)
   }

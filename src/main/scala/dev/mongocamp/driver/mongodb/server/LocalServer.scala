@@ -20,7 +20,13 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
           h2Path = File.newTemporaryFile("local-mongodb-server-", ".h2").path.toString
           h2PathIsTemporary = true
         }
-        createH2Server(h2Path)
+        try createH2Server(h2Path)
+        catch {
+          case e: Throwable =>
+            // opening the backend failed: the temporary store file must not stay behind
+            if (h2PathIsTemporary) deleteH2Files()
+            throw e
+        }
       }
       else {
         createH2InMemoryServer
@@ -49,10 +55,12 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
     try server.shutdown()
     finally {
       if (h2PathIsTemporary) {
-        List(h2Path, h2Path + ".mv.db", h2Path + ".trace.db").foreach(f => File(f).delete(true))
+        deleteH2Files()
       }
     }
   }
+
+  private def deleteH2Files(): Unit = List(h2Path, h2Path + ".mv.db", h2Path + ".trace.db").foreach(f => File(f).delete(true))
 
   private def createInMemoryServer: MongoServer = new MongoServer(new MemoryBackend())
 

@@ -32,4 +32,14 @@ class ReviewSecretSuite extends munit.FunSuite {
     val credential = config.clientSettings.getCredential
     assertEquals(credential.getPassword.toList, clear.toCharArray.toList)
   }
+
+  test("a MongoConfig with a Secret survives Java serialization") {
+    val bytes = new java.io.ByteArrayOutputStream()
+    val out   = new java.io.ObjectOutputStream(bytes)
+    out.writeObject(config)
+    out.close()
+    val in   = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray))
+    val read = in.readObject().asInstanceOf[MongoConfig]
+    assertEquals(read.password.map(_.value), Option(clear))
+  }
 }
