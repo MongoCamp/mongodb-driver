@@ -107,6 +107,11 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * **Breaking:** `SchemaAnalysis.percentageOfAnalysed` is the real fraction of analysed documents (`sample / count`). 3.3.7 used an integer division, so it was `0` for every sampled analysis and `1` only for a full one. Code that tested for `0` to detect a sample must use `sample < count`.
 * **Breaking:** a reused `SchemaExplorer` no longer accumulates the fields of earlier analyses, and earlier results no longer change when the instance analyses another collection (3.3.7 shared one field buffer between all `analyzeSchema` and `detectSchema` results of an instance).
 
+### JSON and BSON conversion
+
+* The `BsonJson` document codec is one-way: it writes plain JSON (an `ObjectId` becomes its hex string), so types are lost on the way back. A document decoded from such JSON is no replacement for the original, for example `replaceOne(doc)` with it matches nothing. The decoder accepts keys that start with `$`, so never use a decoded client document as a filter. Use relaxed Extended JSON if the types have to survive.
+* `BsonConverter` stores every `Throwable` as `{message, className}` only. The fields of your own exception case classes are not stored and are lost silently.
+
 ### Pagination
 
 * A pagination result with a missing facet metadata or data entry returns an empty page instead of throwing `NoSuchElementException`.
