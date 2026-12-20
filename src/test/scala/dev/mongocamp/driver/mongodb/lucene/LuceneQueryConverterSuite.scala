@@ -32,26 +32,26 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
   }
 
   test("wildcard query escapes regex characters") {
-    assertQuery("email:*@example.com", """{"email": {"$regex": "^(.*?)@example\\.com$", "$options": "is"}}""")
-    assertQuery("email:*john+tag@example.com", """{"email": {"$regex": "^(.*?)john\\+tag@example\\.com$", "$options": "is"}}""")
-    assertQuery("email:john?doe@*.com", """{"email": {"$regex": "^john.doe@(.*?)\\.com$", "$options": "is"}}""")
-    assertQuery("-email:*@example.com", """{"$and": [{"email": {"$not": {"$regex": "^(.*?)@example\\.com$", "$options": "is"}}}]}""")
+    assertQuery("email:*@example.com", """{"email": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}""")
+    assertQuery("email:*john+tag@example.com", """{"email": {"$regex": "^(.*?)john\\+tag@example\\.com\\z", "$options": "is"}}""")
+    assertQuery("email:john?doe@*.com", """{"email": {"$regex": "^john.doe@(.*?)\\.com\\z", "$options": "is"}}""")
+    assertQuery("-email:*@example.com", """{"$and": [{"email": {"$not": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}}]}""")
   }
 
   test("wildcard query has to match the whole value") {
-    assertQuery("name:John*", """{"$and": [{"name": {"$regex": "^John(.*?)$", "$options": "is"}}]}""")
-    assertQuery("name:*Dowe", """{"name": {"$regex": "^(.*?)Dowe$", "$options": "is"}}""")
-    assertQuery("name:*John*", """{"name": {"$regex": "^(.*?)John(.*?)$", "$options": "is"}}""")
-    assertQuery("name:\"John Dowe*\"", """{"name": {"$regex": "^John Dowe(.*?)$", "$options": "is"}}""")
-    assertQuery("name:\"*John Dowe\"", """{"name": {"$regex": "^(.*?)John Dowe$", "$options": "is"}}""")
-    assertQuery("name:\"*John Dowe*\"", """{"name": {"$regex": "^(.*?)John Dowe(.*?)$", "$options": "is"}}""")
-    assertQuery("name:J?hn", """{"name": {"$regex": "^J.hn$", "$options": "is"}}""")
+    assertQuery("name:John*", """{"$and": [{"name": {"$regex": "^John(.*?)\\z", "$options": "is"}}]}""")
+    assertQuery("name:*Dowe", """{"name": {"$regex": "^(.*?)Dowe\\z", "$options": "is"}}""")
+    assertQuery("name:*John*", """{"name": {"$regex": "^(.*?)John(.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:\"John Dowe*\"", """{"name": {"$regex": "^John Dowe(.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:\"*John Dowe\"", """{"name": {"$regex": "^(.*?)John Dowe\\z", "$options": "is"}}""")
+    assertQuery("name:\"*John Dowe*\"", """{"name": {"$regex": "^(.*?)John Dowe(.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:J?hn", """{"name": {"$regex": "^J.hn\\z", "$options": "is"}}""")
   }
 
   test("prefix query escapes regex characters") {
-    assertQuery("email:john.doe@*", """{"$and": [{"email": {"$regex": "^john\\.doe@(.*?)$", "$options": "is"}}]}""")
-    assertQuery("email:john+tag*", """{"$and": [{"email": {"$regex": "^john\\+tag(.*?)$", "$options": "is"}}]}""")
-    assertQuery("version:1.2*", """{"$and": [{"version": {"$regex": "^1\\.2(.*?)$", "$options": "is"}}]}""")
+    assertQuery("email:john.doe@*", """{"$and": [{"email": {"$regex": "^john\\.doe@(.*?)\\z", "$options": "is"}}]}""")
+    assertQuery("email:john+tag*", """{"$and": [{"email": {"$regex": "^john\\+tag(.*?)\\z", "$options": "is"}}]}""")
+    assertQuery("version:1.2*", """{"$and": [{"version": {"$regex": "^1\\.2(.*?)\\z", "$options": "is"}}]}""")
   }
 
   test("quoted value is searched as exact value") {
@@ -75,10 +75,10 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
 
   test("quoted value with wildcard is a wildcard query") {
     assertQuery("name:\"Wie geht's?\"", """{"name": {"$eq": "Wie geht's?"}}""")
-    assertQuery("name:\"Latasha *millan\"", """{"name": {"$regex": "^Latasha (.*?)millan$", "$options": "is"}}""")
-    assertQuery("name:\"a.b *\"", """{"name": {"$regex": "^a\\.b (.*?)$", "$options": "is"}}""")
-    assertQuery("name:\"Latasha*millan\"", """{"name": {"$regex": "^Latasha(.*?)millan$", "$options": "is"}}""")
-    assertQuery("-name:\"Latasha*millan\"", """{"$and": [{"name": {"$not": {"$regex": "^Latasha(.*?)millan$", "$options": "is"}}}]}""")
+    assertQuery("name:\"Latasha *millan\"", """{"name": {"$regex": "^Latasha (.*?)millan\\z", "$options": "is"}}""")
+    assertQuery("name:\"a.b *\"", """{"name": {"$regex": "^a\\.b (.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:\"Latasha*millan\"", """{"name": {"$regex": "^Latasha(.*?)millan\\z", "$options": "is"}}""")
+    assertQuery("-name:\"Latasha*millan\"", """{"$and": [{"name": {"$not": {"$regex": "^Latasha(.*?)millan\\z", "$options": "is"}}}]}""")
   }
 
   test("date with time zone offset keeps the offset") {
