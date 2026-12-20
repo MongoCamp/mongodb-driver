@@ -144,6 +144,10 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     try {
       // a streaming result set of this statement is cancelled by the next query, also by one that does not parse
       closeStreamingResultSet()
+      // re-executing closes the previous result set
+      Option(_lastResultSet).foreach(
+        rs => Try(rs.close())
+      )
       _lastResultSet = null
       _lastUpdateCount = -1
       _lastIsQuery = false
@@ -249,9 +253,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     _sql = sql
   }
 
-  // the SQL text contains the bound values: it is parsed without the (static) parse cache; a statement without parameters may use it
+  // text parameters are substituted into the SQL text: it is parsed without the (static) parse cache; structured parameters stay placeholders, so the text is cacheable
   private def parseWithParameters(sql: String, values: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
-    if (parameters.isEmpty && structuredParameters.isEmpty) MongoSqlQueryHolder.withParameters(sql, values)
+    if (parameters.isEmpty) MongoSqlQueryHolder.withParameters(sql, values)
     else MongoSqlQueryHolder.parseUncached(sql, values)
 
   override def executeQuery(): ResultSet = {
@@ -731,6 +735,11 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   private def updateCountOf(updateResponse: ResultSet): Int = {
+    try updateCountOfResponse(updateResponse)
+    finally Try(updateResponse.close())
+  }
+
+  private def updateCountOfResponse(updateResponse: ResultSet): Int = {
     updateResponse.next()
     val hasColumn: String => Boolean = updateResponse match {
       case r: MongoDbResultSet => label => r.columnIndexOrZero(label) > 0

@@ -2071,10 +2071,32 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
       }
       val after = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.parseCacheEstimatedSize
       assert(after - before < 3L, s"cache grew from $before to $after")
-      // test-only accessor needed: MongoSqlQueryHolder.parseCacheKeys: Set[String] (keys of the current cache)
       val keys = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.parseCacheKeys
       assert(!keys.exists(_.contains("secret-token")), s"bound value found in cache keys: ${keys.filter(_.contains("secret-token"))}")
     }
+  }
+
+  test("a prepared statement without parameters uses the parse cache") {
+    val sql = "SELECT * FROM prepared_cache_use_marker LIMIT 1"
+    dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.withParseCache(256) {
+      val st = connection.prepareStatement(sql)
+      st.executeQuery().close()
+      st.close()
+      val keys = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.parseCacheKeys
+      assert(keys.exists(_.contains("prepared_cache_use_marker")), s"cache keys: $keys")
+    }
+  }
+
+  test("re-executing a statement closes the previous ResultSet") {
+    val st  = connection.prepareStatement("SELECT * FROM people LIMIT 3")
+    try {
+      val rs1 = st.executeQuery()
+      assert(!rs1.isClosed)
+      val rs2 = st.executeQuery()
+      assert(rs1.isClosed)
+      assert(!rs2.isClosed)
+    }
+    finally st.close()
   }
 
   test("Statement.close() closes its non-streaming ResultSet") {
