@@ -29,6 +29,18 @@ import net.sf.jsqlparser.expression.operators.conditional.OrExpression
 import net.sf.jsqlparser.expression.operators.relational._
 import net.sf.jsqlparser.expression.ArrayConstructor
 import net.sf.jsqlparser.expression.Expression
+import net.sf.jsqlparser.expression.LongValue
+import net.sf.jsqlparser.expression.DoubleValue
+import net.sf.jsqlparser.expression.StringValue
+import net.sf.jsqlparser.expression.BooleanValue
+import net.sf.jsqlparser.expression.DateValue
+import net.sf.jsqlparser.expression.TimeValue
+import net.sf.jsqlparser.expression.TimestampValue
+import net.sf.jsqlparser.expression.DateTimeLiteralExpression
+import net.sf.jsqlparser.expression.NullValue
+import net.sf.jsqlparser.expression.TimeKeyExpression
+import net.sf.jsqlparser.expression.JdbcNamedParameter
+import net.sf.jsqlparser.expression.BinaryExpression
 import net.sf.jsqlparser.expression.NotExpression
 import net.sf.jsqlparser.expression.SignedExpression
 import net.sf.jsqlparser.expression.TrimFunction
@@ -118,7 +130,6 @@ class MongoSqlQueryHolder {
     this()
     this.structuredParameters = parameters
     convertStatementGuarded(statement)
-    ""
   }
 
   // a statement that is nested too deep for the stack is an invalid statement like one that cannot be parsed
@@ -415,19 +426,19 @@ class MongoSqlQueryHolder {
 
   private def convertValue(expression: Expression): Any = {
     expression match {
-      case e: net.sf.jsqlparser.expression.LongValue   => e.getValue
-      case e: net.sf.jsqlparser.expression.DoubleValue => e.getValue
-      case e: net.sf.jsqlparser.expression.StringValue =>
+      case e: LongValue   => e.getValue
+      case e: DoubleValue => e.getValue
+      case e: StringValue =>
         e.getNotExcapedValue
-      case e: net.sf.jsqlparser.expression.BooleanValue   => e.getValue
-      case e: net.sf.jsqlparser.expression.DateValue      => e.getValue
-      case e: net.sf.jsqlparser.expression.TimeValue      => e.getValue
-      case e: net.sf.jsqlparser.expression.TimestampValue => e.getValue
-      case e: net.sf.jsqlparser.expression.DateTimeLiteralExpression if e.getType != net.sf.jsqlparser.expression.DateTimeLiteralExpression.DateTime.TIME =>
+      case e: BooleanValue   => e.getValue
+      case e: DateValue      => e.getValue
+      case e: TimeValue      => e.getValue
+      case e: TimestampValue => e.getValue
+      case e: DateTimeLiteralExpression if e.getType != DateTimeLiteralExpression.DateTime.TIME =>
         dateTimeLiteralToDate(e.getValue.stripPrefix("'").stripSuffix("'"))
-      case _: net.sf.jsqlparser.expression.NullValue => null
+      case _: NullValue => null
       case e: Concat                                 => Map("$concat" -> List(convertValue(e.getLeftExpression), convertValue(e.getRightExpression)))
-      case t: net.sf.jsqlparser.expression.TimeKeyExpression =>
+      case t: TimeKeyExpression =>
         t.getStringValue.toUpperCase match {
           case "CURRENT_TIMESTAMP" => new Date()
           case "NOW"               => new Date()
@@ -453,7 +464,7 @@ class MongoSqlQueryHolder {
           throw new StructuredParameterException("a document or array parameter is not supported as an element of an array literal, pass the whole array as one parameter")
         }
         e.toString
-      case e: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+      case e: JdbcNamedParameter =>
         structuredParameters.getOrElse(e.getName, throw new StructuredParameterException(s"unknown parameter <:${e.getName}>"))
       case _ =>
         throw new IllegalArgumentException("not supported value type")
@@ -495,7 +506,7 @@ class MongoSqlQueryHolder {
 
   // a document or array parameter inside an array literal (`[?, 2]`, `[[?], 2]`)
   private def containsPlaceholder(expression: Expression): Boolean = expression match {
-    case _: net.sf.jsqlparser.expression.JdbcNamedParameter => true
+    case _: JdbcNamedParameter => true
     case a: ArrayConstructor                                => a.getExpressions.asScala.exists(e => containsPlaceholder(e.asInstanceOf[Expression]))
     case _                                                  => false
   }
@@ -506,7 +517,7 @@ class MongoSqlQueryHolder {
       text.foreach {
         t =>
           // quoted text and quoted names are no placeholders
-          val unquoted = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`".r.replaceAllIn(t, "")
+          val unquoted = MongoSqlQueryHolder.QuotedTextPattern.replaceAllIn(t, "")
           structuredParameters.keys
             .filterNot(name => scalarsAllowed && scalarParameter(name).isDefined)
             .find(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined)
@@ -533,7 +544,7 @@ class MongoSqlQueryHolder {
   // LIMIT and OFFSET take a number: a document or array parameter is rejected with a clear message, a decimal or double is converted when it is an integer
   private def convertScalarValue(expression: Expression): Any = {
     expression match {
-      case p: net.sf.jsqlparser.expression.JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
+      case p: JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
         val value = scalarParameter(p.getName).get
         try {
           val number: Int = value match {
@@ -548,7 +559,7 @@ class MongoSqlQueryHolder {
           case _: ArithmeticException | _: NumberFormatException =>
             throw new StructuredParameterException(s"the parameter ${scalarParameterText(value)} for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}")
         }
-      case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+      case p: JdbcNamedParameter =>
         throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")
       case _ =>
         convertValue(expression) match {
@@ -601,13 +612,13 @@ class MongoSqlQueryHolder {
   // UTF-8 bytes (like the default collation of MongoDB), values of different types are never equal and never ordered (BSON type order is not mirrored)
   private def constantComparison(ex: Expression): Option[Boolean] = {
     def number(e: Expression): Option[BigDecimal] = e match {
-      case l: net.sf.jsqlparser.expression.LongValue   => Some(BigDecimal(l.getStringValue))
+      case l: LongValue   => Some(BigDecimal(l.getStringValue))
       // the text of the literal keeps values beyond the double range (1e400); a text that is no number is not folded
-      case d: net.sf.jsqlparser.expression.DoubleValue => scala.util.Try(BigDecimal(d.toString)).toOption
+      case d: DoubleValue => scala.util.Try(BigDecimal(d.toString)).toOption
       case _                                           => None
     }
     def literal(e: Expression): Option[Either[BigDecimal, String]] = unwrapSingle(e) match {
-      case s: net.sf.jsqlparser.expression.StringValue => Some(Right(s.getNotExcapedValue))
+      case s: StringValue => Some(Right(s.getNotExcapedValue))
       case sign: SignedExpression if sign.getSign == '-' => number(unwrapSingle(sign.getExpression)).map(n => Left(-n))
       case sign: SignedExpression if sign.getSign == '+' => number(unwrapSingle(sign.getExpression)).map(n => Left(n))
       case other                                         => number(other).map(n => Left(n))
@@ -620,7 +631,7 @@ class MongoSqlQueryHolder {
       while (i < common && x(i) == y(i)) i += 1
       if (i < common) (x(i) & 0xff) - (y(i) & 0xff) else x.length - y.length
     }
-    def compare(b: net.sf.jsqlparser.expression.BinaryExpression, test: Int => Boolean, differentTypes: Boolean): Option[Boolean] =
+    def compare(b: BinaryExpression, test: Int => Boolean, differentTypes: Boolean): Option[Boolean] =
       for {
         l <- literal(b.getLeftExpression)
         r <- literal(b.getRightExpression)
@@ -681,7 +692,7 @@ class MongoSqlQueryHolder {
     while (pending.nonEmpty) {
       val current = pending.pop()
       if (isSameOperator(current) && !statementToIgnore.exists(_ eq current)) {
-        val binary = current.asInstanceOf[net.sf.jsqlparser.expression.BinaryExpression]
+        val binary = current.asInstanceOf[BinaryExpression]
         pending.push(binary.getRightExpression)
         pending.push(binary.getLeftExpression)
       }
@@ -706,7 +717,7 @@ class MongoSqlQueryHolder {
     val path: Expression => String = {
       e =>
         e match {
-          case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+          case p: JdbcNamedParameter =>
             throw new StructuredParameterException(s"${parameterKind(p.getName)} is only supported as the value on the right side of a comparison (column = ?)")
           case _ =>
         }
@@ -721,8 +732,8 @@ class MongoSqlQueryHolder {
     }
     else if (!statementToIgnore.exists(_ eq ex)) {
       ex match {
-        case b: net.sf.jsqlparser.expression.BinaryExpression if b.getLeftExpression.isInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter] =>
-          val name = b.getLeftExpression.asInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter].getName
+        case b: BinaryExpression if b.getLeftExpression.isInstanceOf[JdbcNamedParameter] =>
+          val name = b.getLeftExpression.asInstanceOf[JdbcNamedParameter].getName
           throw new StructuredParameterException(s"${parameterKind(name)} is only supported as the value on the right side of a comparison (column = ?)")
         case _ =>
       }
@@ -788,7 +799,7 @@ class MongoSqlQueryHolder {
           queryMap.put(path(e.getLeftExpression), Map(functionName -> value))
         case e: LikeExpression =>
           val pattern = unwrapSingle(e.getRightExpression) match {
-            case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
+            case s: StringValue => s.getNotExcapedValue
             case c if isConcat(c)                             => concatFilterText(c)
             case other =>
               throw new IllegalArgumentException(
@@ -796,7 +807,7 @@ class MongoSqlQueryHolder {
               )
           }
           val escape = Option(e.getEscape).map {
-            case s: net.sf.jsqlparser.expression.StringValue if s.getNotExcapedValue.length == 1 => s.getNotExcapedValue.charAt(0)
+            case s: StringValue if s.getNotExcapedValue.length == 1 => s.getNotExcapedValue.charAt(0)
             case _ => throw new IllegalArgumentException("LIKE ESCAPE requires a single character string literal")
           }
           val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern, escape), "$options" -> "is")
@@ -1219,7 +1230,7 @@ class MongoSqlQueryHolder {
             case f: net.sf.jsqlparser.expression.Function if isConcat(f) =>
               Option(f.getParameters).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty).flatMap(a => functionsIn(a))
             case f: net.sf.jsqlparser.expression.Function                    => List(f)
-            case b: net.sf.jsqlparser.expression.BinaryExpression           => functionsIn(b.getLeftExpression) ++ functionsIn(b.getRightExpression)
+            case b: BinaryExpression           => functionsIn(b.getLeftExpression) ++ functionsIn(b.getRightExpression)
             case n: NotExpression                                           => functionsIn(n.getExpression)
             case b: Between                                                 => functionsIn(b.getLeftExpression)
             case i: InExpression                                            => functionsIn(i.getLeftExpression)
@@ -1259,7 +1270,7 @@ class MongoSqlQueryHolder {
           val arguments: List[Expression] = Option(f.getParameters).map(_.asScala.toList.map(e => unwrapSingle(e))).getOrElse(List.empty)
           arguments match {
             case Nil if name == "count" && !f.isDistinct                                                            => (Map("$sum" -> 1), None)
-            case List(a) if name == "count" && !f.isDistinct && (a.toString == "*" || a.isInstanceOf[net.sf.jsqlparser.expression.LongValue]) =>
+            case List(a) if name == "count" && !f.isDistinct && (a.toString == "*" || a.isInstanceOf[LongValue]) =>
               (Map("$sum" -> 1), None)
             case List(c: Column) =>
               val path = "$" + columnPath(c)
@@ -1531,7 +1542,7 @@ class MongoSqlQueryHolder {
         case e: ParenthesedExpressionList[?] if e.size == 1 =>
           findEqualStatementsRec(e.get(0))
         case _ =>
-          ""
+          ()
       }
     }
     findEqualStatementsRec(getWhere)
@@ -1571,8 +1582,8 @@ class MongoSqlQueryHolder {
   private def concatReject(message: String): Nothing = throw new InvalidStatementException(message)
 
   private def numberText(expression: Expression): Option[String] = expression match {
-    case e: net.sf.jsqlparser.expression.LongValue   => Some(e.getStringValue)
-    case e: net.sf.jsqlparser.expression.DoubleValue => Some(e.toString)
+    case e: LongValue   => Some(e.getStringValue)
+    case e: DoubleValue => Some(e.toString)
     case _                                           => None
   }
 
@@ -1607,21 +1618,21 @@ class MongoSqlQueryHolder {
         case Some(text) if e.getSign == '+' => TextPiece(Some(text))
         case _                              => concatReject("a sign in CONCAT or || is only supported for number literals")
       }
-    case e: net.sf.jsqlparser.expression.LongValue    => TextPiece(Some(e.getStringValue))
-    case e: net.sf.jsqlparser.expression.DoubleValue  => TextPiece(Some(e.toString))
-    case e: net.sf.jsqlparser.expression.StringValue  => TextPiece(Some(e.getNotExcapedValue))
-    case e: net.sf.jsqlparser.expression.BooleanValue => TextPiece(Some(e.getValue.toString))
-    case _: net.sf.jsqlparser.expression.NullValue    => TextPiece(None)
+    case e: LongValue    => TextPiece(Some(e.getStringValue))
+    case e: DoubleValue  => TextPiece(Some(e.toString))
+    case e: StringValue  => TextPiece(Some(e.getNotExcapedValue))
+    case e: BooleanValue => TextPiece(Some(e.getValue.toString))
+    case _: NullValue    => TextPiece(None)
     case _: net.sf.jsqlparser.expression.JdbcParameter =>
       concatReject("CONCAT and || got an unbound parameter (?)")
-    case p: net.sf.jsqlparser.expression.JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
+    case p: JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
       TextPiece(Some(scalarParameterText(scalarParameter(p.getName).get)))
-    case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+    case p: JdbcNamedParameter =>
       concatReject(s"CONCAT and || are only supported for $allowed, not for ${parameterKind(p.getName)}")
     case _: ArrayConstructor =>
       concatReject(s"CONCAT and || are only supported for $allowed, not for document or array parameters")
-    case _: net.sf.jsqlparser.expression.DateValue | _: net.sf.jsqlparser.expression.TimeValue | _: net.sf.jsqlparser.expression.TimestampValue |
-        _: net.sf.jsqlparser.expression.DateTimeLiteralExpression | _: net.sf.jsqlparser.expression.TimeKeyExpression =>
+    case _: DateValue | _: TimeValue | _: TimestampValue |
+        _: DateTimeLiteralExpression | _: TimeKeyExpression =>
       concatReject("CONCAT and || are not supported for date and time values")
     case _ =>
       concatReject(s"CONCAT and || are only supported for string, number and boolean $allowed")
@@ -1663,10 +1674,10 @@ class MongoSqlQueryHolder {
   }
 
   private def isLiteralValue(expression: Expression): Boolean = expression match {
-    case _: net.sf.jsqlparser.expression.LongValue | _: net.sf.jsqlparser.expression.DoubleValue | _: net.sf.jsqlparser.expression.StringValue |
-        _: net.sf.jsqlparser.expression.BooleanValue | _: net.sf.jsqlparser.expression.NullValue =>
+    case _: LongValue | _: DoubleValue | _: StringValue |
+        _: BooleanValue | _: NullValue =>
       true
-    case p: net.sf.jsqlparser.expression.JdbcNamedParameter => scalarParameter(p.getName).isDefined
+    case p: JdbcNamedParameter => scalarParameter(p.getName).isDefined
     case _                                                  => false
   }
 
@@ -1693,8 +1704,12 @@ class MongoSqlQueryHolder {
 
   // the words that are no column names: the function names (before a parenthesis) are case insensitive, the keywords of TRIM and SUBSTRING too, but
   // only inside such a call (a column named From or Both keeps its case); quoted text and quoted names are matched first and kept as they are
-  private val KeywordPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
-  private val KeywordFunctions = Set("trim", "substring", "substr")
+
+  // the next character after the whitespace behind `from` is an opening parenthesis
+  private def followedByParenthesis(text: String, from: Int): Boolean = {
+    val index = text.indexWhere(_ > ' ', from)
+    index >= 0 && text.charAt(index) == '('
+  }
 
   // the text of an expression with lower case function names and keywords: `LOWER(name)` and `lower(name)` are the same computed field
   private def expressionKey(expression: Expression): String = {
@@ -1704,7 +1719,7 @@ class MongoSqlQueryHolder {
     var open            = List.empty[Boolean]
     var keywordFunction = false
     var last            = 0
-    KeywordPattern.findAllMatchIn(text).foreach {
+    MongoSqlQueryHolder.KeywordPattern.findAllMatchIn(text).foreach {
       m =>
         out.append(text.substring(last, m.start))
         last = m.end
@@ -1719,8 +1734,8 @@ class MongoSqlQueryHolder {
           out.append(word)
         }
         else if (word.startsWith("'") || word.startsWith("\"") || word.startsWith("`")) out.append(word)
-        else if (text.substring(m.end).trim.startsWith("(")) {
-          keywordFunction = KeywordFunctions.contains(word.toLowerCase)
+        else if (followedByParenthesis(text, m.end)) {
+          keywordFunction = MongoSqlQueryHolder.KeywordFunctions.contains(word.toLowerCase)
           out.append(word.toLowerCase)
         }
         else if (open.headOption.contains(true)) out.append(word.toLowerCase)
@@ -1738,7 +1753,7 @@ class MongoSqlQueryHolder {
   private def computedOperands(expression: Expression): List[Expression] = expression match {
     case f: SqlFunction                                                       => functionArguments(f)
     case t: TrimFunction                                                      => List(t.getExpression, t.getFromExpression).filter(_ != null)
-    case b: net.sf.jsqlparser.expression.BinaryExpression if isComputedExpression(b) => List(b.getLeftExpression, b.getRightExpression)
+    case b: BinaryExpression if isComputedExpression(b) => List(b.getLeftExpression, b.getRightExpression)
     case s: SignedExpression                                                  => List(s.getExpression)
     case p: ParenthesedExpressionList[?] if p.size == 1                       => List(p.get(0).asInstanceOf[Expression])
     case _                                                                    => List.empty
@@ -1926,8 +1941,8 @@ class MongoSqlQueryHolder {
       case p: ParenthesedExpressionList[?] if p.size == 1 => negativeLiteral(p.get(0).asInstanceOf[Expression])
       case s: SignedExpression =>
         s.getSign == '-' && (unwrapSingle(s.getExpression) match {
-          case l: net.sf.jsqlparser.expression.LongValue   => l.getValue > 0
-          case d: net.sf.jsqlparser.expression.DoubleValue => d.getValue > 0
+          case l: LongValue   => l.getValue > 0
+          case d: DoubleValue => d.getValue > 0
           case _                                           => false
         })
       case _ => false
@@ -2037,8 +2052,8 @@ class MongoSqlQueryHolder {
       case s: SignedExpression =>
         if (s.getSign != '-' && s.getSign != '+') selectReject(s"the sign ${s.getSign} is not supported in the select list")
         (s.getSign, unwrapSingle(s.getExpression)) match {
-          case ('-', l: net.sf.jsqlparser.expression.LongValue)   => Calc(integer(-l.getValue), CalcNumber, nullable = false)
-          case ('-', d: net.sf.jsqlparser.expression.DoubleValue) => Calc(-d.getValue, CalcNumber, nullable = false)
+          case ('-', l: LongValue)   => Calc(integer(-l.getValue), CalcNumber, nullable = false)
+          case ('-', d: DoubleValue) => Calc(-d.getValue, CalcNumber, nullable = false)
           case ('-', other) =>
             val value = calc(other)
             Calc(Map("$multiply" -> List(-1, number(value, "a sign"))), CalcNumber, value.nullable)
@@ -2047,12 +2062,12 @@ class MongoSqlQueryHolder {
             number(value, "a sign")
             value
         }
-      case e: net.sf.jsqlparser.expression.LongValue    => Calc(integer(e.getValue), CalcNumber, nullable = false)
-      case e: net.sf.jsqlparser.expression.DoubleValue  => Calc(e.getValue, CalcNumber, nullable = false)
-      case e: net.sf.jsqlparser.expression.StringValue  => Calc(Map("$literal" -> e.getNotExcapedValue), CalcText, nullable = false)
-      case e: net.sf.jsqlparser.expression.BooleanValue => Calc(e.getValue, CalcOther, nullable = false)
-      case _: net.sf.jsqlparser.expression.NullValue    => Calc(null, CalcOther, nullable = true)
-      case p: net.sf.jsqlparser.expression.JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
+      case e: LongValue    => Calc(integer(e.getValue), CalcNumber, nullable = false)
+      case e: DoubleValue  => Calc(e.getValue, CalcNumber, nullable = false)
+      case e: StringValue  => Calc(Map("$literal" -> e.getNotExcapedValue), CalcText, nullable = false)
+      case e: BooleanValue => Calc(e.getValue, CalcOther, nullable = false)
+      case _: NullValue    => Calc(null, CalcOther, nullable = true)
+      case p: JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
         Calc(scalarParameter(p.getName).get, CalcNumber, nullable = false)
       case other => selectReject(s"expression '$other' is not supported in a function or arithmetic of the select list")
     }
@@ -2308,7 +2323,7 @@ class MongoSqlQueryHolder {
       case "UNIQUE" =>
         mongoIndexOptions.unique(true)
       case _ =>
-        ""
+        ()
     }
     indexOptions = Some(mongoIndexOptions)
     setElement = Some(ascending(indexToCreate.getColumns.asScala.map(c => unquoteParts(c.getColumnName)).toSeq: _*))
@@ -2316,6 +2331,12 @@ class MongoSqlQueryHolder {
 }
 
 object MongoSqlQueryHolder {
+
+  // quoted text and quoted names
+  private[mongodb] val QuotedTextPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`".r
+
+  private[mongodb] val KeywordPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
+  private[mongodb] val KeywordFunctions = Set("trim", "substring", "substr")
 
   /** The maximum nesting depth of a WHERE condition (a chain of AND or OR terms is flat and counts as one level). */
   val MaxWhereDepth: Int = 100
