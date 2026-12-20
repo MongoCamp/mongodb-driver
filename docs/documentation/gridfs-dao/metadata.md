@@ -23,5 +23,5 @@ ImageFilesDAO.updateMetadataElements(filter, elements)
 ```
 
 ::: warning
-Field names are put unescaped into paths and expressions. Never pass unchecked user input as a field name.
+`updateMetadataElement` and `updateMetadataElements` put the keys unescaped into `metadata.<key>` paths. Never pass unchecked user input as a field name.
 :::
