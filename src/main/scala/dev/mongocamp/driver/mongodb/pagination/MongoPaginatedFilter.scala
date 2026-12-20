@@ -4,6 +4,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.exception.MongoCampPaginationException
 import java.util.concurrent.TimeUnit
 import org.mongodb.scala.bson.conversions.Bson
+import org.mongodb.scala.Observable
 import scala.concurrent.duration.Duration
 
 object MongoPaginatedFilter {
@@ -20,19 +21,24 @@ case class MongoPaginatedFilter[A <: Any](
 ) extends MongoPagination[A] {
 
   def paginate(page: Int, rows: Int): PaginationResult[A] = {
-    val count = countResult
     if (rows <= 0) {
-      throw MongoCampPaginationException("rows per page must be greater then 0.")
+      throw MongoCampPaginationException("rows per page must be greater than 0.")
     }
     if (page <= 0) {
-      throw MongoCampPaginationException("page must be greater then 0.")
+      throw MongoCampPaginationException("page must be greater than 0.")
     }
+    val skipLong = (page - 1).toLong * rows
+    if (skipLong > Int.MaxValue) {
+      throw MongoCampPaginationException("page and rows exceed the supported skip range.")
+    }
+    val count        = countResult
     val allPages     = Math.ceil(count.toDouble / rows).toInt
-    val skip         = (page - 1) * rows
-    val responseList = dao.find(filter, sort, projection, rows, skip).resultList(maxWait)
+    val responseList = dao.find(filter, sort, projection, rows, skipLong.toInt).resultList(maxWait)
     PaginationResult(responseList, PaginationInfo(count, rows, page, allPages))
   }
 
   def countResult: Long = dao.count(filter).result(maxWait)
+
+  override protected def cursor(rows: Int): Observable[A] = dao.findCursor(filter, sort, projection, rows)
 
 }

@@ -65,6 +65,30 @@ abstract class Search[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extend
     }
   }
 
+  private[mongodb] def findCursor(filter: Bson, sort: Bson, projection: Bson, batchSize: Int): Observable[A] = {
+    coll
+      .find(filter)
+      .sort(sort)
+      .projection(projection)
+      .batchSize(batchSize)
+      .map(
+        doc => documentToObject[A](doc, decoder)
+      )
+  }
+
+  private[mongodb] def aggregateCursor(pipeline: Seq[Bson], allowDiskUse: Boolean, batchSize: Int): Observable[A] = {
+    coll
+      .aggregate(pipeline)
+      .allowDiskUse(allowDiskUse)
+      .batchSize(batchSize)
+      .map {
+        case a: A =>
+          a
+        case doc =>
+          documentToObject[A](doc, decoder)
+      }
+  }
+
   def find(session: ClientSession, filter: Bson, sort: Bson, projection: Bson, limit: Int, skip: Int): Observable[A] = {
     limited(coll.find(session, filter).sort(sort).projection(projection), limit, skip).map(
       doc => documentToObject[A](doc, decoder)

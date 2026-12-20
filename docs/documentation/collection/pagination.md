@@ -22,9 +22,10 @@ The default page size is read from the config key `dev.mongocamp.mongodb.paginat
 dev.mongocamp.mongodb.pagination.rows = 100
 ```
 
-* `foreach` without a row argument uses this value as page size.
-* `foreach(rows)` with `rows < 1` loads everything in a single page.
-* `paginate(page, rows)` with `rows <= 0` throws a `MongoCampPaginationException`.
+* `foreach` without a row argument uses this value as batch size.
+* `foreach(rows)` streams all documents over one cursor with `rows` as batch size, without a count query. The callback runs on the calling thread.
+* `foreach(rows)` with `rows < 1` throws a `MongoCampPaginationException`.
+* `paginate(page, rows)` with `rows <= 0` or `page <= 0` throws a `MongoCampPaginationException`, as does a skip above `Int.MaxValue`.
 
 ## Foreach over Pagination result
 
