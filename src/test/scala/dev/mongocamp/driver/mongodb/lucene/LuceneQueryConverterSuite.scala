@@ -31,6 +31,11 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("email:o'brien@example.com", """{"email": {"$eq": "o'brien@example.com"}}""")
   }
 
+  test("an unquoted term of 300 characters is not split") {
+    val value = "a" * 300
+    assertQuery("name:" + value, s"""{"name": {"$$eq": "$value"}}""")
+  }
+
   test("wildcard query escapes regex characters") {
     assertQuery("email:*@example.com", """{"email": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}""")
     assertQuery("email:*john+tag@example.com", """{"email": {"$regex": "^(.*?)john\\+tag@example\\.com\\z", "$options": "is"}}""")
