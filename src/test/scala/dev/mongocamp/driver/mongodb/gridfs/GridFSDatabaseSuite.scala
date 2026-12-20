@@ -18,6 +18,10 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
 
   object DownloadFilesDAO extends GridFSDAO(provider, "download_wait_test")
 
+  test("an empty metadata update map is rejected before the request is sent") {
+    intercept[IllegalArgumentException](ImageFilesDAO.updateMetadataElements(Map[String, Any](), Map[String, Any]()))
+  }
+
   private def withDownloadFile(body: ObjectId => Unit): Unit = {
     val file = File(ImageDAOSourcePath + "scala-logo.png")
     val oid  = DownloadFilesDAO.insertOne(file.name, file.newInputStream).result()
