@@ -1,17 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
-import com.mongodb.event.CommandListener
-import com.mongodb.event.ConnectionPoolListener
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
-import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultApplicationName
-import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultAuthenticationDatabaseName
-import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultHost
-import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultPort
-import dev.mongocamp.driver.mongodb.database.MongoPoolOptions
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
-import dev.mongocamp.driver.mongodb.json._
-import dev.mongocamp.driver.mongodb.json.JsonConverter
 import java.sql
 import java.sql.Blob
 import java.sql.CallableStatement
