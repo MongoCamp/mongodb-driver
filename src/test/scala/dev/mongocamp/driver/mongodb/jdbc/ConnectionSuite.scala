@@ -493,7 +493,9 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("getClientInfo with a null name returns null") {
-    assertEquals(connection.getClientInfo(null), null)
+    val own = ownConnection()
+    try assertEquals(own.getClientInfo(null), null)
+    finally own.close()
   }
 
   test("setClientInfo with properties replaces the whole set") {
