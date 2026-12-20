@@ -1886,6 +1886,72 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(del.executeUpdate(), 1)
   }
 
+  private def insertViaStatement(bind: (java.sql.PreparedStatement, Int) => Unit): Unit = {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    bind(st, 2)
+    st.executeUpdate()
+  }
+
+  test("BigDecimal and BigInteger parameters are stored as Decimal128") {
+    insertViaStatement((st, i) => st.setBigDecimal(i, new java.math.BigDecimal("1.50")))
+    assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("1.50")))
+    insertViaStatement((st, i) => st.setObject(i, new java.math.BigDecimal("12345678901234567890.5")))
+    assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("12345678901234567890.5")))
+    insertViaStatement((st, i) => st.setObject(i, new java.math.BigInteger("123456789012345678901234567890")))
+    assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("123456789012345678901234567890")))
+    insertViaStatement((st, i) => st.setObject(i, BigDecimal("-2.5")))
+    assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-2.5")))
+  }
+
+  test("a BigDecimal that does not fit Decimal128 is an SQLException") {
+    val tooLong = new java.math.BigDecimal("1." + "1" * 40)
+    intercept[SQLException](insertViaStatement((st, i) => st.setBigDecimal(i, tooLong)))
+  }
+
+  test("a Decimal128 parameter is found in a Decimal128 and in a double field") {
+    seedParamValue(new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("1.50")))
+    assertEquals(deleteWhereParam(new java.math.BigDecimal("1.5")), 1)
+    seedParamValue(new org.bson.BsonDouble(1.5))
+    assertEquals(deleteWhereParam(new java.math.BigDecimal("1.50")), 1)
+    seedParamValue(new BsonInt32(5))
+    assertEquals(deleteWhereParam(new java.math.BigDecimal("5")), 1)
+  }
+
+  test("a sign in front of a double or decimal parameter negates the BSON value, in front of a document it is rejected") {
+    seedParamValue(new org.bson.BsonDouble(Double.NegativeInfinity))
+    var st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = -?")
+    st.setDouble(1, Double.PositiveInfinity)
+    assertEquals(st.executeUpdate(), 1)
+    insertViaStatement((st, i) => st.setDouble(i, Double.NegativeInfinity))
+    assertEquals(storedData(), new org.bson.BsonDouble(Double.NegativeInfinity))
+    cleanDocumentParam()
+    st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, -?)")
+    st.setString(1, "n1")
+    st.setDouble(2, Double.NegativeInfinity)
+    st.executeUpdate()
+    assertEquals(storedData(), new org.bson.BsonDouble(Double.PositiveInfinity))
+    cleanDocumentParam()
+    st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, -?)")
+    st.setString(1, "n1")
+    st.setBigDecimal(2, new java.math.BigDecimal("-2.5"))
+    st.executeUpdate()
+    assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("2.5")))
+    st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = -?")
+    st.setObject(1, Map("a" -> 1))
+    intercept[SQLException](st.executeUpdate())
+  }
+
+  test("a NaN, Infinity or decimal parameter in the select list is rejected with a fitting message") {
+    seedReview(Document("name" -> "abc"))
+    val st = connection.prepareStatement(s"SELECT ? AS x FROM $reviewCollection")
+    st.setDouble(1, Double.PositiveInfinity)
+    val error = intercept[SQLException](st.executeQuery())
+    assert(!error.getMessage.contains("document or array"), error.getMessage)
+    assert(error.getMessage.contains("NaN, Infinity or decimal"), error.getMessage)
+  }
+
   test("setBigDecimal with null behaves like setNull") {
     cleanDocumentParam()
     val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
@@ -1900,10 +1966,10 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val st = connection.prepareStatement(s"SELECT name FROM $reviewCollection WHERE n = ? AND m = ?")
     st.setInt(1, 5)
     val error = intercept[SQLException](st.executeQuery())
-    assert(error.getMessage.contains("2"), error.getMessage)
+    assert(error.getMessage.contains("parameter 2"), error.getMessage)
     val upd = connection.prepareStatement(s"DELETE FROM $reviewCollection WHERE n = ?")
     val updError = intercept[SQLException](upd.executeUpdate())
-    assert(updError.getMessage.contains("1"), updError.getMessage)
+    assert(updError.getMessage.contains("parameter 1"), updError.getMessage)
   }
 
   test("a bound parameter with a 20000 character text in a computed expression does not overflow the stack") {

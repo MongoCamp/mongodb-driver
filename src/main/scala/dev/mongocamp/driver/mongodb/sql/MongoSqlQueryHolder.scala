@@ -451,7 +451,29 @@ class MongoSqlQueryHolder {
     case d: Double                => -d
     case d: java.math.BigDecimal  => d.negate()
     case d: scala.math.BigDecimal => -d
-    case other                    => other
+    case d: org.bson.BsonDouble   => new org.bson.BsonDouble(-d.getValue)
+    case d: org.bson.BsonDecimal128 => new org.bson.BsonDecimal128(negateDecimal128(d.getValue))
+    case _: org.bson.BsonDocument | _: org.bson.BsonArray =>
+      throw new StructuredParameterException("a sign in front of a document or array parameter is not supported")
+    case other => other
+  }
+
+  private def negateDecimal128(d: org.bson.types.Decimal128): org.bson.types.Decimal128 = {
+    if (d.isNaN) d
+    else if (d.isInfinite) { if (d.isNegative) org.bson.types.Decimal128.POSITIVE_INFINITY else org.bson.types.Decimal128.NEGATIVE_INFINITY }
+    else {
+      try new org.bson.types.Decimal128(d.bigDecimalValue().negate())
+      catch {
+        // a negative zero has no BigDecimal
+        case _: ArithmeticException => org.bson.types.Decimal128.parse(d.toString.stripPrefix("-"))
+      }
+    }
+  }
+
+  // the kind of a bound parameter for messages: documents and arrays are structured, NaN, Infinity and decimals are scalar values bound as BSON
+  private def parameterKind(name: String): String = structuredParameters.get(name) match {
+    case Some(_: org.bson.BsonDocument) | Some(_: org.bson.BsonArray) | None => "a document or array parameter"
+    case _                                                                   => "a bound NaN, Infinity or decimal parameter"
   }
 
   // a document or array parameter inside an array literal (`[?, 2]`, `[[?], 2]`)
@@ -467,9 +489,9 @@ class MongoSqlQueryHolder {
       text.foreach {
         t =>
           // quoted text and quoted names are no placeholders
-          val unquoted = "'[^']*(?:''[^']*)*'|\"[^\"]*(?:\"\"[^\"]*)*\"|`[^`]*`".r.replaceAllIn(t, "")
-          if (structuredParameters.keys.exists(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined)) {
-            throw new StructuredParameterException(s"a document or array parameter is not supported in $clause")
+          val unquoted = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`".r.replaceAllIn(t, "")
+          structuredParameters.keys.find(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined).foreach {
+            name => throw new StructuredParameterException(s"${parameterKind(name)} is not supported in $clause")
           }
       }
     }
@@ -478,8 +500,8 @@ class MongoSqlQueryHolder {
   // LIMIT and OFFSET take a number: a document or array parameter is rejected with a clear message
   private def convertScalarValue(expression: Expression): Any = {
     expression match {
-      case _: net.sf.jsqlparser.expression.JdbcNamedParameter =>
-        throw new StructuredParameterException("a document or array parameter is not supported in LIMIT or OFFSET")
+      case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+        throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")
       case _ => convertValue(expression)
     }
   }
@@ -574,8 +596,10 @@ class MongoSqlQueryHolder {
     // a document or array parameter as the left side (column) would become a field name
     val path: Expression => String = {
       e =>
-        if (e.isInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter]) {
-          throw new StructuredParameterException("a document or array parameter is only supported as the value on the right side of a comparison (column = ?)")
+        e match {
+          case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+            throw new StructuredParameterException(s"${parameterKind(p.getName)} is only supported as the value on the right side of a comparison (column = ?)")
+          case _ =>
         }
         if (isConcat(e)) {
           throw new InvalidStatementException("CONCAT and || are only supported on the right side of a comparison")
@@ -589,7 +613,8 @@ class MongoSqlQueryHolder {
     else if (!statementToIgnore.exists(_ eq ex)) {
       ex match {
         case b: net.sf.jsqlparser.expression.BinaryExpression if b.getLeftExpression.isInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter] =>
-          throw new StructuredParameterException("a document or array parameter is only supported as the value on the right side of a comparison (column = ?)")
+          val name = b.getLeftExpression.asInstanceOf[net.sf.jsqlparser.expression.JdbcNamedParameter].getName
+          throw new StructuredParameterException(s"${parameterKind(name)} is only supported as the value on the right side of a comparison (column = ?)")
         case _ =>
       }
       ex match {
@@ -1488,7 +1513,9 @@ class MongoSqlQueryHolder {
     case _: net.sf.jsqlparser.expression.NullValue    => TextPiece(None)
     case _: net.sf.jsqlparser.expression.JdbcParameter =>
       concatReject("CONCAT and || got an unbound parameter (?)")
-    case _: net.sf.jsqlparser.expression.JdbcNamedParameter | _: ArrayConstructor =>
+    case p: net.sf.jsqlparser.expression.JdbcNamedParameter =>
+      concatReject(s"CONCAT and || are only supported for $allowed, not for ${parameterKind(p.getName)}")
+    case _: ArrayConstructor =>
       concatReject(s"CONCAT and || are only supported for $allowed, not for document or array parameters")
     case _: net.sf.jsqlparser.expression.DateValue | _: net.sf.jsqlparser.expression.TimeValue | _: net.sf.jsqlparser.expression.TimestampValue |
         _: net.sf.jsqlparser.expression.DateTimeLiteralExpression | _: net.sf.jsqlparser.expression.TimeKeyExpression =>
@@ -1562,7 +1589,7 @@ class MongoSqlQueryHolder {
 
   // the words that are no column names: the function names (before a parenthesis) are case insensitive, the keywords of TRIM and SUBSTRING too, but
   // only inside such a call (a column named From or Both keeps its case); quoted text and quoted names are matched first and kept as they are
-  private val KeywordPattern = "'[^']*(?:''[^']*)*'|\"[^\"]*(?:\"\"[^\"]*)*\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
+  private val KeywordPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
   private val KeywordFunctions = Set("trim", "substring", "substr")
 
   // the text of an expression with lower case function names and keywords: `LOWER(name)` and `lower(name)` are the same computed field

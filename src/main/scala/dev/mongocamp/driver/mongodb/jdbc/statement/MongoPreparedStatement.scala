@@ -457,8 +457,22 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       case f: java.lang.Float if f.isNaN || f.isInfinite =>
         putParameter(parameterIndex, f.toString)
         structuredParameters.put(parameterIndex, new org.bson.BsonDouble(f.doubleValue()))
+      case d @ (_: java.math.BigDecimal | _: java.math.BigInteger | _: scala.math.BigDecimal | _: scala.math.BigInt) =>
+        val decimal: java.math.BigDecimal = d match {
+          case b: java.math.BigDecimal  => b
+          case b: java.math.BigInteger  => new java.math.BigDecimal(b)
+          case b: scala.math.BigDecimal => b.bigDecimal
+          case b: scala.math.BigInt     => new java.math.BigDecimal(b.bigInteger)
+        }
+        // exact up to 34 digits, anything Decimal128 cannot hold exactly is rejected instead of rounded
+        val bson =
+          try new org.bson.BsonDecimal128(new org.bson.types.Decimal128(decimal))
+          catch {
+            case e: NumberFormatException => throw new SQLException(s"the number $decimal does not fit Decimal128 (34 digits)", e)
+          }
+        putParameter(parameterIndex, d.toString)
+        structuredParameters.put(parameterIndex, bson)
       case n @ (_: java.lang.Byte | _: java.lang.Short | _: java.lang.Integer | _: java.lang.Long | _: java.lang.Float | _: java.lang.Double |
-          _: java.math.BigDecimal | _: java.math.BigInteger | _: scala.math.BigDecimal | _: scala.math.BigInt | _: java.util.concurrent.atomic.AtomicInteger |
           _: java.util.concurrent.atomic.AtomicLong | _: org.bson.types.Decimal128 | _: java.lang.Boolean) =>
         putParameter(parameterIndex, n.toString)
       case other =>
