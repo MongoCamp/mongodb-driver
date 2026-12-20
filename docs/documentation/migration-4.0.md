@@ -69,7 +69,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Relations
 
-* Relationship `useCache` defaults to `false`: caching is opt-in. Cache keys include the relationship kind, the provider and the element type.
+* Relationship `useCache` defaults to `false`: caching is opt-in. Cache keys include the relationship kind, the provider and the element type. The keys also include the type of the value (`1` and `"1"` are different entries) and follow `setDefaultDatabaseName` (the relationship id is resolved per call).
 * The default `RelationCache` is `BoundedTtlRelationCache` (bounded by size, 5 minutes TTL, thread-safe). Code that casts the default cache to `DefaultRelationCache` throws `ClassCastException`. `DefaultRelationCache` is deprecated and still available.
 
 ### Change observers
@@ -92,6 +92,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * `MongoDAO.collection` is a `def` and resolved lazily, so DAOs survive `closeClient()`. The accessor stays binary compatible, but code that uses `dao.collection` as a stable path (imports, singleton types) loses source compatibility. An overriding `val` is not re-resolved after `closeClient()`.
 * `MongoDAO.databaseName` is a `def` like `collection`: for an unqualified collection name, `dao.collection` and `dao.databaseName` follow `provider.setDefaultDatabaseName` (3.3.7 fixed the database at construction), a qualified name (`db:coll`) keeps its database. `compact`, `collectionStatus` and `toString` use the resolved database. The accessor stays binary compatible, a subclass that overrides it with a `val` still compiles but is not re-resolved.
+* `MongoDAO.toString` of a DAO with a qualified name is `db:coll`. 3.3.7 printed `db:db:coll`.
 * `DatabaseProvider` is thread safe (one `MongoClient` under concurrent access) and `closeClient()` no longer opens a connection on an unused provider.
 
 ### Schema analysis
@@ -249,6 +250,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 * **Breaking:** `execute(sql)` and `execute()` return `false` for `INSERT`, `UPDATE` and `DELETE` and `true` for `SELECT`, `SHOW TABLES`, `SHOW DATABASES` and `EXECUTE` / `CALL` (3.3.7: always `true`); `getUpdateCount()` then returns the count and `getResultSet()` is `null`. After a query `getUpdateCount()` is `-1`, and `getMoreResults()` closes the current result set and resets the count. `setClientInfo("ApplicationName", name)` no longer closes the client (open result sets keep working): the open connection's client is not recreated, so a new `ApplicationName` reaches the server only with a new connection, while `getClientInfo` reports it immediately. `setClientInfo(Properties)` replaces the whole set, an `ApplicationName` longer than 128 UTF-8 bytes throws a `SQLClientInfoException` and `getClientInfo(null)` returns `null`. `getClientInfo()` returns only `ApplicationName` and keys set with `setClientInfo`, no longer the user name, password or custom client settings, and throws on a closed connection.
 * **Breaking:** `MongoPreparedStatement` is a plain class instead of a case class: statements are compared by identity (two statements of one connection were equal and had the same `hashCode`), and `copy`, `unapply` and the `Product` methods are gone. `MongoPreparedStatement(connection)` and `new MongoPreparedStatement(connection)` still work.
 * **Breaking:** `setFetchSize(n)` with `n > 0` reads a `SELECT` lazily with a server cursor (batch size `n`) instead of loading the result completely (3.3.7 ignored the fetch size); `setFetchSize(0)` keeps the complete, materialised result. With streaming the metadata of `SELECT *` is built from the first batch, an error after the first batch is thrown by `ResultSet.next()` (as `SQLException`, a timeout as `SQLTimeoutException`), and a result set that is not read to the end keeps the cursor open until it, its statement or its connection is closed (a new query of the statement closes the previous streaming result set, also a query that does not parse). Without `setQueryTimeout` each wait for a batch is the default client wait of 10 seconds; a timeout ends the result set. Garbage collection of an unclosed result set does not release the cursor, only the server's idle cursor timeout does. `ResultSet.getFetchSize()` returns the fetch size for a streaming result set (materialised: `1`). See [Fetch size and streaming](sql/jdbc-driver.md#fetch-size-and-streaming).
+* **Breaking:** `Statement.close()` closes its current result set, also a materialised one, and re-executing a statement closes the previous result set. 3.3.7 kept them readable.
 
 ### ResultSet
 
