@@ -68,7 +68,7 @@ It is used for DatabaseProvider creation.
 
 `database` is required. An empty string counts as not set.
 
-`MongoConfig.toString` masks the password, and `MongoDAO.toString` does not print the configuration at all.
+`MongoConfig.password` is an `Option[Secret]` (wrap the clear text with `Secret("…")`, read it with `.value`). `MongoConfig.toString` masks the password, and `MongoDAO.toString` does not print the configuration at all.
 
 | Key                          | Description                                                                                                                                                                                                                                         | Default value   |
 |:-----------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------|
