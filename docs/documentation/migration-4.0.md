@@ -112,6 +112,12 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * The `BsonJson` document codec is one-way: it writes plain JSON (an `ObjectId` becomes its hex string), so types are lost on the way back. A document decoded from such JSON is no replacement for the original, for example `replaceOne(doc)` with it matches nothing. The decoder accepts keys that start with `$`, so never use a decoded client document as a filter. Use relaxed Extended JSON if the types have to survive.
 * `BsonConverter` stores every `Throwable` as `{message, className}` only. The fields of your own exception case classes are not stored and are lost silently.
+* `asPlainJson` dates contain milliseconds and are formatted thread safe (3.3.7 used a shared `SimpleDateFormat`, which could return wrong dates under concurrency). Code that parses or compares the string has to expect the new format. `JsonDateTimeConverter.DateFormat` and `new JsonDateTimeConverter(dateFormat)` are deprecated; if the given `DateFormat` fails, the date is written as epoch millis number.
+
+  ```
+  before: {"d": "2025-12-20T10:15:30Z"}
+  after:  {"d": "2025-12-20T10:15:30.123Z"}
+  ```
 
 ### Pagination
 
