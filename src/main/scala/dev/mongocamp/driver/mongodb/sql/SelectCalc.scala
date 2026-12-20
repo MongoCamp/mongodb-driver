@@ -91,6 +91,7 @@ private[sql] object SelectCalc {
 
 private[sql] trait SelectCalc {
   self: MongoSqlQueryHolder =>
+  import SelectPlanner._
   import SelectCalc._
 
   private[sql] def selectReject(message: String): Nothing = throw new InvalidStatementException(message)
