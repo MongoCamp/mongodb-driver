@@ -32,7 +32,7 @@ import scala.concurrent.duration.SECONDS
   * still loads both collections completely into memory. `batchSize` must be greater than 0, otherwise the constructor throws an
   * `IllegalArgumentException`.
   *
-  * After a successful run all documents are stamped on both sides with one `updateMany` per side. With `_id` as id column `SourceToTarget` and
+  * After a successful run the transferred documents (and only those) are stamped on both sides, with one `updateMany` per side and batch of ids. With `_id` as id column `SourceToTarget` and
   * `TargetToSource` write the documents as loaded, and the first `TwoWay` pass writes documents that exist only on the left side as loaded and reads
   * again (one `$in` per batch) every document that exists on both sides with different content. Custom id columns and the second `TwoWay` pass read every batch again.
   * With the One-Way directions and for documents that are new in the first `TwoWay` pass, a change on the left side after the load is
@@ -198,8 +198,13 @@ case class MongoSyncOperation(
           catch { case stampError: Exception => e.addSuppressed(stampError) }
           throw e
       }
-      left.dao(collectionName).updateMany(Map(), update).result(maxWait)
-      right.dao(collectionName).updateMany(Map(), update).result(maxWait)
+      // only the transferred documents are stamped, a document that was not part of the diff (or was inserted meanwhile) keeps its state
+      completedIds.grouped(batchSize).foreach {
+        chunk =>
+          val chunkIds = chunk.toSet
+          left.dao(collectionName).updateMany(valueFilter(idColumnName, chunkIds), update).result(maxWait)
+          right.dao(collectionName).updateMany(valueFilter(idColumnName, chunkIds), update).result(maxWait)
+      }
     }
     val countAfter: Int = right.dao(collectionName).count().result(maxWait).toInt
     MongoSyncResult(collectionName, syncDate, acknowleged = true, syncedCount, countBefore, countAfter, (System.currentTimeMillis() - start))
