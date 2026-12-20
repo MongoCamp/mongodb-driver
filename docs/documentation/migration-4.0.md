@@ -6,6 +6,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * Most items are error handling: operations that returned an empty result, `-1`, `null` or silently did nothing now throw.
 * Three case classes gained fields (`ChangeObserver`, `MongoConfig`, `MongoSyncOperation`). Recompile all dependents, and add wildcards to fixed-arity pattern matches.
+* `CollectionStatus` size fields changed from `Int` to `Long`, and the trait `MongoPagination` has new abstract members (`maxWait`, `cursor(rows)`); recompile dependents and update custom implementations.
 * The JDBC driver and the SQL layer are stricter and closer to the JDBC specification (see [SQL and JDBC](#sql-and-jdbc)).
 * Relationship caching is opt-in.
 * **Breaking:** MongoDB versions older than 6.0 (5.0 and earlier) are no longer supported or tested. 4.0.0 is tested against MongoDB 6.0, 7.0, 8.0, 8.3 and 9.0 (all versions supported by MongoDB plus the major version before the oldest supported one).
@@ -62,7 +63,6 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Decoding
 
-* **Breaking:** `Converter.toDocument` of a value that is not converted to a BSON document (for example `42`) throws an `IllegalArgumentException` that names the type of the value and the BSON type. 3.3.7 threw a `BsonInvalidOperationException`; code that catches that exception has to catch `IllegalArgumentException`.
 * Decoding errors of `JsonConverter` are logged with the message of the circe error instead of `LeftProjection(...)`. `readJsonMap` logs a parse failure and `readJsonMapFromFile` a missing resource at warn level; the returned empty map is unchanged.
 * Documents that cannot be decoded fail the observable with `MongoCampDecodingException` instead of emitting `null`. One bad document fails the whole `find`. Code that filtered `null` has to handle the exception.
 * A negative zero `Decimal128` (`-0`, `-0.000`, `-0E+3`) is read as a zero `BigDecimal` with the scale of the value by `BsonConverter.fromBson`, `asMap` and the JSON conversion (3.3.7 threw an `ArithmeticException`). The sign is lost, so writing the value back stores `0`. NaN and the infinities are unchanged. A raw `Decimal128` in `encodeAnyToJson` was the text `"-0"` in 3.3.7, it is now a JSON number zero (see the breaking item on raw BSON values below).
@@ -98,7 +98,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * **Breaking:** `MongoConfig.password` is an `Option[Secret]` (`dev.mongocamp.driver.mongodb.database.Secret`) instead of an `Option[String]`. Wrap the clear text with `Secret("…")` and read it with `.value`. `Secret.toString` is `***`, and `BsonConverter.toBson` and `CirceConverter.encodeAnyToJson` render it as `***`. The `password` key read by `MongoConfig.fromPath` is wrapped automatically.
 * **Breaking:** with `customClientSettings` a non-default `applicationName` (as argument or by later assignment) wins over the name in the custom settings, and custom settings without a name get the default name (3.3.7 passed the custom settings unchanged).
 * The built-in fallback of `syncLogTableName` is `mongo-sync-log` (as in `reference.conf`).
-* `ConfigHelper.stringConfig` returns the given default (when it is not empty) for an empty configured value. Before, an empty value returned `None` even with a default.
+* `ConfigHelper.stringConfig` returns the given default (when it is not empty) for an empty configured value. Before, an empty value returned `None` even with a default. This also applies to `MongoConfig.fromPath` and the sync settings: an empty `host`, `authDatabase`, `applicationName`, `syncColumnLastSync`, `syncColumnLastUpdate` or `syncLogTableName` uses the default instead of throwing `NoSuchElementException`. An empty `host` (for example from an unset environment substitution) now connects to `localhost` instead of failing at startup.
 * `ServerConfig.fromPath` works without a config at the path and uses the defaults (name, host, port, memory backend). Before, it threw a `NoSuchElementException`.
 
 ### MongoDAO and DatabaseProvider
@@ -116,9 +116,10 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### JSON and BSON conversion
 
+* **Breaking:** `Converter.toDocument` of a value that is not converted to a BSON document (for example `42`) throws an `IllegalArgumentException` that names the type of the value and the BSON type. 3.3.7 threw a `BsonInvalidOperationException`; code that catches that exception has to catch `IllegalArgumentException`.
 * The `BsonJson` document codec is one-way: it writes plain JSON (an `ObjectId` becomes its hex string), so types are lost on the way back. A document decoded from such JSON is no replacement for the original, for example `replaceOne(doc)` with it matches nothing. The decoder accepts keys that start with `$`, so never use a decoded client document as a filter. Use relaxed Extended JSON if the types have to survive.
 * `BsonConverter` stores every `Throwable` as `{message, className}` only. The fields of your own exception case classes are not stored and are lost silently.
-* `asPlainJson` dates contain milliseconds and are formatted thread safe (3.3.7 used a shared `SimpleDateFormat`, which could return wrong dates under concurrency). Code that parses or compares the string has to expect the new format. `JsonDateTimeConverter.DateFormat` and `new JsonDateTimeConverter(dateFormat)` are deprecated; if the given `DateFormat` fails, the date is written as epoch millis number.
+* **Breaking:** `asPlainJson` dates contain milliseconds and are formatted thread safe (3.3.7 used a shared `SimpleDateFormat`, which could return wrong dates under concurrency). Code that parses or compares the string has to expect the new format. `JsonDateTimeConverter.DateFormat` and `new JsonDateTimeConverter(dateFormat)` are deprecated; if the given `DateFormat` fails, the date is written as epoch millis number.
 
   ```
   before: {"d": "2025-12-20T10:15:30Z"}
@@ -135,10 +136,11 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * **Breaking:** `foreach` of `MongoPaginatedFilter` and `MongoPaginatedAggregation` streams all documents over one cursor (`rows` is the batch size) instead of paging with `skip` and a count query. Changes made while iterating can now be seen or missed like with any cursor. The callback runs on the calling thread.
 * **Breaking:** `foreach(rows)` with `rows < 1` throws a `MongoCampPaginationException` (3.3.7 loaded everything in one page). The default `foreach` reads `dev.mongocamp.mongodb.pagination.rows` and throws as well if the configured value is below 1.
 * **Breaking:** the trait `MongoPagination` has two new abstract members, `maxWait` and `cursor(rows)`. Custom implementations must provide them.
-* `paginate` validates `page` and `rows` before the count query and throws a `MongoCampPaginationException` if `(page - 1) * rows` exceeds `Int.MaxValue` (3.3.7 overflowed). The messages read "greater than".
+* `paginate` validates `page` and `rows` before the count query and throws a `MongoCampPaginationException` if `(page - 1) * rows` exceeds `Int.MaxValue` (3.3.7 overflowed). The `MongoCampPaginationException` messages read "greater than" (3.3.7: "greater then"); code that matches the message text has to be adjusted.
 
 ### Sync
 
+* `MongoSyncResult.acknowledged` is new and the way to read the flag. The case class field keeps the legacy spelling `acknowleged` (it is the stored key of existing sync logs, so the constructor argument `acknowleged =` and the stored logs are unchanged). Not breaking.
 * Changed documents are replaced via upsert and overwrite the target document instead of failing with `E11000`. `syncStrategy` is deprecated and has no effect.
 * `MongoSyncOperation` has a new trailing parameter `batchSize` (default 1000, must be greater than 0). `apply`, `copy` and `unapply` changed (binary incompatible); fixed-arity matches need a fifth wildcard. Documents are processed in batches, writes are upserts and not atomic across batches. A failed run keeps `_lastSync` and `_lastUpdate` on the batches that were completed before the failure, so a rerun transfers only the rest. **Breaking:** after a successful sync only the transferred documents get `_lastSync` and `_lastUpdate` (3.3.7 stamped every document of both collections after a sync that transferred at least one document, also documents that were not transferred or were inserted meanwhile).
 * **Breaking:** with `_id` as id column, `SourceToTarget`, `TargetToSource` and the first `TwoWay` pass (except for documents that exist on both sides with different content, which are read again with `$in`) write the documents as loaded for the comparison. 3.3.7 read every document again per batch, so a document deleted on the left side after the load was not written and not counted in `synced`; now it is written in its loaded version, counted, stays on the other side (deletions are never transferred) and with `TwoWay` comes back in the next run. With the One-Way directions and for documents that are new in the first `TwoWay` pass, a change on the left side after the load is transferred by the next run. A custom `idColumnName` and the second `TwoWay` pass still read every document again.
@@ -169,18 +171,18 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Native image
 
-* The native image config now names the existing classes only, includes the `schema/*.json` resources and the `.xml`, `.properties`, `.conf` and native library files by their real suffix, and enables only the `https` URL protocol (3.3.7 also enabled `http`). Native image builds that load `http` URLs must add `--enable-url-protocols=http` themselves.
+* **Breaking:** the native image config now names the existing classes only, includes the `schema/*.json` resources and the `.xml`, `.properties`, `.conf` and native library files by their real suffix, and enables only the `https` URL protocol (3.3.7 also enabled `http`). Native image builds that load `http` URLs must add `--enable-url-protocols=http` themselves. Resources that matched the old patterns only by accident (paths ending in `xml`, `conf` and so on without the dot, or in `a`) are no longer bundled; add your own `resource-config.json` if you need them.
 
 ### Aggregation projections
 
-* `Aggregate.compositeProjection` now converts every key with `$convert` to a string instead of using `$substr`. Numbers and missing fields behave as before (a missing field gives an empty string). Changed: `ObjectId` and `Boolean` values are converted instead of failing the aggregation, doubles keep their full precision (before `1.23457e+08`), strings over 99999 bytes are no longer cut, and a value that cannot be converted gives an empty string like a missing field: `BinData`, arrays, documents, regex, `MinKey` (these failed the aggregation in 3.3.7) and `Timestamp` (before `Jan  1 00:00:01:2`).
+* **Breaking:** `Aggregate.compositeProjection` now converts every key with `$convert` to a string instead of using `$substr`. Numbers and missing fields behave as before (a missing field gives an empty string). Changed: `ObjectId` and `Boolean` values are converted instead of failing the aggregation, doubles keep their full precision (before `1.23457e+08`), strings over 99999 bytes are no longer cut, and a value that cannot be converted gives an empty string like a missing field: `BinData`, arrays, documents, regex, `MinKey` (these failed the aggregation in 3.3.7) and `Timestamp` (before `Jan  1 00:00:01:2`).
 
 ### Deprecations
 
 * `ObservableIncludes.debugString` (`ImplicitObservable` and its `GenericObservable` override) is deprecated since 4.0.0 and will be removed in a later version. It still works.
 * `FileUtils.resolveResourcePath` is deprecated since 4.0.0 (unused by the library, and it returns a file system the caller must not close).
 * The implicit conversions `observableToResult`, `findObservableToResultList`, `findObservableToResultOption` and `gridFSFindObservableToFiles` in `MongoImplicits` are deprecated since 4.0.0: they block the calling thread. Call `result()`, `resultList()` or `resultOption()` explicitly. The `gridFSFileTo*` conversions stay.
-* `ZeroDividendStrategy.OutcomeDivisor` is deprecated since 4.0.0, use `OutcomeDividend` (it always returned the dividend; both values behave the same).
+* `ZeroDividendStrategy.OutcomeDivisor` is deprecated since 4.0.0, use `OutcomeDividend` (it always returned the dividend; both values behave the same). `ZeroDividendStrategy.values` lists both `OutcomeDivisor` and `OutcomeDividend`.
 
 ## Performance
 
@@ -340,10 +342,6 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 * **Breaking:** `getColumns` derives the columns from a random sample of 1000 documents per collection (property `dev.mongocamp.mongodb.jdbc.schemaSampleSize`, `0` analyses every document as 3.3.7 did). Rarely used fields of larger collections may be missing; set the property to `0` to keep the old behaviour. For collections larger than the sample, the set of columns, `DATA_TYPE` / `TYPE_NAME` (the alphabetically first type found in the sample) and `ORDINAL_POSITION` may differ from call to call; `0` makes them deterministic.
 * **Breaking:** `getColumns` over several tables no longer adds the columns of earlier tables to the later ones (3.3.7 returned the columns of the first table again for the second).
 * Every `DatabaseMetaData` method that returns a `ResultSet` returns one, never `null` (3.3.7: `getColumnPrivileges`, `getTablePrivileges`, `getBestRowIdentifier`, `getVersionColumns`, `getImportedKeys`, `getExportedKeys` and `getCrossReference` returned `null`). Result sets without rows, also searches that match nothing, carry the columns of the javadoc, so `getMetaData()` works (3.3.7 threw "No data in ResultSet").
-
-## Sync result
-
-* `MongoSyncResult.acknowledged` is new and the way to read the flag. The case class field keeps the legacy spelling `acknowleged` (it is the stored key of existing sync logs, so the constructor argument `acknowleged =` and the stored logs are unchanged). Not breaking.
 
 ## Dependency changes
 
