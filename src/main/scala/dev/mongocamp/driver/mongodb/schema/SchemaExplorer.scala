@@ -390,7 +390,7 @@ class SchemaExplorer {
         document => document.getString("n").equalsIgnoreCase("_id")
       )
       .map(_.getLongValue("c"))
-    val sampledDataCount = sampledDataCountOption.getOrElse(-1L)
+    val sampledDataCount = sampledDataCountOption.getOrElse(0L)
     val fieldsMap        = mutable.Map[String, SchemaAnalysisField]()
     fieldsMap.put(emptyField.name, emptyField.copy(count = sampledDataCount, subFields = ArrayBuffer()))
     dbResponse.foreach(
