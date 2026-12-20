@@ -102,6 +102,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * `MongoDAO.databaseName` is a `def` like `collection`: for an unqualified collection name, `dao.collection` and `dao.databaseName` follow `provider.setDefaultDatabaseName` (3.3.7 fixed the database at construction), a qualified name (`db:coll`) keeps its database. `compact`, `collectionStatus` and `toString` use the resolved database. The accessor stays binary compatible, a subclass that overrides it with a `val` still compiles but is not re-resolved.
 * `MongoDAO.toString` of a DAO with a qualified name is `db:coll`. 3.3.7 printed `db:db:coll`.
 * `DatabaseProvider` is thread safe (one `MongoClient` under concurrent access) and `closeClient()` no longer opens a connection on an unused provider. The provider of a JDBC connection (`getDatabaseProvider`) is closed for good by `connection.close()`: using it afterwards throws `IllegalStateException` instead of opening a new client.
+* **Breaking:** `CollectionStatus` reads sizes as `Long`: `count`, `avgObjSize` and `totalIndexSize` are `Long` (were `Int`) and `indexSizes` is `Map[String, Long]` (was `Map[String, Int]`), so collections above `Int.MaxValue` no longer overflow. `scaleFactor`, `nindexes` and `ok` stay `Int`. Values are read from any `Number`; `CollectionStatus.longValue` is new.
 
 ### Schema analysis
 
