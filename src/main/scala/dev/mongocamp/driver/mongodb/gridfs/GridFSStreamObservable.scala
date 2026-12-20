@@ -38,11 +38,12 @@ import scala.util.control.NonFatal
   * Subscription states (`wip` is the drain token count, `terminated` is set by CAS so the stream is closed exactly once):
   * {{{
   *  subscribe ── eager stream already claimed ──► REJECTED (onSubscribe, then onError; stream untouched)
-  *  subscribe ──► SUBSCRIBING (wip=1: token held, isPublishing+1, onSubscribe runs)
+  *  subscribe ──► SUBSCRIBING (wip=1: token held, active subscriptions+1, onSubscribe runs)
   *     │  request(n) meanwhile: demand+=n (capped), wip++ (no drain yet)
-  *     │  onSubscribe throws NonFatal ──► logged, unsubscribe ──► CANCELLED
+  *     │  onSubscribe throws NonFatal ──► logged, unsubscribe ──► CANCELLED (release() still runs, the drain does nothing)
   *     │  onSubscribe throws fatal ──► unsubscribe ──► CANCELLED, rethrown to the caller (no release)
   *     ▼  release(): wip 1->0, or start a drain when requests arrived meanwhile
+  *        (SUBSCRIBING or IDLE: the executor rejects the drain task ──► fail ──► FAILED)
   *  IDLE (wip=0) ── request(n>0): demand+=n / request(n<=0): pendingError ──► DRAINING
   *  DRAINING (one task on the executor; further requests only raise wip)
   *     ├─ pendingError ──► fail ──► FAILED
@@ -51,12 +52,14 @@ import scala.util.control.NonFatal
   *     │     read fails NonFatal / InterruptedException ──► fail ──► FAILED
   *     │     read fails fatal ──► fail (onError is signalled), then rethrown to the pool thread
   *     │     onNext throws NonFatal / InterruptedException ──► fail ──► FAILED
-  *     │     onNext or onComplete throws fatal ──► terminate(close), rethrown to the pool thread (no onError)
+  *     │     onNext or onComplete throws fatal ──► terminate(close), rethrown to the pool thread (no onError);
+  *     │     a fatal error of onError in fail takes the same way
   *     └─ demand==0 and no missed requests ──► IDLE
   *  any state ── unsubscribe() ──► CANCELLED: terminated; the stream is closed as a task on the executor
   *                                 (inline when rejected), only if it was opened;
   *                                 a blocked read fails with an IOException, which is swallowed
-  *  COMPLETED / FAILED / CANCELLED: terminal; terminate() closes the stream and decrements isPublishing once.
+  *  COMPLETED / FAILED: terminal; terminate() closes the stream. CANCELLED: terminal, closed by the executor task above.
+  *  Every terminal state decrements the active subscriptions (isPublishing) once.
   * }}}
   */
 class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
