@@ -27,8 +27,9 @@ import scala.util.control.NonFatal
   * `onSubscribe` cancels the subscription and is rethrown to the caller of `subscribe`. Thread locals, MDC and the context class loader of the caller are not transferred to the pool
   * thread, which matters for the InputStream and for a lazy `open()`.
   *
-  * The stream is closed on the I/O pool as well, never on the thread of `unsubscribe()` while a read is running: a cancel during a blocked read closes the stream after
-  * that read has returned, so a close never overlaps a read. If the pool rejects the close task, the stream is closed on the calling thread.
+  * A cancel (`unsubscribe()`) closes the stream immediately on the calling thread, even while a read is blocked: closing is the way to release a blocked read of a
+  * socket or pipe. The interrupted read fails with an IOException, which is swallowed (no onNext, no onError after a cancel). On a read error the stream is closed
+  * before onError is signalled, as it is before onComplete.
   *
   * A plain class with identity `equals` and `hashCode` (no `copy` of the case class generated, no `unapply`); the companion `apply` creates instances.
   */
@@ -104,58 +105,8 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
       val stream = openStream.map(open => open()).getOrElse(inputStream)
       opened = Some(stream)
       // cancelled while the stream was being opened: nobody else will close it
-      if (terminated.get()) closeOnce(runInline = true)
+      if (terminated.get()) closeNow()
       stream
-    }
-
-    // guards `reading` and `closePending`: a close never runs while a read is in flight, the reader closes after its read returned
-    private val ioLock                  = new Object
-    private var reading                 = false
-    private var closePending            = false
-
-    // true when the read may start (not terminated yet); the stream cannot be closed before endRead
-    private def beginRead(): Boolean = ioLock.synchronized {
-      if (terminated.get()) false
-      else {
-        reading = true
-        true
-      }
-    }
-
-    private def endRead(): Unit = {
-      val close = ioLock.synchronized {
-        reading = false
-        closePending
-      }
-      if (close) closeNow()
-    }
-
-    // runInline: the caller is the draining I/O thread. Otherwise (unsubscribe) the close runs on the I/O pool, after the read in flight
-    private def closeOnce(runInline: Boolean): Unit = {
-      val action = ioLock.synchronized {
-        if (reading) {
-          closePending = true
-          0
-        }
-        else if (runInline) 1
-        else 2
-      }
-      if (action == 1) closeNow()
-      else if (action == 2) {
-        if (GridFSIo.isIoThread) closeNow()
-        else {
-          val started = new AtomicBoolean(false)
-          try executor.execute { () =>
-            started.set(true)
-            closeNow()
-          }
-          catch {
-            case NonFatal(e) if !started.get() =>
-              logger.debug(e.getMessage, e)
-              closeNow()
-          }
-        }
-      }
     }
 
     // terminate and a concurrent open both may try to close: the stream is closed by the first one only
@@ -171,10 +122,10 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
       }
 
     // true for the one call that terminates the subscription: the stream is closed exactly once
-    private def terminate(closeStream: Boolean, runInline: Boolean = true): Boolean =
+    private def terminate(closeStream: Boolean): Boolean =
       if (terminated.compareAndSet(false, true)) {
         adjustSubscriptions(-1)
-        if (closeStream) closeOnce(runInline)
+        if (closeStream) closeNow()
         true
       }
       else false
@@ -258,29 +209,28 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
 
     private def emitNext(): Unit = {
       // everything thrown while allocating, opening or reading is a publisher failure and ends in onError
-      // a close requested meanwhile (unsubscribe) waits in `closePending` and is performed by endRead, after the read has returned
+      // a cancel closes the stream at once, also while this read is blocked: the read then fails with an IOException, which is ignored because the subscription
+      // has terminated (fail is a no-op then). fail closes the stream before it signals onError.
       val read =
-        if (!beginRead()) None
+        if (terminated.get()) None
         else
-          try
-            try {
-              // a fresh array per emission: consumers may process the buffer asynchronously
-              val chunk = new Array[Byte](bufferSize)
-              Some((chunk, source.read(chunk)))
-            }
-            catch {
-              case e: InterruptedException =>
-                fail(e)
-                Thread.currentThread.interrupt()
-                None
-              case NonFatal(t) =>
-                fail(t)
-                None
-              case t: Throwable =>
-                fail(t)
-                throw t
-            }
-          finally endRead()
+          try {
+            // a fresh array per emission: consumers may process the buffer asynchronously
+            val chunk = new Array[Byte](bufferSize)
+            Some((chunk, source.read(chunk)))
+          }
+          catch {
+            case e: InterruptedException =>
+              fail(e)
+              Thread.currentThread.interrupt()
+              None
+            case NonFatal(t) =>
+              fail(t)
+              None
+            case t: Throwable =>
+              fail(t)
+              throw t
+          }
       read.foreach {
         case (chunk, len) =>
           if (len < 0) complete()
@@ -298,7 +248,7 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
       }
     }
 
-    override def unsubscribe(): Unit = terminate(closeStream = true, runInline = false)
+    override def unsubscribe(): Unit = terminate(closeStream = true)
 
     override def isUnsubscribed: Boolean = terminated.get()
   }
