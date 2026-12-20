@@ -2244,6 +2244,38 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     intercept[SQLException](st.executeUpdate())
   }
 
+  private def insertWith(bind: java.sql.PreparedStatement => Unit): org.bson.BsonValue = {
+    cleanDocumentParam()
+    val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
+    st.setString(1, "n1")
+    bind(st)
+    st.executeUpdate()
+    storedData()
+  }
+
+  test("setBytes and setURL with null behave like setNull") {
+    val expected = insertWith(_.setNull(2, java.sql.Types.NULL))
+    assertEquals(insertWith(_.setBytes(2, null)), expected)
+    assertEquals(insertWith(_.setURL(2, null)), expected)
+  }
+
+  test("setBytes stores the same value as setObject with a byte array") {
+    val bytes = Array[Byte](1, 2, 3)
+    val viaObject = insertWith(_.setObject(2, bytes))
+    val viaBytes  = insertWith(_.setBytes(2, bytes))
+    assertEquals(viaBytes, viaObject)
+    assertEquals(viaBytes, new org.bson.BsonBinary(bytes))
+  }
+
+  test("getBytes of a result set reads BSON binary and the list of numbers of 3.3.7") {
+    cleanDocumentParam()
+    provider.dao(documentParamCollection).insertOne(Document("name" -> "n1", "data" -> new org.bson.BsonBinary(Array[Byte](1, 2, 3)))).result()
+    val rs = connection.createStatement().executeQuery("SELECT data FROM prepared_document_param")
+    assert(rs.next())
+    assertEquals(rs.getBytes("data").toList, List[Byte](1, 2, 3))
+    assertEquals(rs.getBytes(1).toList, List[Byte](1, 2, 3))
+  }
+
 }
 
 case class ParamHolder(m: Map[String, Any])
