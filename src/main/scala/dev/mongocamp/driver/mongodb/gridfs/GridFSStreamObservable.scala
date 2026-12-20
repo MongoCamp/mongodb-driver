@@ -116,7 +116,7 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
           if (streamClosed.compareAndSet(false, true)) {
             try stream.close()
             catch {
-              case e: Exception => logger.warn(e.getMessage, e)
+              case e: Exception => logger.debug(e.getMessage, e)
             }
           }
       }
