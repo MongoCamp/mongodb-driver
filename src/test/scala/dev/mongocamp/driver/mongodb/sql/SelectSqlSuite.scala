@@ -1881,4 +1881,18 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(rows.size, 1)
     assertEquals(rows.head.getString("c"), "abc" + long)
   }
+
+  test("NOT BETWEEN excludes documents without the field, NOT (BETWEEN) includes them") {
+    reviewSeed()
+    MongoSqlQueryHolder(s"INSERT INTO $reviewCollection (id, name) VALUES ('r5', 'nox')").run(TestDatabase.provider).resultList()
+    assertEquals(reviewIds("x NOT BETWEEN 3 AND 10"), List("r1"))
+    assertEquals(reviewIds("NOT (x BETWEEN 3 AND 10)"), List("r1", "r5"))
+  }
+
+  test("a literal with 5000 escaped apostrophes is matched without recursion") {
+    reviewSeed()
+    val quoted = "''" * 5000
+    val rows   = MongoSqlQueryHolder(s"SELECT CONCAT(name, '$quoted') AS c FROM $reviewCollection WHERE id = 'r1'").run(TestDatabase.provider).resultList()
+    assertEquals(rows.head.getString("c"), "abc" + "'" * 5000)
+  }
 }
