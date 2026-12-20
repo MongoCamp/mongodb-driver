@@ -131,15 +131,15 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   override def getColumnDisplaySize(column: Int): Int = Int.MaxValue
 
-  override def getSchemaName(column: Int): String = collectionDao.databaseName
+  override def getSchemaName(column: Int): String = if (collectionDao == null) "" else collectionDao.databaseName
 
   override def getPrecision(column: Int): Int = 0
 
   override def getScale(column: Int): Int = 0
 
-  override def getTableName(column: Int): String = collectionDao.name
+  override def getTableName(column: Int): String = if (collectionDao == null) "" else collectionDao.name
 
-  override def getCatalogName(column: Int): String = collectionDao.name
+  override def getCatalogName(column: Int): String = if (collectionDao == null) "" else collectionDao.name
 
   override def getColumnType(column: Int): Int = {
     document.get(getColumnLabel(column)).orNull match {

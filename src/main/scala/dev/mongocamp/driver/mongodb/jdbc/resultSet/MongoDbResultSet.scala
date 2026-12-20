@@ -68,6 +68,15 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   @volatile private var currentRow: Document = _
   @volatile private var rawRow: Document     = null
+
+  // the row of the cursor: a getter before the first next() or after the last row has no row to read
+  private def row: Document = {
+    val r = currentRow
+    if (r == null) {
+      throw new SQLException("no current row")
+    }
+    r
+  }
   private var index: Int           = 0
 
   private[jdbc] def fetched: Int = source.fetched
@@ -276,7 +285,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   // the single row lookup of every label getter: records whether the value is SQL NULL (missing or null) for wasNull()
   // and checks that the column exists only when the row has no value for it
   private def value(columnLabel: String): Option[BsonValue] = {
-    val result = currentRow.get(columnLabel)
+    val result = row.get(columnLabel)
     if (result.isEmpty && !selectsAllColumns && metaData.getColumnIndex(columnLabel) <= 0) {
       throw new SQLException("Column not found: " + columnLabel)
     }
@@ -289,7 +298,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   override def getBoolean(columnLabel: String): Boolean = {
     checkClosed()
     markNullState(columnLabel)
-    currentRow.getBoolean(columnLabel)
+    row.getBoolean(columnLabel)
   }
 
   override def getByte(columnLabel: String): Byte = {
@@ -317,7 +326,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
       case Some(v: BsonString)     => parseLong(v.getValue)
       case Some(v) if v.isNull     => 0L
       case Some(v)                 => anyToLong(BsonConverter.fromBson(v))
-      case None                    => anyToLong(currentRow.getValue(columnLabel)) // nested path
+      case None                    => anyToLong(row.getValue(columnLabel)) // nested path
     }
   }
 
@@ -336,7 +345,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
       case Some(v: BsonString)     => parseDouble(v.getValue)
       case Some(v) if v.isNull     => 0
       case Some(v)                 => anyToDouble(BsonConverter.fromBson(v))
-      case None                    => anyToDouble(currentRow.getValue(columnLabel)) // nested path
+      case None                    => anyToDouble(row.getValue(columnLabel)) // nested path
     }
   }
 
@@ -563,7 +572,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
       case Some(v: BsonString)     => parseBigDecimal(v.getValue, columnLabel)
       case Some(v) if v.isNull     => null
       case Some(v)                 => anyToBigDecimal(BsonConverter.fromBson(v), columnLabel)
-      case None                    => anyToBigDecimal(currentRow.getValue(columnLabel), columnLabel) // nested path
+      case None                    => anyToBigDecimal(row.getValue(columnLabel), columnLabel) // nested path
     }
   }
 
@@ -843,7 +852,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def refreshRow(): Unit = {
     checkClosed()
-    currentRow.get("_id") match {
+    row.get("_id") match {
       case Some(id) =>
         timed(timedCollection.find(Filters.equal("_id", id)).resultOption(clientWait)) match {
           case Some(document) =>
@@ -861,9 +870,12 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   override def moveToCurrentRow(): Unit = sqlFeatureNotSupported()
 
+  /** Set by the statement that created the result set; stays null for the result sets of the DatabaseMetaData. */
+  @volatile private[jdbc] var producingStatement: Statement = _
+
   override def getStatement: Statement = {
     checkClosed()
-    null
+    producingStatement
   }
 
   override def getObject(columnIndex: Int, map: util.Map[String, Class[_]]): AnyRef = {
@@ -1027,7 +1039,7 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
 
   private def instantOption(columnLabel: String): Option[Instant] = {
     markNullState(columnLabel)
-    Option(currentRow.getDateValue(columnLabel)).map(_.toInstant)
+    Option(row.getDateValue(columnLabel)).map(_.toInstant)
   }
 
   override def getURL(columnIndex: Int): URL = {

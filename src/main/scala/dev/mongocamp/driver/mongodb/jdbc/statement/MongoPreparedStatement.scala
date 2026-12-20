@@ -199,6 +199,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
           _streamingResultSet = resultSet
         }
         resultSet.connectionClosed = () => connection.isClosed
+        resultSet.producingStatement = this
         resultSet.serverTimeout = _queryTimeoutSet
         _lastResultSet = resultSet
         resultSet
