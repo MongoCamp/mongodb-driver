@@ -29,24 +29,24 @@ class SyncSuite extends FunSuite {
 
   test("Collection should be synced from source to target") {
     var result: MongoSyncResult = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     TestSync.insertIntoSource(CountMedium, TestCollectionSourceTargetName)
     // #region sync-run
     result = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.synced, 500)
     assertEquals(result.countBefore, 0)
     assertEquals(result.countAfter, 500)
     // #endregion sync-run
     assertEquals(TestSync.targetCount(TestCollectionSourceTargetName), 500L)
     result = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.countBefore, 500)
     assertEquals(result.synced, 0)
 
     TestSync.insertIntoSource(CountSmall, TestCollectionSourceTargetName)
     result = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.countBefore, 500)
     assertEquals(result.countAfter, 505)
     assertEquals(result.synced, 5)
@@ -56,7 +56,7 @@ class SyncSuite extends FunSuite {
     assertEquals(TestSync.targetCount(TestCollectionSourceTargetName), 510L)
     val resultList = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName)
     result = resultList.head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.countBefore, 510)
     assertEquals(result.synced, 0)
     assertEquals(TestSync.sourceCount(TestCollectionSourceTargetName), 505L)
@@ -66,11 +66,11 @@ class SyncSuite extends FunSuite {
     val name = TestSync.TestCollectionChangedName
     TestSync.resetCollection(name)
     TestSync.insertIntoSource(CountSmall, name)
-    assert(TestSync.mongoSyncer.sync(name).head.acknowleged)
+    assert(TestSync.mongoSyncer.sync(name).head.acknowledged)
     val id = TestSync.mongoSyncer.source.dao(name).find().resultList().head.getObjectId("_id")
     TestSync.mongoSyncer.source.collection(name).updateOne(equal("_id", id), set("string", "Changed")).result()
     val result = TestSync.mongoSyncer.sync(name).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.exception, None)
     assertEquals(result.synced, 1)
     assertEquals(TestSync.mongoSyncer.target.dao(name).find(equal("_id", id)).resultList().head.getString("string"), "Changed")
@@ -93,7 +93,7 @@ class SyncSuite extends FunSuite {
       TestSync.mongoSyncer.target.collection(CustomIdCollection).insertOne(existing).result()
       val first = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
       assertEquals(first.exception, None)
-      assert(first.acknowleged)
+      assert(first.acknowledged)
       assertEquals(TestSync.targetCount(CustomIdCollection), 2L)
       def targetValue(id: String) = TestSync.mongoSyncer.target.dao(CustomIdCollection).find(equal("customId", id)).resultList().head.getString("value")
       assertEquals(targetValue("c1"), "v1")
@@ -105,7 +105,7 @@ class SyncSuite extends FunSuite {
       TestSync.mongoSyncer.source.collection(CustomIdCollection).updateOne(equal("customId", "c1"), set("value", "changed")).result()
       val second = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target).head
       assertEquals(second.exception, None)
-      assert(second.acknowleged)
+      assert(second.acknowledged)
       assertEquals(TestSync.targetCount(CustomIdCollection), 2L)
       assertEquals(targetValue("c1"), "changed")
       assertEquals(targetValue("c2"), "v2")
@@ -197,7 +197,7 @@ class SyncSuite extends FunSuite {
     TestSync.insertIntoSource(CountSmall, name)
     TestSync.mongoSyncer.sync(name)
     val result = TestSync.mongoSyncer.sync(name).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.exception, None)
     assertEquals(result.synced, 0)
     TestSync.resetCollection(name)
@@ -205,22 +205,22 @@ class SyncSuite extends FunSuite {
 
   test("Collection should be synced two way") {
     var result: MongoSyncResult = TestSync.mongoSyncer.sync(TestCollectionTwoWayName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     TestSync.insertIntoSource(CountMedium, TestCollectionTwoWayName)
     result = TestSync.mongoSyncer.sync(TestCollectionTwoWayName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.synced, 500)
     assertEquals(result.countBefore, 0)
     assertEquals(result.countAfter, 500)
     assertEquals(TestSync.targetCount(TestCollectionTwoWayName), 500L)
     result = TestSync.mongoSyncer.sync(TestCollectionTwoWayName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.countBefore, 500)
     assertEquals(result.synced, 0)
 
     TestSync.insertIntoSource(CountSmall, TestCollectionTwoWayName)
     result = TestSync.mongoSyncer.sync(TestCollectionTwoWayName).head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.countBefore, 500)
     assertEquals(result.countAfter, 505)
     assertEquals(result.synced, 5)
@@ -230,7 +230,7 @@ class SyncSuite extends FunSuite {
     assertEquals(TestSync.targetCount(TestCollectionTwoWayName), 510L)
     val resultList = TestSync.mongoSyncer.sync(TestCollectionTwoWayName)
     result = resultList.head
-    assert(result.acknowleged)
+    assert(result.acknowledged)
     assertEquals(result.countBefore, 510)
     assertEquals(result.synced, 0)
     assertEquals(TestSync.sourceCount(TestCollectionTwoWayName), 510L)
@@ -257,7 +257,7 @@ class SyncSuite extends FunSuite {
     val sizes = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
     try {
       val result = runBatchSync(100, 2500, sizes)
-      assert(result.acknowleged)
+      assert(result.acknowledged)
       assertEquals(result.synced, 2500)
       assertEquals(result.countAfter, 2500)
       assertEquals(TestSync.targetCount(BatchCollection), 2500L)
@@ -304,7 +304,7 @@ class SyncSuite extends FunSuite {
           }
         }
       )
-      assert(!result.acknowleged)
+      assert(!result.acknowledged)
       assert(result.exception.exists(_.getMessage.contains("second batch failed")))
       assertEquals(TestSync.targetCount(BatchCollection), 100L)
       assertEquals(lastSyncCount(TestSync.mongoSyncer.source), 100L)
@@ -312,7 +312,7 @@ class SyncSuite extends FunSuite {
       val rerun = MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = 100)
         .excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target)
         .head
-      assert(rerun.acknowleged)
+      assert(rerun.acknowledged)
       assertEquals(rerun.synced, 150)
       assertEquals(rerun.countAfter, 250)
     }

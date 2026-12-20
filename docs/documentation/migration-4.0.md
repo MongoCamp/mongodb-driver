@@ -341,6 +341,10 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 * **Breaking:** `getColumns` over several tables no longer adds the columns of earlier tables to the later ones (3.3.7 returned the columns of the first table again for the second).
 * Every `DatabaseMetaData` method that returns a `ResultSet` returns one, never `null` (3.3.7: `getColumnPrivileges`, `getTablePrivileges`, `getBestRowIdentifier`, `getVersionColumns`, `getImportedKeys`, `getExportedKeys` and `getCrossReference` returned `null`). Result sets without rows, also searches that match nothing, carry the columns of the javadoc, so `getMetaData()` works (3.3.7 threw "No data in ResultSet").
 
+## Sync result
+
+* `MongoSyncResult.acknowledged` is new and the way to read the flag. The case class field keeps the legacy spelling `acknowleged` (it is the stored key of existing sync logs, so the constructor argument `acknowleged =` and the stored logs are unchanged). Not breaking.
+
 ## Dependency changes
 
 | Dependency | 3.3.7 | 4.0.0 |

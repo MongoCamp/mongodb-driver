@@ -50,7 +50,7 @@ With `SyncDirection.TwoWay` an operation returns two `MongoSyncResult` entries, 
 |------------------|---------------------------------------------------------------|
 | `collectionName` | Name of the synchronized collection.                          |
 | `syncDate`       | Date of the sync run.                                         |
-| `acknowleged`    | `true` if the sync finished successfully (spelled this way in the code). |
+| `acknowledged`   | `true` if the sync finished successfully. The stored field in the sync log is spelled `acknowleged`. |
 | `synced`         | Number of documents that were synchronized.                   |
 | `countBefore`    | Document count of the collection before the sync.             |
 | `countAfter`     | Document count of the collection after the sync.              |
