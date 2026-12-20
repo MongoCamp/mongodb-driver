@@ -7,7 +7,7 @@ case class MongoPoolOptions(
   maxSize: Int = DefaultMaxSize,
   minSize: Int = DefaultMinSize,
   maintenanceInitialDelay: Int = DefaultMaintenanceInitialDelay
-) {}
+)
 
 object MongoPoolOptions {
   val DefaultMaxConnectionIdleTime   = 60
