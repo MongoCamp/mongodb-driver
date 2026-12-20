@@ -1980,6 +1980,27 @@ class SelectSqlSuite extends BasePersonSuite {
     MongoSqlQueryHolder(s"""SELECT * FROM $chainCollection WHERE "a$quoted" = 'x'""")
   }
 
+  test("parentheses behind a CR line comment or a // comment with a quote still count") {
+    val nested = "(" * 5000 + "a=1" + ")" * 5000
+    val started = System.nanoTime()
+    val crComment = intercept[java.sql.SQLException](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE a=1 --\r AND $nested"))
+    assert(crComment.getMessage.contains("nested too deep"), crComment.getMessage)
+    val slashComment = intercept[java.sql.SQLException](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE a=1 // it's \n AND $nested"))
+    assert(slashComment.getMessage.contains("nested too deep"), slashComment.getMessage)
+    assert((System.nanoTime() - started) / 1000000 < 5000)
+    // parentheses in a string literal and in a block comment still do not count
+    MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE name = '${"(" * 1000}' /* ${"(" * 1000} */")
+  }
+
+  test("LIMIT and OFFSET literals must be integral") {
+    List("LIMIT 0.5", "LIMIT -0.5", "LIMIT 2.7", "LIMIT 1 OFFSET 1.5").foreach {
+      limit =>
+        val e = intercept[IllegalArgumentException](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection $limit"))
+        assert(e.getMessage.contains("must be an integer between 0 and 2147483647"), e.getMessage)
+    }
+    MongoSqlQueryHolder(s"SELECT * FROM $chainCollection LIMIT 2 OFFSET 1")
+  }
+
   test("likeToRegex builds an anchored prefix regex without a trailing wildcard for a prefix pattern") {
     assertEquals(MongoSqlQueryHolder.likeToRegex("abc%"), "^abc")
     assertEquals(MongoSqlQueryHolder.likeToRegex("abc%%"), "^abc")
