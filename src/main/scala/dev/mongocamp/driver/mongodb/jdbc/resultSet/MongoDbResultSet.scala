@@ -858,10 +858,22 @@ class MongoDbResultSet private[jdbc] (
     }
     val value = BsonConverter.toBson(x)
     currentRow = currentRow.updated(columnLabel, value)
-    // getDocument is the row as selected, keyed by the labels: a top-level label (also an alias) keeps its value, the resolved value of a
-    // nested path label is no key of it (the value is written to the nested field by updateRow)
-    if (!columnLabel.contains('.')) rawRow = rawRow.updated(columnLabel, value)
+    // getDocument is the row as selected, keyed by the labels: a top-level label (also an alias) keeps its value, a nested path label is
+    // written into the nested document (never as a flat dotted key)
+    rawRow = if (columnLabel.contains('.')) setNested(rawRow, columnLabel.split('.').toList, value) else rawRow.updated(columnLabel, value)
     changedColumns.put(path, value)
+  }
+
+  // sets the value at the path inside the nested documents (creating missing ones), the counterpart of how the label of a nested path is resolved
+  private def setNested(document: Document, path: List[String], value: BsonValue): Document = path match {
+    case last :: Nil => document.updated(last, value)
+    case head :: tail =>
+      val child = document.get(head) match {
+        case Some(existing) if existing.isDocument => Document(existing.asDocument())
+        case _                                     => Document()
+      }
+      document.updated(head, setNested(child, tail, value).toBsonDocument)
+    case Nil => document
   }
 
   /** Set by the statement: the field of the collection that a column label reads; the default is the label itself. */
