@@ -468,14 +468,15 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assert(resultSet.getStatement == null)
   }
 
-  test("unwrap() should return null") {
+  test("unwrap() should return the result set") {
     val resultSet = initializeResultSet()
-    assert(resultSet.unwrap(classOf[MongoDbResultSet]) == null)
+    assert(resultSet.unwrap(classOf[MongoDbResultSet]) eq resultSet)
   }
 
-  test("isWrapperFor() should return false") {
+  test("isWrapperFor() should be true for the result set and false for others") {
     val resultSet = initializeResultSet()
-    assert(!resultSet.isWrapperFor(classOf[MongoDbResultSet]))
+    assert(resultSet.isWrapperFor(classOf[MongoDbResultSet]))
+    assert(!resultSet.isWrapperFor(classOf[String]))
   }
 
   test("updateNull should update the value to null") {

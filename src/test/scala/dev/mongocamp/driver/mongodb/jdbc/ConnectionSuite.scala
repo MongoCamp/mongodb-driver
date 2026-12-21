@@ -204,11 +204,11 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("setHoldability should not throw an exception") {
-    connection.setHoldability(0)
+    connection.setHoldability(java.sql.ResultSet.HOLD_CURSORS_OVER_COMMIT)
   }
 
-  test("getHoldability should return 0") {
-    assertEquals(connection.getHoldability, 0)
+  test("getHoldability should return HOLD_CURSORS_OVER_COMMIT") {
+    assertEquals(connection.getHoldability, java.sql.ResultSet.HOLD_CURSORS_OVER_COMMIT)
   }
 
   test("isValid should return true") {
@@ -261,20 +261,21 @@ class ConnectionSuite extends BaseJdbcSuite {
     finally own.close()
   }
 
-  test("setNetworkTimeout should not throw an exception") {
-    connection.setNetworkTimeout(null.asInstanceOf[Executor], 0)
-  }
-
-  test("getNetworkTimeout should return 0") {
+  test("getNetworkTimeout should return 0 by default") {
     assertEquals(connection.getNetworkTimeout, 0)
   }
 
-  test("unwrap should return null") {
-    assertEquals(connection.unwrap(classOf[Connection]), null)
+  test("setNetworkTimeout rejects a null executor and a negative timeout") {
+    intercept[java.sql.SQLException](connection.setNetworkTimeout(null.asInstanceOf[Executor], 0))
+    intercept[java.sql.SQLException](connection.setNetworkTimeout(java.util.concurrent.Executors.newSingleThreadExecutor(), -1))
   }
 
-  test("isWrapperFor should return false") {
-    assert(!connection.isWrapperFor(classOf[Connection]))
+  test("unwrap should return the connection") {
+    assert(connection.unwrap(classOf[Connection]) eq connection)
+  }
+
+  test("isWrapperFor should return true for the connection interface") {
+    assert(connection.isWrapperFor(classOf[Connection]))
   }
 
   test("close should close the connection") {

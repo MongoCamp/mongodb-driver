@@ -3,6 +3,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
+import dev.mongocamp.driver.mongodb.jdbc.StoredParameter.stored
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.bson.BsonArray
 import org.bson.BsonDocument
@@ -120,64 +121,64 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("setNull should set parameter to null") {
     preparedStatement.setNull(1, java.sql.Types.VARCHAR)
-    assertEquals(preparedStatement.getString(1), "null")
+    assertEquals(stored(preparedStatement).getString(1), "null")
   }
 
   test("setBoolean should set boolean parameter") {
     preparedStatement.setBoolean(1, true)
-    assert(preparedStatement.getBoolean(1))
+    assert(stored(preparedStatement).getBoolean(1))
   }
 
   test("setByte should set byte parameter") {
     preparedStatement.setByte(1, 1.toByte)
-    assertEquals(preparedStatement.getByte(1), 1.toByte)
+    assertEquals(stored(preparedStatement).getByte(1), 1.toByte)
   }
 
   test("setShort should set short parameter") {
     preparedStatement.setShort(1, 1.toShort)
-    assertEquals(preparedStatement.getShort(1), 1.toShort)
+    assertEquals(stored(preparedStatement).getShort(1), 1.toShort)
   }
 
   test("setInt should set int parameter") {
     preparedStatement.setInt(1, 1)
-    assertEquals(preparedStatement.getInt(1), 1)
+    assertEquals(stored(preparedStatement).getInt(1), 1)
   }
 
   test("setLong should set long parameter") {
     preparedStatement.setLong(1, 1L)
-    assertEquals(preparedStatement.getLong(1), 1L)
+    assertEquals(stored(preparedStatement).getLong(1), 1L)
   }
 
   test("setFloat should set float parameter") {
     preparedStatement.setFloat(1, 1.0f)
-    assertEquals(preparedStatement.getFloat(1), 1.0f)
+    assertEquals(stored(preparedStatement).getFloat(1), 1.0f)
   }
 
   test("setDouble should set double parameter") {
     preparedStatement.setDouble(1, 1.0)
-    assertEquals(preparedStatement.getDouble(1), 1.0)
+    assertEquals(stored(preparedStatement).getDouble(1), 1.0)
   }
 
   test("setBigDecimal should set BigDecimal parameter") {
     preparedStatement.setBigDecimal(1, new java.math.BigDecimal("1.0"))
-    assertEquals(preparedStatement.getBigDecimal(1), new java.math.BigDecimal(1.0))
+    assertEquals(stored(preparedStatement).getBigDecimal(1), new java.math.BigDecimal(1.0))
   }
 
   test("setString should set string parameter") {
     preparedStatement.setString(1, "test")
-    assertEquals(preparedStatement.getString(1), "test")
+    assertEquals(stored(preparedStatement).getString(1), "test")
   }
 
   test("setBytes should set byte array parameter") {
     val bytes = Array[Byte](1.toByte, 2.toByte, 3.toByte)
     preparedStatement.setBytes(1, bytes)
-    assertEquals(preparedStatement.getBytes(1).toList, bytes.toList)
+    assertEquals(stored(preparedStatement).getBytes(1).toList, bytes.toList)
   }
 
   test("setDate should set date parameter") {
     val date = Date.valueOf("2021-01-01")
     preparedStatement.setDate(1, date)
-    assertEquals(preparedStatement.getDate(1), date)
+    assertEquals(stored(preparedStatement).getDate(1), date)
   }
 
   private val storedInstant = java.time.Instant.parse("2021-01-01T00:00:00Z")
@@ -196,83 +197,83 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("getDate should return the date normalized to midnight in the default time zone") {
     withDefaultTimeZone("America/New_York") {
       preparedStatement.setTimestamp(1, Timestamp.from(storedInstant))
-      assertEquals(preparedStatement.getDate(1).toString, "2020-12-31")
-      assertEquals(preparedStatement.getDate(1), Date.valueOf("2020-12-31"))
+      assertEquals(stored(preparedStatement).getDate(1).toString, "2020-12-31")
+      assertEquals(stored(preparedStatement).getDate(1), Date.valueOf("2020-12-31"))
     }
     withDefaultTimeZone("Asia/Tokyo") {
       preparedStatement.setTimestamp(1, Timestamp.from(storedInstant))
-      assertEquals(preparedStatement.getDate(1), Date.valueOf("2021-01-01"))
+      assertEquals(stored(preparedStatement).getDate(1), Date.valueOf("2021-01-01"))
     }
   }
 
   test("getDate with calendar should use the time zone of the calendar") {
     withDefaultTimeZone("America/New_York") {
       preparedStatement.setTimestamp(1, Timestamp.from(storedInstant))
-      assertEquals(preparedStatement.getDate(1, calendar("UTC")), Date.valueOf("2021-01-01"))
-      assertEquals(preparedStatement.getDate(1, calendar("America/Los_Angeles")), Date.valueOf("2020-12-31"))
-      assertEquals(preparedStatement.getDate(1, null), Date.valueOf("2020-12-31"))
+      assertEquals(stored(preparedStatement).getDate(1, calendar("UTC")), Date.valueOf("2021-01-01"))
+      assertEquals(stored(preparedStatement).getDate(1, calendar("America/Los_Angeles")), Date.valueOf("2020-12-31"))
+      assertEquals(stored(preparedStatement).getDate(1, null), Date.valueOf("2020-12-31"))
     }
   }
 
   test("setDate with calendar should store midnight in the time zone of the calendar") {
     preparedStatement.setDate(1, Date.valueOf("2021-01-01"), calendar("UTC"))
-    assertEquals(preparedStatement.getString(1), "2021-01-01T00:00:00Z")
-    assertEquals(preparedStatement.getDate(1, calendar("UTC")), Date.valueOf("2021-01-01"))
+    assertEquals(stored(preparedStatement).getString(1), "2021-01-01T00:00:00Z")
+    assertEquals(stored(preparedStatement).getDate(1, calendar("UTC")), Date.valueOf("2021-01-01"))
     preparedStatement.setDate(1, Date.valueOf("2021-01-01"), calendar("Asia/Tokyo"))
-    assertEquals(preparedStatement.getString(1), "2020-12-31T15:00:00Z")
-    assertEquals(preparedStatement.getDate(1, calendar("Asia/Tokyo")), Date.valueOf("2021-01-01"))
+    assertEquals(stored(preparedStatement).getString(1), "2020-12-31T15:00:00Z")
+    assertEquals(stored(preparedStatement).getDate(1, calendar("Asia/Tokyo")), Date.valueOf("2021-01-01"))
     preparedStatement.setDate(1, Date.valueOf("2021-01-01"), null)
-    assertEquals(preparedStatement.getDate(1), Date.valueOf("2021-01-01"))
+    assertEquals(stored(preparedStatement).getDate(1), Date.valueOf("2021-01-01"))
     preparedStatement.setDate(1, null, calendar("UTC"))
-    assertEquals(preparedStatement.getDate(1), null)
+    assertEquals(stored(preparedStatement).getDate(1), null)
   }
 
   test("timestamp with calendar should keep the instant") {
     preparedStatement.setTimestamp(1, Timestamp.from(storedInstant), calendar("Asia/Tokyo"))
-    assertEquals(preparedStatement.getString(1), "2021-01-01T00:00:00Z")
-    assertEquals(preparedStatement.getTimestamp(1, calendar("America/New_York")).toInstant, storedInstant)
+    assertEquals(stored(preparedStatement).getString(1), "2021-01-01T00:00:00Z")
+    assertEquals(stored(preparedStatement).getTimestamp(1, calendar("America/New_York")).toInstant, storedInstant)
   }
 
   test("getTime should return the time on 1970-01-01 in the default time zone") {
     withDefaultTimeZone("America/New_York") {
       preparedStatement.setTimestamp(1, Timestamp.from(storedInstant))
-      assertEquals(preparedStatement.getTime(1), Time.valueOf("19:00:00"))
-      assertEquals(preparedStatement.getTime(1).toString, "19:00:00")
+      assertEquals(stored(preparedStatement).getTime(1), Time.valueOf("19:00:00"))
+      assertEquals(stored(preparedStatement).getTime(1).toString, "19:00:00")
     }
   }
 
   test("getTime with calendar should use the time zone of the calendar") {
     withDefaultTimeZone("America/New_York") {
       preparedStatement.setTimestamp(1, Timestamp.from(storedInstant))
-      assertEquals(preparedStatement.getTime(1, calendar("UTC")), Time.valueOf("00:00:00"))
-      assertEquals(preparedStatement.getTime(1, calendar("Asia/Tokyo")), Time.valueOf("09:00:00"))
-      assertEquals(preparedStatement.getTime(1, null), Time.valueOf("19:00:00"))
+      assertEquals(stored(preparedStatement).getTime(1, calendar("UTC")), Time.valueOf("00:00:00"))
+      assertEquals(stored(preparedStatement).getTime(1, calendar("Asia/Tokyo")), Time.valueOf("09:00:00"))
+      assertEquals(stored(preparedStatement).getTime(1, null), Time.valueOf("19:00:00"))
     }
   }
 
   test("setTime with calendar should store the time on 1970-01-01 in the time zone of the calendar") {
     val time = Time.valueOf("10:15:30")
     preparedStatement.setTime(1, time, calendar("UTC"))
-    assertEquals(preparedStatement.getString(1), "1970-01-01T10:15:30Z")
-    assertEquals(preparedStatement.getTime(1, calendar("UTC")), time)
+    assertEquals(stored(preparedStatement).getString(1), "1970-01-01T10:15:30Z")
+    assertEquals(stored(preparedStatement).getTime(1, calendar("UTC")), time)
     preparedStatement.setTime(1, time, calendar("Asia/Tokyo"))
-    assertEquals(preparedStatement.getString(1), "1970-01-01T01:15:30Z")
-    assertEquals(preparedStatement.getTime(1, calendar("Asia/Tokyo")), time)
+    assertEquals(stored(preparedStatement).getString(1), "1970-01-01T01:15:30Z")
+    assertEquals(stored(preparedStatement).getTime(1, calendar("Asia/Tokyo")), time)
     preparedStatement.setTime(1, time, null)
-    assertEquals(preparedStatement.getTime(1), time)
+    assertEquals(stored(preparedStatement).getTime(1), time)
     preparedStatement.setTime(1, null, calendar("UTC"))
-    assertEquals(preparedStatement.getTime(1), null)
+    assertEquals(stored(preparedStatement).getTime(1), null)
   }
 
   test("date getters should return null for missing or invalid parameters") {
     preparedStatement.clearParameters()
-    assertEquals(preparedStatement.getDate(1), null)
-    assertEquals(preparedStatement.getDate(1, calendar("UTC")), null)
-    assertEquals(preparedStatement.getTime(1), null)
-    assertEquals(preparedStatement.getTimestamp(1), null)
+    assertEquals(stored(preparedStatement).getDate(1), null)
+    assertEquals(stored(preparedStatement).getDate(1, calendar("UTC")), null)
+    assertEquals(stored(preparedStatement).getTime(1), null)
+    assertEquals(stored(preparedStatement).getTimestamp(1), null)
     preparedStatement.setString(1, "no date")
-    assertEquals(preparedStatement.getDate(1), null)
-    assertEquals(preparedStatement.getTimestamp(1), null)
+    assertEquals(stored(preparedStatement).getDate(1), null)
+    assertEquals(stored(preparedStatement).getTimestamp(1), null)
   }
 
   test("setObject should convert date values to ISO instant") {
@@ -290,8 +291,8 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     ).foreach(
       value => {
         preparedStatement.setObject(1, value)
-        assertEquals(preparedStatement.getString(1), "2021-01-01T00:00:00Z", value.getClass.getName)
-        assertEquals(preparedStatement.getTimestamp(1).toInstant, storedInstant, value.getClass.getName)
+        assertEquals(stored(preparedStatement).getString(1), "2021-01-01T00:00:00Z", value.getClass.getName)
+        assertEquals(stored(preparedStatement).getTimestamp(1).toInstant, storedInstant, value.getClass.getName)
       }
     )
   }
@@ -301,14 +302,14 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val localDateTime = java.time.LocalDateTime.of(2021, 1, 1, 10, 15, 30)
     val zoneId        = java.time.ZoneId.systemDefault()
     preparedStatement.setObject(1, localDate)
-    assertEquals(preparedStatement.getString(1), localDate.atStartOfDay(zoneId).toInstant.toString)
-    assertEquals(preparedStatement.getDate(1), Date.valueOf(localDate))
+    assertEquals(stored(preparedStatement).getString(1), localDate.atStartOfDay(zoneId).toInstant.toString)
+    assertEquals(stored(preparedStatement).getDate(1), Date.valueOf(localDate))
     preparedStatement.setObject(1, localDateTime)
-    assertEquals(preparedStatement.getString(1), localDateTime.atZone(zoneId).toInstant.toString)
+    assertEquals(stored(preparedStatement).getString(1), localDateTime.atZone(zoneId).toInstant.toString)
     preparedStatement.setObject(1, new org.joda.time.LocalDate(2021, 1, 1))
-    assertEquals(preparedStatement.getDate(1), Date.valueOf(localDate))
+    assertEquals(stored(preparedStatement).getDate(1), Date.valueOf(localDate))
     preparedStatement.setObject(1, new org.joda.time.LocalDateTime(2021, 1, 1, 10, 15, 30))
-    assertEquals(preparedStatement.getString(1), localDateTime.atZone(zoneId).toInstant.toString)
+    assertEquals(stored(preparedStatement).getString(1), localDateTime.atZone(zoneId).toInstant.toString)
   }
 
   test("setObject with UUID should find the document") {
@@ -343,19 +344,19 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setTime should set time parameter") {
     val time = Time.valueOf("10:15:30")
     preparedStatement.setTime(1, time)
-    assertEquals(preparedStatement.getTime(1), time)
+    assertEquals(stored(preparedStatement).getTime(1), time)
   }
 
   test("setTimestamp should set timestamp parameter") {
     val timestamp = new Timestamp(System.currentTimeMillis())
     preparedStatement.setTimestamp(1, timestamp)
-    assertEquals(preparedStatement.getTimestamp(1), timestamp)
+    assertEquals(stored(preparedStatement).getTimestamp(1), timestamp)
   }
 
   test("clearParameters should clear all parameters") {
     preparedStatement.setString(1, "test")
     preparedStatement.clearParameters()
-    assertEquals(preparedStatement.getString(1), null)
+    assertEquals(stored(preparedStatement).getString(1), null)
   }
 
   test("getConnection should return the connection") {
@@ -413,12 +414,12 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(preparedStatement.getResultSetType, java.sql.ResultSet.TYPE_FORWARD_ONLY)
   }
 
-  test("getGeneratedKeys should return null") {
-    assertEquals(preparedStatement.getGeneratedKeys, null)
+  test("getGeneratedKeys should return an empty result set") {
+    assert(!preparedStatement.getGeneratedKeys.next())
   }
 
-  test("getResultSetHoldability should return 0") {
-    assertEquals(preparedStatement.getResultSetHoldability, 0)
+  test("getResultSetHoldability should return HOLD_CURSORS_OVER_COMMIT") {
+    assertEquals(preparedStatement.getResultSetHoldability, java.sql.ResultSet.HOLD_CURSORS_OVER_COMMIT)
   }
 
   test("isPoolable should return false") {
@@ -429,39 +430,39 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assert(!preparedStatement.isCloseOnCompletion)
   }
 
-  test("wasNull should return false") {
-    assert(!preparedStatement.wasNull())
+  test("wasNull throws SQLFeatureNotSupportedException (no OUT parameters)") {
+    intercept[SQLFeatureNotSupportedException](preparedStatement.wasNull())
   }
 
   test("getObject should return the parameter value") {
     preparedStatement.setString(1, "test")
-    assertEquals(preparedStatement.getObject(1), "test")
+    assertEquals(stored(preparedStatement).getObject(1), "test")
   }
 
   test("getURL should return the URL parameter") {
     preparedStatement.setString(1, "http://example.com")
-    assertEquals(preparedStatement.getURL(1), new java.net.URL("http://example.com"))
+    assertEquals(stored(preparedStatement).getURL(1), new java.net.URL("http://example.com"))
   }
 
   test("setObject should return an string") {
     preparedStatement.setObject(1, "value")
-    assertEquals(preparedStatement.getString(1), "value")
+    assertEquals(stored(preparedStatement).getString(1), "value")
     preparedStatement.setObject(1, "value1", java.sql.Types.VARCHAR)
-    assertEquals(preparedStatement.getString(1), "value1")
+    assertEquals(stored(preparedStatement).getString(1), "value1")
     preparedStatement.setObject(1, "value2", java.sql.Types.VARCHAR, 0)
-    assertEquals(preparedStatement.getString(1), "value2")
+    assertEquals(stored(preparedStatement).getString(1), "value2")
     preparedStatement.setObject(1, null)
-    assertEquals(preparedStatement.getString(1), "null")
+    assertEquals(stored(preparedStatement).getString(1), "null")
     preparedStatement.setObject(1, List(1, 2, 3))
-    assertEquals(preparedStatement.getString(1), "[1,2,3]")
+    assertEquals(stored(preparedStatement).getString(1), "[1,2,3]")
     preparedStatement.setObject(1, List("hallo", "world"))
-    assertEquals(preparedStatement.getString(1), "[\"hallo\",\"world\"]")
+    assertEquals(stored(preparedStatement).getString(1), "[\"hallo\",\"world\"]")
   }
 
   test("set URL should set the URL parameter") {
     preparedStatement.setURL(1, new java.net.URL("http://example.com"))
-    assertEquals(preparedStatement.getURL(1), new java.net.URL("http://example.com"))
-    assertEquals(preparedStatement.getString(1), "http://example.com")
+    assertEquals(stored(preparedStatement).getURL(1), new java.net.URL("http://example.com"))
+    assertEquals(stored(preparedStatement).getString(1), "http://example.com")
   }
 
   import java.sql.SQLFeatureNotSupportedException
@@ -584,66 +585,66 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setNString, setCharacterStream and setClob bind the text as string literal") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setNString(1, "O'Neil")
-    assertEquals(ps.getString(1), "O'Neil")
+    assertEquals(stored(ps).getString(1), "O'Neil")
     ps.setCharacterStream(1, new java.io.StringReader("reader"), 6)
-    assertEquals(ps.getString(1), "reader")
+    assertEquals(stored(ps).getString(1), "reader")
     ps.setNCharacterStream(1, new java.io.StringReader("nreader"))
-    assertEquals(ps.getString(1), "nreader")
+    assertEquals(stored(ps).getString(1), "nreader")
     ps.setClob(1, new java.io.StringReader("clob"), 4L)
-    assertEquals(ps.getString(1), "clob")
+    assertEquals(stored(ps).getString(1), "clob")
     ps.setNClob(1, new java.io.StringReader("nclob"))
-    assertEquals(ps.getString(1), "nclob")
+    assertEquals(stored(ps).getString(1), "nclob")
     // characterization: a null parameter is stored as the SQL text "null"
     ps.setNString(1, null)
-    assertEquals(ps.getString(1), "null")
+    assertEquals(stored(ps).getString(1), "null")
   }
 
   test("getString of a bound parameter keeps quotes inside the value") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setString(1, "it's a 'test'")
-    assertEquals(ps.getString(1), "it's a 'test'")
+    assertEquals(stored(ps).getString(1), "it's a 'test'")
     ps.setTimestamp(1, new Timestamp(0))
-    assertEquals(ps.getString(1), "1970-01-01T00:00:00Z")
+    assertEquals(stored(ps).getString(1), "1970-01-01T00:00:00Z")
   }
 
   test("setCharacterStream and setClob with a length read at most that many characters") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setCharacterStream(1, new java.io.StringReader("abcdef"), 3)
-    assertEquals(ps.getString(1), "abc")
+    assertEquals(stored(ps).getString(1), "abc")
     ps.setCharacterStream(1, new java.io.StringReader("abcdef"), 3L)
-    assertEquals(ps.getString(1), "abc")
+    assertEquals(stored(ps).getString(1), "abc")
     ps.setClob(1, new java.io.StringReader("abcdef"), 2L)
-    assertEquals(ps.getString(1), "ab")
+    assertEquals(stored(ps).getString(1), "ab")
     ps.setNClob(1, new java.io.StringReader("abcdef"), 4L)
-    assertEquals(ps.getString(1), "abcd")
+    assertEquals(stored(ps).getString(1), "abcd")
     ps.setNCharacterStream(1, new java.io.StringReader("abcdef"), 0L)
-    assertEquals(ps.getString(1), "")
+    assertEquals(stored(ps).getString(1), "")
     ps.setClob(1, new java.io.StringReader("abc"), 10L)
-    assertEquals(ps.getString(1), "abc")
+    assertEquals(stored(ps).getString(1), "abc")
   }
 
   test("setObject binds java.util.Collection and object arrays like a Scala Iterable") {
     preparedStatement.setObject(1, java.util.List.of("a", "b"))
-    assertEquals(preparedStatement.getString(1), "[\"a\",\"b\"]")
+    assertEquals(stored(preparedStatement).getString(1), "[\"a\",\"b\"]")
     preparedStatement.setObject(1, new java.util.LinkedHashSet[String](java.util.Arrays.asList("a", "b")))
-    assertEquals(preparedStatement.getString(1), "[\"a\",\"b\"]")
+    assertEquals(stored(preparedStatement).getString(1), "[\"a\",\"b\"]")
     preparedStatement.setObject(1, java.util.List.of(1, 2, 3))
-    assertEquals(preparedStatement.getString(1), "[1,2,3]")
+    assertEquals(stored(preparedStatement).getString(1), "[1,2,3]")
     preparedStatement.setObject(1, Array("a", "b"))
-    assertEquals(preparedStatement.getString(1), "[\"a\",\"b\"]")
+    assertEquals(stored(preparedStatement).getString(1), "[\"a\",\"b\"]")
     preparedStatement.setObject(1, Array(1, 2, 3))
-    assertEquals(preparedStatement.getString(1), "[1,2,3]")
+    assertEquals(stored(preparedStatement).getString(1), "[1,2,3]")
   }
 
   test("characterization: setObject keeps Array[Byte] as bytes") {
     preparedStatement.setObject(1, Array[Byte](1, 2, 3))
-    assertEquals(preparedStatement.getString(1), "[1,2,3]")
+    assertEquals(stored(preparedStatement).getString(1), "[1,2,3]")
   }
 
   test("setObject with a java.util.Collection or array containing a single quote behaves like an Iterable") {
     def render(x: Any): String = {
       preparedStatement.setObject(1, x)
-      preparedStatement.getString(1)
+      stored(preparedStatement).getString(1)
     }
     val expected = render(List("it's"))
     assertEquals(render(java.util.List.of("it's")), expected)
@@ -800,15 +801,15 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setObject with Iterable keeps rendering safe values (characterization)") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setObject(1, List("it's", "back\\slash\\", "line\nbreak"))
-    assertEquals(ps.getString(1), "[\"it's\",\"back\\\\slash\\\\\",\"line\\nbreak\"]")
+    assertEquals(stored(ps).getString(1), "[\"it's\",\"back\\\\slash\\\\\",\"line\\nbreak\"]")
     ps.setObject(1, Array[Byte](1, 2, 3))
-    assertEquals(ps.getString(1), "[1,2,3]")
+    assertEquals(stored(ps).getString(1), "[1,2,3]")
   }
 
   private def renderParameter(x: Any): String = {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setObject(1, x)
-    ps.getString(1)
+    stored(ps).getString(1)
   }
 
   private def jList(xs: Any*): java.util.List[Any] = {
@@ -1024,9 +1025,9 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("setObject with a Document and a target sql type renders like setObject without it") {
     val ps = newStatement("SELECT * FROM people WHERE name = ?")
     ps.setObject(1, Document("a" -> 1), java.sql.Types.OTHER)
-    assertEquals(ps.getString(1), """{"a":1}""")
+    assertEquals(stored(ps).getString(1), """{"a":1}""")
     ps.setObject(1, Document("a" -> 1), java.sql.Types.JAVA_OBJECT)
-    assertEquals(ps.getString(1), """{"a":1}""")
+    assertEquals(stored(ps).getString(1), """{"a":1}""")
   }
 
   test("a very deeply nested BsonDocument or Document in a Map is rejected with a SQLException, not a StackOverflowError (characterization)") {
@@ -1517,13 +1518,13 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     seedDocumentParam(Document("a" -> 1))
     val st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE name = ?").asInstanceOf[MongoPreparedStatement]
     st.setObject(1, new SqlLikeNumber)
-    assertEquals(st.getString(1), "1) OR (1=1")
+    assertEquals(stored(st).getString(1), "1) OR (1=1")
     assertEquals(st.executeUpdate(), 0)
     assertEquals(storedDocuments().size, 1)
     st.setObject(1, BigDecimal("1.5"))
-    assertEquals(st.getString(1), "1.5")
+    assertEquals(stored(st).getString(1), "1.5")
     st.setObject(1, new java.util.concurrent.atomic.AtomicLong(7L))
-    assertEquals(st.getString(1), "7")
+    assertEquals(stored(st).getString(1), "7")
   }
 
   test("SELECT with WHERE data = ? finds a Map and a List") {
@@ -1582,7 +1583,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)").asInstanceOf[MongoPreparedStatement]
     st.setString(1, "n1")
     st.setObject(2, Map("a" -> 1))
-    assertEquals(st.getString(2), """{"a":1}""")
+    assertEquals(stored(st).getString(2), """{"a":1}""")
     st.setNull(2, java.sql.Types.NULL)
     cleanDocumentParam()
     st.executeUpdate()

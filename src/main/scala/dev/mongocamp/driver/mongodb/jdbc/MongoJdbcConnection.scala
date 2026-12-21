@@ -209,7 +209,7 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   override def getHoldability: Int = {
     checkClosed()
-    0
+    ResultSet.HOLD_CURSORS_OVER_COMMIT
   }
 
   override def setSavepoint(): Savepoint = {
@@ -419,23 +419,33 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     }
   }
 
+  // stored only: the driver has no socket timeout to apply it to, the executor is not needed
+  @volatile private var networkTimeout: Int = 0
+
   override def setNetworkTimeout(executor: Executor, milliseconds: Int): Unit = {
     checkClosed()
+    if (executor == null) {
+      throw new SQLException("executor must not be null")
+    }
+    if (milliseconds < 0) {
+      throw new SQLException("milliseconds must not be negative: " + milliseconds)
+    }
+    networkTimeout = milliseconds
   }
 
   override def getNetworkTimeout: Int = {
     checkClosed()
-    0
+    networkTimeout
   }
 
   override def unwrap[T](iface: Class[T]): T = {
     checkClosed()
-    null.asInstanceOf[T]
+    if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new SQLException("not a wrapper for " + iface)
   }
 
   override def isWrapperFor(iface: Class[_]): Boolean = {
     checkClosed()
-    false
+    iface != null && iface.isInstance(this)
   }
 
 }
