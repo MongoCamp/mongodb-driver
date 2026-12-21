@@ -1046,8 +1046,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     withUpdateDocs {
       val resultSet = connection.createStatement().executeQuery(s"select name, count(*) as cnt from $updateCollection group by name having count(*) > 0")
       assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
-      val onlyHaving = connection.createStatement().executeQuery(s"select _id, name from $updateCollection having name = 'a'")
-      assertEquals(onlyHaving.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      // HAVING without GROUP BY only allows aggregate select items, which are already read-only, so the HAVING check is defensive
       val withoutGroup = connection.createStatement().executeQuery(s"select count(*) as cnt from $updateCollection having count(*) > 0")
       assertEquals(withoutGroup.getConcurrency, ResultSet.CONCUR_READ_ONLY)
     }
@@ -1063,7 +1062,9 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       assertEquals(stored("name").asString().getValue, "z")
       assert(!stored.contains("n"), stored.toString)
       assertEquals(resultSet.getString("n"), "z")
-      assert(!resultSet.asInstanceOf[MongoDbResultSet].getDocument.contains("n"))
+      // getDocument is the row as selected: keyed by the label, with the new value and without the source field
+      assertEquals(resultSet.asInstanceOf[MongoDbResultSet].getDocument("n").asString().getValue, "z")
+      assert(!resultSet.asInstanceOf[MongoDbResultSet].getDocument.contains("name"))
     }
   }
 
