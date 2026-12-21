@@ -249,11 +249,15 @@ private[sql] trait SelectPlanner {
           new Table(tableName)
         }
         sqlTable = convertFromItemToTable(plainSelect.getFromItem)
+        // a single table with an alias reads the document itself: `p.age` is `age` and there is no alias stage, so a leading $match can use an index
+        val flatAlias = plainSelect.getFromItem.getAlias != null && Option(plainSelect.getJoins).forall(_.isEmpty)
         alias = Option(plainSelect.getFromItem.getAlias).map(
           alias => {
             val aliasName = unquoteName(alias.getName)
-            aliasList += aliasName
-            aggregatePipeline += Map("$project" -> Map("_id" -> 0, aliasName -> "$$ROOT"))
+            if (!flatAlias) {
+              aliasList += aliasName
+              aggregatePipeline += Map("$project" -> Map("_id" -> 0, aliasName -> "$$ROOT"))
+            }
             aliasName
           }
         )
@@ -299,11 +303,12 @@ private[sql] trait SelectPlanner {
           val rest      = parts.tail.mkString(".")
           val plain     = parts.mkString(".")
           tables.find(_.equalsIgnoreCase(qualifier)) match {
-            case Some(table) => (table + "." + rest, true)
+            case Some(table) => (if (flatAlias) rest else table + "." + rest, true)
             case None =>
               if (dot && alias.isEmpty && qualifier.equalsIgnoreCase(baseTableName)) (rest, true)
               else if (dot && aliasedTableNames.exists(_.equalsIgnoreCase(qualifier))) throw new IllegalArgumentException(s"unknown table or alias $qualifier")
               else if (alias.isEmpty) (plain, false)
+              else if (flatAlias) (plain, false)
               else if (joinNames.isEmpty) (alias.get + "." + plain, false)
               else {
                 usesMergedRow = true
@@ -415,14 +420,55 @@ private[sql] trait SelectPlanner {
             }
           )
         // a merged row of all tables is added here when an unqualified column of a join is used (see resolveColumn)
-        val rowStageIndex = aggregatePipeline.size
+        var rowStageIndex = aggregatePipeline.size
         // a function on the left side of a WHERE comparison would be a field named like the call and match nothing
         def wherePath(expression: Expression): String = {
           val unwrapped = unwrapSingle(expression)
           rejectExpressionInWhere(unwrapped)
           columnPath(unwrapped)
         }
-        Option(plainSelect.getWhere).foreach {
+        // a join with ON conditions: the AND conditions that only read columns of the base table (qualified by its alias or name) filter the
+        // base table first, on the original paths and before the alias and $lookup stages; the other conditions stay after the join
+        val baseFilterFirst = alias.nonEmpty && Option(plainSelect.getJoins).exists(
+          joins => !joins.isEmpty && joins.asScala.forall(j => j.getOnExpressions != null && !j.getOnExpressions.isEmpty)
+        )
+        val remainingWhere: Option[Expression] =
+          if (!baseFilterFirst) Option(plainSelect.getWhere)
+          else
+            Option(plainSelect.getWhere).flatMap {
+              where =>
+                val baseFilters = ArrayBuffer[mutable.Map[String, Any]]()
+                val others      = ArrayBuffer[Expression]()
+                flattenChain(where, _.isInstanceOf[AndExpression], List.empty).foreach {
+                  conjunct =>
+                    var foreign = false
+                    def basePath(expression: Expression): String = {
+                      val unwrapped = unwrapSingle(expression)
+                      rejectExpressionInWhere(unwrapped)
+                      unwrapped match {
+                        case c: Column =>
+                          val parts = stripBaseSchema(splitName(c.toString).map(unquoteName))
+                          if (parts.size > 1 && parts.head.equalsIgnoreCase(alias.get) && !parts.exists(part => part.isEmpty || part.startsWith("$"))) parts.tail.mkString(".")
+                          else {
+                            foreign = true
+                            ""
+                          }
+                        case _ =>
+                          foreign = true
+                          ""
+                      }
+                    }
+                    val probe = mutable.Map[String, Any]()
+                    parseWhere(conjunct, probe, List.empty, basePath)
+                    if (foreign) others += conjunct else baseFilters += probe
+                }
+                if (baseFilters.nonEmpty) {
+                  aggregatePipeline.insert(0, Map("$match" -> (if (baseFilters.size == 1) baseFilters.head else mutable.Map[String, Any]("$and" -> baseFilters.toList))))
+                  rowStageIndex += 1
+                }
+                others.reduceLeftOption[Expression]((left, right) => new AndExpression(left, right))
+            }
+        remainingWhere.foreach {
           where =>
             val filterQuery = mutable.Map[String, Any]()
             parseWhere(where, filterQuery, matchedJoinStatements.toList, wherePath)
@@ -470,6 +516,7 @@ private[sql] trait SelectPlanner {
         def expandTable(qualifier: String): Any = {
           val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(unquoteName(qualifier)))
           joined match {
+            case Some(_) if flatAlias => "$$CURRENT"
             case Some(name) => "$" + name
             case None =>
               if (unquoteName(qualifier).equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
@@ -818,13 +865,22 @@ private[sql] trait SelectPlanner {
           if (fields.nonEmpty) {
             aggregatePipeline += Map("$addFields" -> fields)
           }
-          aggregatePipeline += Map(
-            "$project" -> selectItems.toList
-              .map(
-                se => (if (copied(se)) labelOfItem(se) else outputPath(se)) -> 1
-              )
-              .toMap
-          )
+          val projected = selectItems.toList.map(se => (if (copied(se)) labelOfItem(se) else outputPath(se)) -> 1).toMap
+          // the alias stage dropped the _id of the row: it stays out unless it is selected
+          val dropsId = flatAlias && !grouped && !projected.keys.exists(key => key == "_id" || key.startsWith("_id."))
+          aggregatePipeline += Map("$project" -> (if (dropsId) projected + ("_id" -> 0) else projected))
+          if (flatAlias && !grouped) {
+            // the qualified columns are also kept in a document named like the alias (as the alias stage did)
+            def build(paths: List[String], prefix: String): Map[String, Any] =
+              paths.groupBy(_.split('.').head).map {
+                case (head, group) =>
+                  val full     = if (prefix.isEmpty) head else prefix + "." + head
+                  val children = group.filter(_.contains('.')).map(_.substring(head.length + 1))
+                  head -> (if (children.isEmpty || group.contains(head)) "$" + full else build(children, full))
+              }
+            val qualifiedPaths = selectItems.toList.filter(se => !copied(se) && itemExpression(se).isInstanceOf[Column]).map(outputPath).distinct
+            if (qualifiedPaths.nonEmpty) aggregatePipeline += Map("$addFields" -> Map(alias.get -> build(qualifiedPaths, "")))
+          }
 
         }
         if (aliasList.nonEmpty && !hasAllColumns) {

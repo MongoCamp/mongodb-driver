@@ -77,6 +77,10 @@ One rule finds the column of a name in every clause: the select list, `ON`, the 
 * `JOIN` reads a collection of the same database: a schema-qualified table (`JOIN db.orders`) and a subquery as joined table are rejected. The name of the joined table is read from the parsed name (quotes removed, alias excluded).
 * `CREATE INDEX` removes the quotes of the index name, the collection and the columns (`CREATE INDEX "idx" ON people ("name", `gender`)`; JSqlParser does not parse a dotted column like `"address"."city"` in `CREATE INDEX`).
 
+## Performance: filters and indexes
+
+A `WHERE` on a single table with an alias (`FROM people p WHERE p.age > 30`) reads the fields of the document directly, so the first stage is a `$match` on `age` and an index on `age` is used. In a join with `ON`, the `AND` conditions that only read columns of the base table (`p.age > 30`) are a `$match` on the original paths in front of the alias and `$lookup` stages; the other conditions (columns of the joined tables, unqualified columns, `OR` across tables) stay after the join. A comma join (cross join or `WHERE` join conditions) keeps all conditions after the join. The result rows do not change.
+
 ## INSERT and UPDATE
 
 * The values of an `INSERT` row (and of `UPDATE ... SET (a, b) = (...)`) must match the columns in number, otherwise an `SQLException` is thrown (`INSERT has 3 columns but 2 values in row 2`) and nothing is inserted. A column listed twice (`INSERT`, `SET a = 1, a = 2`) is rejected. Column names are case sensitive.
