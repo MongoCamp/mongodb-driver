@@ -42,7 +42,7 @@ take longer than the default 10 seconds, so raise this value (and `MongoConfig`'
 this library does not retry or swallow them.
 
 When the wait times out (`TimeoutException`) or the waiting thread is interrupted
-(`InterruptedException`), the subscription is cancelled, so the server stops reading. A write that
+(`InterruptedException`), the subscription is cancelled, so no more results are requested; work already in flight on the server may still complete. A write that
 timed out may still complete on the server. `result()` returns `null` for an empty observable; use
 `resultOption()` to get an `Option`.
 
