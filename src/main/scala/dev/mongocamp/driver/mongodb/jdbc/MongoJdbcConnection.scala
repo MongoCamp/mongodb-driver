@@ -11,6 +11,7 @@ import java.sql.DatabaseMetaData
 import java.sql.NClob
 import java.sql.PreparedStatement
 import java.sql.SQLException
+import java.sql.SQLFeatureNotSupportedException
 import java.sql.SQLWarning
 import java.sql.SQLXML
 import java.sql.Savepoint
@@ -29,6 +30,11 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   /** The URL the connection was created with (without the `jdbc:` prefix), used by `DatabaseMetaData.getURL` after removing credentials. */
   @volatile private[jdbc] var sourceUrl: Option[String] = None
+
+  /** Connection property `transactions=strict`: `setAutoCommit(false)` throws instead of adding a warning. */
+  @volatile private[jdbc] var strictTransactions: Boolean = false
+
+  private var firstWarning: Option[SQLWarning] = None
 
   /** The server's `buildInfo`, read once per connection by `DatabaseMetaData` (the server version does not change while connected). */
   @volatile private[jdbc] var serverBuildInfo: Option[org.mongodb.scala.bson.collection.immutable.Document] = None
@@ -78,6 +84,12 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   override def setAutoCommit(autoCommit: Boolean): Unit = {
     checkClosed()
+    if (!autoCommit) {
+      if (strictTransactions) {
+        throw new SQLFeatureNotSupportedException("Transactions are not supported, the connection is always in auto-commit mode")
+      }
+      addWarning(new SQLWarning("Transactions are not supported, statements are applied immediately (auto-commit stays on)"))
+    }
   }
 
   override def getAutoCommit: Boolean = {
@@ -128,13 +140,21 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     Connection.TRANSACTION_NONE
   }
 
-  override def getWarnings: SQLWarning = {
-    checkClosed()
-    null
+  private def addWarning(warning: SQLWarning): Unit = synchronized {
+    // one warning until clearWarnings(), so the chain cannot grow without limit
+    if (firstWarning.isEmpty) {
+      firstWarning = Some(warning)
+    }
   }
 
-  override def clearWarnings(): Unit = {
+  override def getWarnings: SQLWarning = synchronized {
     checkClosed()
+    firstWarning.orNull
+  }
+
+  override def clearWarnings(): Unit = synchronized {
+    checkClosed()
+    firstWarning = None
   }
 
   def createMongoStatement(sqlOption: Option[String] = None): MongoPreparedStatement = {
@@ -179,20 +199,22 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   override def setSavepoint(): Savepoint = {
     checkClosed()
-    null
+    throw new SQLFeatureNotSupportedException("Savepoints are not supported")
   }
 
   override def setSavepoint(name: String): Savepoint = {
     checkClosed()
-    null
+    throw new SQLFeatureNotSupportedException("Savepoints are not supported")
   }
 
   override def rollback(savepoint: Savepoint): Unit = {
     checkClosed()
+    throw new SQLFeatureNotSupportedException("Savepoints are not supported")
   }
 
   override def releaseSavepoint(savepoint: Savepoint): Unit = {
     checkClosed()
+    throw new SQLFeatureNotSupportedException("Savepoints are not supported")
   }
 
   override def createStatement(resultSetType: Int, resultSetConcurrency: Int, resultSetHoldability: Int): Statement = {
