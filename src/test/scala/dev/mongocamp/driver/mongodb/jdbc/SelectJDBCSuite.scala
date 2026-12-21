@@ -902,6 +902,7 @@ class SelectJDBCSuite extends BaseJdbcSuite {
       val rs = connection.createStatement().executeQuery("select _id, address.city from t11_nested3")
       assert(rs.next())
       rs.updateString("address.city", "Graz")
+      assert(!rs.asInstanceOf[dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet].getDocument.contains("address.city"))
       rs.updateRow()
       val stored = dao.find().resultList().head
       assert(!stored.contains("address.city"), stored.toString)
