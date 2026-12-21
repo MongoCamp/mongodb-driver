@@ -202,14 +202,14 @@ class MongoDbResultSet private[jdbc] (
       if (did) nestedRowCopies += 1
       currentRow = resolved
       rawRow = raw
-      changedColumns.clear()
+      positioned()
       index += 1
       true
     }
     else {
       currentRow = null
       rawRow = null
-      changedColumns.clear()
+      positioned()
       false
     }
   }
@@ -849,10 +849,32 @@ class MongoDbResultSet private[jdbc] (
     if (currentRow == null || rawRow == null) {
       throw new SQLException("the result set is not positioned on a row")
     }
+    findColumn(columnLabel)
+    val path = updateSourcePath(columnLabel).getOrElse(
+      throw new SQLException(s"The column '$columnLabel' is an expression, it cannot be updated")
+    )
+    if (path == "_id") {
+      throw new SQLException("The _id column cannot be updated")
+    }
     val value = BsonConverter.toBson(x)
     currentRow = currentRow.updated(columnLabel, value)
     rawRow = rawRow.updated(columnLabel, value)
-    changedColumns.put(columnLabel, value)
+    changedColumns.put(path, value)
+  }
+
+  /** Set by the statement: the field of the collection that a column label reads; the default is the label itself. */
+  @volatile private[jdbc] var updateSourcePath: String => Option[String] = label => Some(label)
+
+  // the row as the cursor moved to it, for cancelRowUpdates, and the _id it is addressed by (an update of another column must never move it)
+  private var snapshotRow: Document        = _
+  private var snapshotRaw: Document        = _
+  private var originalId: Option[BsonValue] = None
+
+  private def positioned(): Unit = {
+    snapshotRow = currentRow
+    snapshotRaw = rawRow
+    originalId = if (rawRow == null) None else rawRow.get("_id")
+    changedColumns.clear()
   }
 
   // the columns changed by update* since the cursor moved to the row (only these are written by updateRow)
@@ -875,8 +897,8 @@ class MongoDbResultSet private[jdbc] (
   private def clientWait: Duration =
     if (queryTimeOut <= 0) Duration.Inf
     else Duration(queryTimeOut.toLong, TimeUnit.SECONDS) + (if (serverTimeout) MongoPreparedStatement.ClientWaitGrace else Duration.Zero)
-  private def idFilter(row: Document): Bson =
-    Filters.equal("_id", row.get("_id").getOrElse(throw new SQLException("No _id field in current row")))
+  private def idFilter(): Bson =
+    Filters.equal("_id", originalId.getOrElse(throw new SQLException("No _id field in current row, select the _id column")))
   private def timed[T](block: => T): T =
     try block
     catch {
@@ -891,38 +913,48 @@ class MongoDbResultSet private[jdbc] (
 
   override def updateRow(): Unit = {
     requireUpdatable()
-    val row = writableRow
+    writableRow // fails when the cursor is not on a row
     if (changedColumns.nonEmpty) {
       val sets = changedColumns.toList.map(
         entry => Updates.set(entry._1, entry._2)
       )
-      timed(timedCollection.updateOne(idFilter(row), Updates.combine(sets: _*)).resultOption(clientWait))
+      timed(timedCollection.updateOne(idFilter(), Updates.combine(sets: _*)).resultOption(clientWait))
       changedColumns.clear()
+      snapshotRow = currentRow
+      snapshotRaw = rawRow
     }
   }
 
   override def deleteRow(): Unit = {
     requireUpdatable()
-    val row = writableRow
-    timed(timedCollection.deleteOne(idFilter(row)).resultOption(clientWait))
+    writableRow
+    timed(timedCollection.deleteOne(idFilter()).resultOption(clientWait))
   }
 
   override def refreshRow(): Unit = {
     requireUpdatable()
-    row.get("_id") match {
+    originalId match {
       case Some(id) =>
         timed(timedCollection.find(Filters.equal("_id", id)).resultOption(clientWait)) match {
           case Some(document) =>
             currentRow = document
             rawRow = document
-            changedColumns.clear()
+            positioned()
           case None           => throw new SQLException("Row not found")
         }
       case None => throw new SQLException("No _id field in current row")
     }
   }
 
-  override def cancelRowUpdates(): Unit = sqlFeatureNotSupported()
+  override def cancelRowUpdates(): Unit = {
+    requireUpdatable()
+    if (currentRow == null || rawRow == null) {
+      throw new SQLException("the result set is not positioned on a row")
+    }
+    currentRow = snapshotRow
+    rawRow = snapshotRaw
+    changedColumns.clear()
+  }
 
   override def moveToInsertRow(): Unit = sqlFeatureNotSupported()
 
