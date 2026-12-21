@@ -4,7 +4,10 @@ import dev.mongocamp.driver.mongodb.json.model.HelloWorld
 import dev.mongocamp.driver.mongodb.json.model.HelloWorld2
 import dev.mongocamp.driver.mongodb.json.model.HelloWorld3
 import dev.mongocamp.driver.mongodb.json.model.HelloWorld4
+import io.circe.Decoder
+import io.circe.DecodingFailure
 import io.circe.ParsingFailure
+import org.bson.types.ObjectId
 import org.typelevel.jawn.IncompleteParseException
 
 class JsonConversionSuite extends munit.FunSuite {
@@ -82,4 +85,15 @@ class JsonConversionSuite extends munit.FunSuite {
     assert(!message.contains("LeftProjection"), message)
     assert(message.contains(error.getMessage), message)
   }
+
+  test("invalid ObjectId field is None for toObjectOption and a DecodingFailure for toObjectRaw") {
+    implicit val idDecoder: Decoder[ObjectId] = jsonConverter.ObjectIdCodec
+    implicit val holderDecoder: Decoder[ObjectIdHolder] =
+      Decoder.instance(_.downField("id").as[ObjectId].map(ObjectIdHolder.apply))
+    assertEquals(jsonConverter.toObjectOption[ObjectIdHolder]("{\"id\":\"xyz\"}"), None)
+    assert(jsonConverter.toObjectRaw[ObjectIdHolder]("{\"id\":\"xyz\"}").left.exists(_.isInstanceOf[DecodingFailure]))
+    assertEquals(jsonConverter.toObjectOption[ObjectIdHolder]("{\"id\":\"507f1f77bcf86cd799439011\"}"), Some(ObjectIdHolder(new ObjectId("507f1f77bcf86cd799439011"))))
+  }
 }
+
+case class ObjectIdHolder(id: ObjectId)
