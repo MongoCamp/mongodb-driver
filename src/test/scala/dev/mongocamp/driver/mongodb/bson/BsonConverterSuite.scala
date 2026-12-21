@@ -400,9 +400,12 @@ class BsonConverterSuite extends munit.FunSuite {
 
   test("BigInt exactly representable as Decimal128 is stored") {
     val value = "1" + "0" * 34
-    val expected = BsonDecimal128(org.bson.types.Decimal128.parse("1E+34"))
-    assertEquals(BsonConverter.toBson(BigInt(value)), expected)
-    assertEquals(BsonConverter.toBson(new java.math.BigInteger(value)), expected)
-    assertEquals(expected.getValue.bigDecimalValue().toBigIntegerExact, new java.math.BigInteger(value))
+    val results = Seq(BsonConverter.toBson(BigInt(value)), BsonConverter.toBson(new java.math.BigInteger(value)))
+    results.foreach { result =>
+      assert(result.isDecimal128)
+      val decimal = result.asDecimal128().getValue.bigDecimalValue()
+      assertEquals(decimal.compareTo(new java.math.BigDecimal("1E+34")), 0)
+      assertEquals(decimal.toBigIntegerExact, new java.math.BigInteger(value))
+    }
   }
 }
