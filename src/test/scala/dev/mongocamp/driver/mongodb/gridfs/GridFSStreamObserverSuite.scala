@@ -228,11 +228,13 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
     val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
     @volatile var seen = (false, 0L)
     val seenLatch      = new java.util.concurrent.CountDownLatch(1)
+    // shadows the class-level parasitic context: this callback runs on the global context
+    implicit val parasitic: scala.concurrent.ExecutionContext = scala.concurrent.ExecutionContext.global
     observer.done.failed.foreach {
       _ =>
         seen = (observer.completed.get(), observer.resultLength.get())
         seenLatch.countDown()
-    }(scala.concurrent.ExecutionContext.global)
+    }
     observer.cancel()
     // done is completed on the I/O pool after the close
     assert(seenLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "done did not fail")
@@ -250,7 +252,7 @@ class GridFSStreamObserverSuite extends munit.FunSuite {
         val observer = GridFSStreamObserver(stream)
         val seenOpen = new AtomicBoolean(true)
         val seen     = new java.util.concurrent.CountDownLatch(1)
-        observer.done.failed.foreach { _ => seenOpen.set(!closed.get()); seen.countDown() }(scala.concurrent.ExecutionContext.parasitic)
+        observer.done.failed.foreach { _ => seenOpen.set(!closed.get()); seen.countDown() }
         stop(observer)
         // the close and the completion of done run on the I/O pool
         assert(seen.await(5, java.util.concurrent.TimeUnit.SECONDS), "done did not fail")

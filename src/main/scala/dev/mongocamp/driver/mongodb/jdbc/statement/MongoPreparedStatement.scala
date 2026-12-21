@@ -1098,7 +1098,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new SQLException("not a wrapper for " + iface)
   }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = {
+  override def isWrapperFor(iface: Class[?]): Boolean = {
     checkClosed()
     iface != null && iface.isInstance(this)
   }
@@ -1198,7 +1198,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     sqlFeatureNotSupported(OutParameterMessage)
   }
 
-  override def getObject(parameterIndex: Int, map: util.Map[String, Class[_]]): AnyRef = {
+  override def getObject(parameterIndex: Int, map: util.Map[String, Class[?]]): AnyRef = {
     checkClosed()
     sqlFeatureNotSupported(OutParameterMessage)
   }
@@ -1348,7 +1348,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     sqlFeatureNotSupported(OutParameterMessage)
   }
 
-  override def getObject(parameterName: String, map: util.Map[String, Class[_]]): AnyRef = {
+  override def getObject(parameterName: String, map: util.Map[String, Class[?]]): AnyRef = {
     checkClosed()
     sqlFeatureNotSupported(OutParameterMessage)
   }

@@ -35,9 +35,9 @@ trait Filter {
     value match {
       case null => equal(key, BsonNull())
       case list: List[_] =>
-        in(key, list.map(BsonConverter.toBson): _*)
+        in(key, list.map(BsonConverter.toBson)*)
       case set: Set[_] =>
-        in(key, set.toSeq.map(BsonConverter.toBson): _*)
+        in(key, set.toSeq.map(BsonConverter.toBson)*)
       case _: Any =>
         equal(key, BsonConverter.toBson(value))
     }

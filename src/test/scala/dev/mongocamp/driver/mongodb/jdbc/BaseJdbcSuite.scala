@@ -6,7 +6,7 @@ import java.sql.Connection
 import java.util.Properties
 
 class BaseJdbcSuite extends BasePersonSuite {
-  var connection: Connection = _
+  var connection: Connection = null
 
   override def beforeAll(): Unit = {
     super.beforeAll()

@@ -8,7 +8,7 @@ import org.mongodb.scala.bson.BsonNull
 import org.mongodb.scala.bson.BsonString
 
 class JodaConverterPlugin extends AbstractConverterPlugin {
-  override def customClassList: List[Class[_]] = List(classOf[DateTime], classOf[Duration])
+  override def customClassList: List[Class[?]] = List(classOf[DateTime], classOf[Duration])
 
   override def toBson(value: Any): BsonValue =
     value match {

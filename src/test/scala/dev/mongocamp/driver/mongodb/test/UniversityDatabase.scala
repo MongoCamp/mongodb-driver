@@ -9,7 +9,7 @@ import dev.mongocamp.driver.mongodb.MongoDAO
 
 object UniversityDatabase {
   // create local test server (mongodb-java-server)
-  var LocalTestServer: LocalServer = _
+  var LocalTestServer: LocalServer = null
 
   // create codecs for custom classes
 

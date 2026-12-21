@@ -60,14 +60,14 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   test("mapFromDocument should convert Document to Map") {
     val document = Document("key" -> "value")
     val map      = mapFromDocument(document)
-    assert(map.isInstanceOf[Map[_, _]])
+    assert(map.isInstanceOf[Map[?, ?]])
     assertEquals(map("key"), "value")
   }
 
   test("mapListFromDocuments should convert List of Documents to List of Maps") {
     val documents = List(Document("key" -> "value"))
     val mapList   = mapListFromDocuments(documents)
-    assert(mapList.isInstanceOf[List[_]])
+    assert(mapList.isInstanceOf[List[?]])
     assertEquals(mapList.head("key"), "value")
   }
 

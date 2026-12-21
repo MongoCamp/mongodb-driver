@@ -157,7 +157,7 @@ class PaginationIterationSuite extends BasePersonSuite with MongoImplicits with 
       override protected def cursor(rows: Int): org.mongodb.scala.Observable[Person] = {
         val source = super.cursor(rows)
         new org.mongodb.scala.Observable[Person] {
-          override def subscribe(observer: org.mongodb.scala.Observer[_ >: Person]): Unit =
+          override def subscribe(observer: org.mongodb.scala.Observer[? >: Person]): Unit =
             source.subscribe(new org.mongodb.scala.Observer[Person] {
               override def onSubscribe(s: org.mongodb.scala.Subscription): Unit =
                 observer.onSubscribe(new org.mongodb.scala.Subscription {
