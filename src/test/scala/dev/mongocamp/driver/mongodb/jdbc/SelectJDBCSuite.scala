@@ -1011,4 +1011,18 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     dao.drop().result()
   }
 
+  test("JOIN USING works through executeQuery, NATURAL JOIN and several USING columns throw SQLException") {
+    val dao = TestDatabase.provider.dao("t27_jdbc_orders")
+    dao.drop().result()
+    dao.insertOne(Document("id" -> 1, "total" -> 10)).result()
+    dao.insertOne(Document("id" -> 2, "total" -> 20)).result()
+    try {
+      val rs = connection.createStatement().executeQuery("select o.total from people p join t27_jdbc_orders o using (id) where p.id = 1")
+      assertEquals(countRows(rs), 1)
+      intercept[java.sql.SQLException](connection.createStatement().executeQuery("select * from people p natural join t27_jdbc_orders o"))
+      intercept[java.sql.SQLException](connection.createStatement().executeQuery("select * from people p join t27_jdbc_orders o using (id, name)"))
+    }
+    finally dao.drop().result()
+  }
+
 }

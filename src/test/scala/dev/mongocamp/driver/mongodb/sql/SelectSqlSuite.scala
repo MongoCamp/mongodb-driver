@@ -2115,4 +2115,106 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(MongoSqlQueryHolder.bracketScanLength("[a\n[b\r[c"), 2L + 2L + 2L)
     assertEquals(MongoSqlQueryHolder.bracketScanLength("[" * 10), 55L)
   }
+
+  private def withUsingOrders[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao("t27_orders")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("id" -> 1, "name" -> "Bowen Leon", "total" -> 10)).result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("id" -> 1, "name" -> "Other", "total" -> 20)).result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("id" -> 2, "name" -> "Third", "total" -> 30)).result()
+    try body
+    finally dao.drop().result()
+  }
+
+  private def usingRows(sql: String) = rows(sql).map(d => (d.getString("name"), d.getInteger("total").toInt))
+
+  test("JOIN USING one column returns the rows of the equivalent ON join") {
+    withUsingOrders {
+      val viaUsing = usingRows("select p.name as name, o.total as total from people p join t27_orders o using (id) where p.id = 1 order by o.total")
+      val on    = usingRows("select p.name as name, o.total as total from people p join t27_orders o on p.id = o.id where p.id = 1 order by o.total")
+      assertEquals(on, List(("Bowen Leon", 10), ("Bowen Leon", 20)))
+      assertEquals(viaUsing, on)
+    }
+  }
+
+  test("JOIN USING with two columns is rejected (only one column is supported)") {
+    withUsingOrders {
+      val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](
+        MongoSqlQueryHolder("select p.name from people p join t27_orders o using (id, name)")
+      )
+      assert(e.getMessage.contains("JOIN USING supports only one column"), e.getMessage)
+    }
+  }
+
+  test("NATURAL JOIN is rejected at construction") {
+    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](
+      MongoSqlQueryHolder("select p.name from people p natural join t27_orders o")
+    )
+    assertEquals(e.getMessage, "NATURAL JOIN is not supported: name the join columns with ON or USING")
+  }
+
+  private def withUsingExtra[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao("t27_extra")
+    dao.drop().result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("id" -> 1, "tag" -> "x")).result()
+    try withUsingOrders(body)
+    finally dao.drop().result()
+  }
+
+  private def notSupported(sql: String) =
+    intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder(sql))
+
+  test("JOIN USING on unaliased tables") {
+    withUsingOrders {
+      val r = rows("select people.name, t27_orders.total from people join t27_orders using (id) where people.id = 1 order by total")
+      assertEquals(r.map(_.getInteger("total").toInt), List(10, 20))
+    }
+  }
+
+  test("JOIN USING with a quoted alias and a quoted column") {
+    withUsingOrders {
+      val r = rows("select \"oo\".total as total from people \"pp\" join t27_orders \"oo\" using (\"id\") where \"pp\".id = 1 order by total")
+      assertEquals(r.map(_.getInteger("total").toInt), List(10, 20))
+    }
+  }
+
+  test("JOIN USING with an unqualified USING column in the select list and with *") {
+    withUsingOrders {
+      val ids = rows("select id, total from people p join t27_orders o using (id) where p.id = 1 order by total")
+      assertEquals(ids.map(_.getInteger("id").toInt), List(1, 1))
+      val all = rows("select * from people p join t27_orders o using (id) where p.id = 1 order by total")
+      assertEquals(all.map(_.getInteger("total").toInt), List(10, 20))
+    }
+  }
+
+  test("the same JOIN USING query returns the same rows when it runs twice (the cached parse tree is not changed)") {
+    withUsingOrders {
+      val sql   = "select p.name as name, o.total as total from people p join t27_orders o using (id) where p.id = 1 order by o.total"
+      val first = usingRows(sql)
+      assertEquals(usingRows(sql), first)
+      assertEquals(first.size, 2)
+    }
+  }
+
+  test("chained JOIN USING on the same column is allowed") {
+    withUsingExtra {
+      val r = rows("select o.total as total, e.tag as tag from people p join t27_orders o using (id) join t27_extra e using (id) where p.id = 1 order by o.total")
+      assertEquals(r.map(_.getInteger("total").toInt), List(10, 20))
+      assertEquals(r.map(_.getString("tag")), List("x", "x"))
+    }
+  }
+
+  test("JOIN USING after another join on a different column or after ON or a comma join is rejected") {
+    List(
+      "select * from people p join t27_orders o using (id) join t27_extra e using (tag)",
+      "select * from people p join t27_orders o on p.id = o.id join t27_extra e using (id)",
+      "select * from people p, t27_orders o join t27_extra e using (id)"
+    ).foreach {
+      sql => assert(notSupported(sql).getMessage.contains("JOIN USING after another join is ambiguous without a schema"), sql)
+    }
+  }
+
+  test("JOIN USING with a qualified column is rejected") {
+    notSupported("select * from people p join t27_orders o using (p.id)")
+  }
 }
