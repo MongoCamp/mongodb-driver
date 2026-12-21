@@ -1019,4 +1019,92 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
+  test("an update of _id is rejected and the row stays addressed by its original _id") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateInt("_id", 2))
+      resultSet.deleteRow()
+      assertEquals(updateDao().find("_id", 1).resultOption(), None)
+      assertEquals(updateDao().count().result(), 1L)
+      assert(updateDao().find("_id", 2).resultOption().isDefined)
+    }
+  }
+
+  test("a nested _id labelled _id is not updatable") {
+    withUpdateDocs {
+      updateDao().insertOne(Document("_id" -> 3, "name" -> "n", "x" -> Document("_id" -> 7))).result()
+      val resultSet = connection.createStatement().executeQuery(s"select x._id as _id from $updateCollection")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      intercept[SQLException](resultSet.deleteRow())
+      assertEquals(updateDao().count().result(), 3L)
+    }
+  }
+
+  test("a HAVING query is not updatable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select name, count(*) as cnt from $updateCollection group by name having count(*) > 0")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      val withoutGroup = connection.createStatement().executeQuery(s"select count(*) as cnt from $updateCollection having count(*) > 0")
+      assertEquals(withoutGroup.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+    }
+  }
+
+  test("an aliased column updates its source field") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name as n from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("n", "z")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored("name").asString().getValue, "z")
+      assert(!stored.contains("n"), stored.toString)
+    }
+  }
+
+  test("an expression column and an unknown label cannot be updated") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, age + 1 as nxt from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateInt("nxt", 5))
+      intercept[SQLException](resultSet.updateString("nope", "x"))
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assert(!stored.contains("nxt") && !stored.contains("nope"), stored.toString)
+    }
+  }
+
+  test("cancelRowUpdates restores the row and drops the changes") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("name", "b")
+      assertEquals(resultSet.getString("name"), "b")
+      resultSet.cancelRowUpdates()
+      assertEquals(resultSet.getString("name"), "a")
+      resultSet.updateRow()
+      assertEquals(updateDao().find("_id", 1).result()("name").asString().getValue, "a")
+    }
+  }
+
+  test("deleteRow deletes the current document of the collection") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 2")
+      assert(resultSet.next())
+      resultSet.deleteRow()
+      assertEquals(updateDao().find("_id", 2).resultOption(), None)
+      assert(updateDao().find("_id", 1).resultOption().isDefined)
+    }
+  }
+
+  test("refreshRow reads the current state of the document") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      updateDao().updateOne(Map("_id" -> 1), Updates.set("name", "changed")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("name"), "changed")
+    }
+  }
+
 }
