@@ -26,8 +26,15 @@ Additional settings are passed as `java.util.Properties`.
 | `auth_database` | database used for authentication | `admin` |
 | `appName` | application name sent to the server (URL option `appName` wins) | `mongocampdb-app` |
 | `database` | database to use | `admin` |
+| `transactions` | `lenient` or `strict` (also as URL option, URL wins), see [Transactions](#transactions) | `lenient` |
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/jdbc/JdbcPropertiesSuite.scala#jdbc-properties
+
+### Transactions
+
+The connection is always in auto-commit mode, MongoDB statements are applied immediately. With `transactions=lenient` (default) `setAutoCommit(false)` is accepted (Liquibase calls it for every changeset) and `getAutoCommit` stays `true`; a `java.sql.SQLWarning` is added to the connection (`getWarnings`) once, until `clearWarnings()` is called. With `transactions=strict` `setAutoCommit(false)` throws `java.sql.SQLFeatureNotSupportedException`. In both modes `setAutoCommit(true)`, `commit()` and `rollback()` do nothing and the savepoint methods throw `SQLFeatureNotSupportedException`. An unknown `transactions` value fails at connect with an `SQLException`.
+
+`rollback()` does not undo statements that are already applied (for example a failed Liquibase changeset stays partly applied). For real MongoDB transactions use the DAO / `ClientSession` API, see [Transactions](../database/transactions.md).
 
 ### Liquibase
 
