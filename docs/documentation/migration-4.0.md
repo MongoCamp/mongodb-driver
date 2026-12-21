@@ -65,6 +65,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `BsonConverter.toBson` stores a `BigInt`/`BigInteger` outside the Long range as `Decimal128` (read back as `BigDecimal`) and throws `IllegalArgumentException` for a value that is not exactly representable as Decimal128 (more than 34 significant digits). 3.3.7 silently truncated it to a Long. Values within the Long range are still `Int64`.
 
+* **Breaking:** `BsonConverter.fromBson` and `BsonJson.toJson` convert a `BsonTimestamp` to the correct `Date` (seconds * 1000). 3.3.7 read the seconds as milliseconds, so a timestamp ended up in January 1970. Code that compensated for the old value has to be adjusted.
+
 ### Decoding
 
 * Decoding errors of `JsonConverter` are logged with the message of the circe error instead of `LeftProjection(...)`. `readJsonMap` logs a parse failure and `readJsonMapFromFile` a missing resource at warn level; the returned empty map is unchanged.

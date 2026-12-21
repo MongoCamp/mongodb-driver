@@ -101,11 +101,11 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
     assertEquals(field(extreme, "max"), Json.fromString(Instant.ofEpochMilli(Long.MaxValue).toString))
   }
 
-  test("characterization: a timestamp is converted as a Date of its seconds interpreted as millis (kept bug-compatible)") {
+  test("characterization: a timestamp is converted as a Date of its seconds") {
     val json = oldDocumentToJson(corpus(12)._2)
-    assertEquals(field(json, "a"), Json.fromString(Instant.ofEpochMilli(1700000000L).toString))
+    assertEquals(field(json, "a"), Json.fromString(Instant.ofEpochMilli(1700000000000L).toString))
     assertEquals(field(json, "b"), Json.fromString("1970-01-01T00:00:00Z"))
-    assertEquals(field(json, "c"), Json.fromString(Instant.ofEpochMilli(Int.MaxValue.toLong).toString))
+    assertEquals(field(json, "c"), Json.fromString(Instant.ofEpochMilli(Int.MaxValue.toLong * 1000L).toString))
   }
 
   test("characterization: null stays null") {
