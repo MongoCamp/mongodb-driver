@@ -378,4 +378,23 @@ class BsonConverterSuite extends munit.FunSuite {
     val uuid = new org.bson.types.Binary(org.bson.BsonBinarySubType.UUID_STANDARD, new Array[Byte](16))
     assertEquals(BsonConverter.toBson(uuid).asBinary().getType, org.bson.BsonBinarySubType.UUID_STANDARD.getValue)
   }
+
+  test("BigInt in Long range stays Int64") {
+    assertEquals(BsonConverter.toBson(BigInt(Long.MaxValue)), BsonInt64(Long.MaxValue))
+    assertEquals(BsonConverter.toBson(java.math.BigInteger.valueOf(Long.MaxValue)), BsonInt64(Long.MaxValue))
+    assertEquals(BsonConverter.toBson(BigInt(Long.MinValue)), BsonInt64(Long.MinValue))
+  }
+
+  test("BigInt over Long range becomes Decimal128") {
+    val big = "18446744073709551616"
+    assertEquals(BsonConverter.toBson(BigInt(big)), BsonDecimal128(org.bson.types.Decimal128.parse(big)))
+    assertEquals(BsonConverter.toBson(new java.math.BigInteger(big)), BsonDecimal128(org.bson.types.Decimal128.parse(big)))
+    assertEquals(BsonConverter.toBson(BigInt("-" + big)), BsonDecimal128(org.bson.types.Decimal128.parse("-" + big)))
+  }
+
+  test("too large BigInt throws") {
+    val tooLarge = "1" + "0" * 34
+    intercept[IllegalArgumentException](BsonConverter.toBson(BigInt(tooLarge)))
+    intercept[IllegalArgumentException](BsonConverter.toBson(new java.math.BigInteger(tooLarge)))
+  }
 }
