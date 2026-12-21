@@ -35,7 +35,7 @@ class SearchSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support findAll") {
-    val findAllResult: List[Person] = PersonDAO.find()
+    val findAllResult: List[Person] = PersonDAO.find().resultList()
     assertEquals(findAllResult.size, PersonDAO.count().result().toInt)
     assert(findAllResult.head.name != null)
     assert(findAllResult.head.name != "")
@@ -44,8 +44,8 @@ class SearchSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support findOneById") {
-    val findAllResult: List[Person]       = PersonDAO.find()
-    val findOneByIdResult: Option[Person] = PersonDAO.findById(findAllResult.head._id)
+    val findAllResult: List[Person]       = PersonDAO.find().resultList()
+    val findOneByIdResult: Option[Person] = PersonDAO.findById(findAllResult.head._id).resultOption()
     assert(findOneByIdResult.isDefined)
     assertEquals(findOneByIdResult.get, findAllResult.head)
   }

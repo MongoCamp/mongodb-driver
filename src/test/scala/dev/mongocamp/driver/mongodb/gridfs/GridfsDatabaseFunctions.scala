@@ -10,7 +10,7 @@ import org.mongodb.scala.result.UpdateResult
 
 trait GridfsDatabaseFunctions extends MongoImplicits {
 
-  def createIndexOnImages(key: String): String = ImageFilesDAO.createMetadataIndex(key)
+  def createIndexOnImages(key: String): String = ImageFilesDAO.createMetadataIndex(key).result()
 
   def dropIndexOnImages(key: String): Unit = ImageFilesDAO.dropIndexForName(key)
 
@@ -22,7 +22,7 @@ trait GridfsDatabaseFunctions extends MongoImplicits {
 
   def insertImage(path: String, metadata: AnyRef): ObjectId = {
     val file = File(path)
-    ImageFilesDAO.insertOne(file.name, file.newInputStream, metadata)
+    ImageFilesDAO.insertOne(file.name, file.newInputStream, metadata).result()
   }
 
   def downloadImage(id: ObjectId, path: String): Long = {
@@ -35,11 +35,11 @@ trait GridfsDatabaseFunctions extends MongoImplicits {
     size
   }
 
-  def findImage(id: ObjectId): GridFSFile = ImageFilesDAO.findById(id)
+  def findImage(id: ObjectId): GridFSFile = ImageFilesDAO.findById(id).result()
 
-  def findImage(key: String, value: String): GridFSFile = ImageFilesDAO.find(key, value)
+  def findImage(key: String, value: String): GridFSFile = ImageFilesDAO.find(key, value).result()
 
-  def findImages(key: String, value: String): List[GridFSFile] = ImageFilesDAO.findByMetadataValue(key, value)
+  def findImages(key: String, value: String): List[GridFSFile] = ImageFilesDAO.findByMetadataValue(key, value).resultList()
 
   def updateMetadata(oid: ObjectId, value: Any): UpdateResult = ImageFilesDAO.updateMetadata(oid, value).result()
 
