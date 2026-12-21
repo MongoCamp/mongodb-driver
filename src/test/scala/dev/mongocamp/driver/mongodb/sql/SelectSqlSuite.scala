@@ -373,6 +373,12 @@ class SelectSqlSuite extends BasePersonSuite {
 
   private def rows(sql: String) = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList()
 
+  // a dotted alias is a pre-existing limitation (it matches no rows): the perf change keeps the result of the code before it
+  test("a quoted alias with a dot returns the same (empty) result as before the alias shortcut") {
+    val dotted = MongoSqlQueryHolder("select \"a.b\".name, \"a.b\".age from people \"a.b\" where \"a.b\".age > 30 order by \"a.b\".id").run(TestDatabase.provider).resultList()
+    assertEquals(dotted.size, 0)
+  }
+
   test("p.* in a join returns only the fields of p") {
     withOrders {
       val doc = rows("select p.* from people p join t11_orders o on p.id = o.pid where p.id = 1").head
