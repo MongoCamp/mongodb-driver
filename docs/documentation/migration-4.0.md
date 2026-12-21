@@ -67,6 +67,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `BsonConverter.fromBson` and `BsonJson.toJson` convert a `BsonTimestamp` to the correct `Date` (seconds * 1000). 3.3.7 read the seconds as milliseconds, so a timestamp ended up in January 1970. Code that compensated for the old value has to be adjusted.
 
+* **Breaking:** the reflection fallback of `BsonConverter.toBson` also stores the fields of superclasses (3.3.7 stored only the fields declared in the class itself); a subclass field wins over a superclass field of the same name. A cyclic reference now throws `IllegalArgumentException` instead of a `StackOverflowError` (a field that points to the object itself was silently skipped before and is now a cycle). A class whose fields are not accessible by reflection (e.g. a JDK class without a converter) throws `IllegalArgumentException` instead of `InaccessibleObjectException`.
+
 ### Decoding
 
 * Decoding errors of `JsonConverter` are logged with the message of the circe error instead of `LeftProjection(...)`. `readJsonMap` logs a parse failure and `readJsonMapFromFile` a missing resource at warn level; the returned empty map is unchanged.
