@@ -213,8 +213,18 @@ private[sql] trait SelectPlanner {
                 if (Option(sI.getAlias).isEmpty) updatePaths.put(path, path) else updatePaths.put(label, path)
                 if (label.equalsIgnoreCase("_id") && path != "_id") aliasesId = true
               case _         =>
-                expressionLabels += label
-                if (label.equalsIgnoreCase("_id")) aliasesId = true
+                if (text == "*" || text.endsWith(".*")) {
+                  // a later item wins in the merged row: the label of an earlier aliased column now holds the field of the star
+                  updatePaths.filter(entry => entry._1 != entry._2).keys.toList.foreach {
+                    earlier =>
+                      updatePaths.remove(earlier)
+                      expressionLabels += earlier
+                  }
+                }
+                else {
+                  expressionLabels += label
+                  if (label.equalsIgnoreCase("_id")) aliasesId = true
+                }
             }
           }
         )
