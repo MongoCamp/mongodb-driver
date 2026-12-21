@@ -398,9 +398,12 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     val scalar = resultSet(new org.bson.BsonString("unknown"))
     assert(intercept[SQLException](scalar.updateString("address.city", "Graz")).getMessage.contains("is not a document"))
     assertEquals(scalar.getDocument("address").asString().getValue, "unknown")
+    // the rejected update left the row unchanged: the label does not read the rejected value
+    assertNotEquals(scala.util.Try(scalar.getString("address.city")).toOption, Some("Graz"))
     val array = resultSet(new org.bson.BsonArray(java.util.List.of(new org.bson.BsonInt32(1), new org.bson.BsonInt32(2))))
     assert(intercept[SQLException](array.updateString("address.city", "Graz")).getMessage.contains("is not a document"))
     assert(array.getDocument("address").isArray)
+    assertNotEquals(scala.util.Try(array.getString("address.city")).toOption, Some("Graz"))
   }
 
   test("updateString() should update the value") {
