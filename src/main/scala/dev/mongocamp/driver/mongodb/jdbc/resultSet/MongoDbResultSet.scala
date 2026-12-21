@@ -884,6 +884,7 @@ class MongoDbResultSet private[jdbc] (
     case head :: tail =>
       val child = document.get(head) match {
         case Some(existing) if existing.isDocument => Document(existing.asDocument())
+        case Some(existing) if !existing.isNull    => throw new SQLException(s"Cannot set '${path.mkString(".")}': '$head' is not a document but ${existing.getBsonType}")
         case _                                     => Document()
       }
       document.updated(head, setNested(child, tail, value).toBsonDocument)
