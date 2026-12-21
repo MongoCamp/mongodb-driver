@@ -30,8 +30,8 @@ package object mongodb extends ObservableIncludes with DocumentIncludes with Cir
 
     def getStringValue(key: String): String = {
       getValue(key) match {
+        case null   => ""
         case n: Any => n.toString
-        case _      => ""
       }
     }
 
