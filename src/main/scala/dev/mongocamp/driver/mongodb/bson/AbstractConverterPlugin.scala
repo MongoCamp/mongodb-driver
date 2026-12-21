@@ -33,21 +33,29 @@ abstract class AbstractConverterPlugin {
       customClassCache.get(v.getClass).booleanValue()
     }
 
+  // the objects on the current conversion path (by identity), used to detect cyclic references
+  private val conversionPath = new ThreadLocal[java.util.Set[AnyRef]] {
+    override def initialValue(): java.util.Set[AnyRef] = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[AnyRef, java.lang.Boolean]())
+  }
+
   def objectToBson(value: AnyRef): BsonValue = {
-    val document = new BsonDocument()
-    ClassUtil.members(value).foreach {
-      case (k, v) =>
-        // MODULE$ is no longer reflected, the self reference check stays for fields that point to the object itself
-        if (v == null || !(v.asInstanceOf[AnyRef] eq value)) {
-          document.put(k, BsonConverter.toBson(v))
-        }
+    val path = conversionPath.get()
+    if (!path.add(value)) {
+      throw new IllegalArgumentException(s"Cyclic reference detected while converting ${value.getClass.getName} to BSON")
     }
-    if (document.isEmpty && value.isInstanceOf[Product]) {
-      org.mongodb.scala.bson.BsonString(value.asInstanceOf[Product].productPrefix)
+    try {
+      val document = new BsonDocument()
+      ClassUtil.members(value).foreach {
+        case (k, v) => document.put(k, BsonConverter.toBson(v))
+      }
+      if (document.isEmpty && value.isInstanceOf[Product]) {
+        org.mongodb.scala.bson.BsonString(value.asInstanceOf[Product].productPrefix)
+      }
+      else {
+        document
+      }
     }
-    else {
-      document
-    }
+    finally path.remove(value)
   }
 
   def toBson(value: Any): BsonValue =
