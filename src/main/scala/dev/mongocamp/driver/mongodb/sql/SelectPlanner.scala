@@ -199,7 +199,7 @@ private[sql] trait SelectPlanner {
         )
         def sourcePathOf(c: Column): String = {
           val full = unquoteParts(c.toString)
-          fromQualifier.map(_ + ".").filter(full.startsWith).map(full.substring(_)).getOrElse(full)
+          fromQualifier.map(_ + ".").filter(prefix => full.startsWith(prefix)).map(prefix => full.substring(prefix.length)).getOrElse(full)
         }
         var aliasesId = false
         selectItems.foreach(
