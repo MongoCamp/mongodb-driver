@@ -23,7 +23,7 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     try {
       tempFile.appendLine(jsonLine)
       ImportUrlTestDAO.importJsonFile(tempFile.toJava.toURI.toURL).result()
-      val count: Long = ImportUrlTestDAO.count()
+      val count: Long = ImportUrlTestDAO.count().result()
       assertEquals(count, 1L)
     }
     finally tempFile.delete(swallowIOExceptions = true)
@@ -34,7 +34,7 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     try {
       tempFile.appendLine(jsonLine)
       ImportUrlTestDAO.importJsonFile(tempFile.toJava.toURI).result()
-      val count: Long = ImportUrlTestDAO.count()
+      val count: Long = ImportUrlTestDAO.count().result()
       assertEquals(count, 1L)
     }
     finally tempFile.delete(swallowIOExceptions = true)
@@ -53,7 +53,7 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
 
       val jarUrl = java.net.URI.create(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json").toURL
       ImportUrlTestDAO.importJsonFile(jarUrl).result()
-      val count: Long = ImportUrlTestDAO.count()
+      val count: Long = ImportUrlTestDAO.count().result()
       assertEquals(count, 1L)
     }
     finally jarFile.delete(swallowIOExceptions = true)
