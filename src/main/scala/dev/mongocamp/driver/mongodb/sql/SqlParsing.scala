@@ -124,7 +124,7 @@ private[sql] object SqlParsing {
     }
     try {
       val jSqlParser = new CCJSqlParser(new StringProvider(sql))
-      val statements = jSqlParser.Statements().getStatements.asScala
+      val statements = jSqlParser.Statements().asScala
       if (statements.size != 1) {
         throw new IllegalArgumentException("only one statement is supported")
       }
