@@ -86,6 +86,8 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   import WhereConverter._
   import SqlNames._
   private[sql] val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
+  // the WHERE stages (top level), which refreshRow drops: the row is selected by its _id
+  private[sql] val whereStages: ArrayBuffer[Document]            = ArrayBuffer()
   private[sql] var sqlTable: Table                                = null
   private[sql] var alias: Option[String]                          = None
   private[sql] var sqlCommandType: SQLCommandType                 = null
@@ -254,7 +256,7 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
 
       case SQLCommandType.Select =>
         // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
-        val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows)
+        val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows, options.rowId)
         val aggregated = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
         options.batchSize.fold(aggregated) {
           size =>
@@ -395,8 +397,16 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   private[mongodb] def getAggregatePipeline(excludeUnselectedId: Boolean): List[Document] = buildPipeline(excludeUnselectedId, 0)
 
   // the stages of the query, a further $limit for maxRows and, for a SELECT that does not select _id, the removal of _id as last stage
-  private[sql] def buildPipeline(excludeUnselectedId: Boolean, maxRows: Int): List[Document] = {
-    val limited = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
+  private[sql] def buildPipeline(excludeUnselectedId: Boolean, maxRows: Int, rowId: Option[org.bson.BsonValue] = None): List[Document] = {
+    // one row by its _id: the stages that pick rows by position (OFFSET, LIMIT) would drop it, the order does not matter
+    // the WHERE is dropped as well: the row is read as stored (JDBC refreshRow: the latest value in the database), also after updateRow changed a column of the WHERE
+    val stages  = rowId.fold(aggregatePipeline.toList)(
+      id =>
+        Document("$match" -> Document("_id" -> id)) :: aggregatePipeline.toList.filterNot(
+          stage => stage.keys.exists(Set("$skip", "$limit", "$sort").contains) || whereStages.exists(_ eq stage)
+        )
+    )
+    val limited = if (maxRows > 0) stages :+ Document("$limit" -> maxRows) else stages
     if (excludeUnselectedId && sqlCommandType == SQLCommandType.Select && !selectsField("_id")) limited :+ Document("$project" -> Document("_id" -> 0))
     else limited
   }
@@ -479,5 +489,5 @@ object MongoSqlQueryHolder {
 
 }
 
-/** Options of the JDBC read path: remove an unselected `_id` and the batch size of the cursor. */
-private[mongodb] case class RunOptions(excludeUnselectedId: Boolean = false, batchSize: Option[Int] = None)
+/** Options of the JDBC read path: remove an unselected `_id`, the batch size of the cursor and `rowId`: the query runs for the one row with this `_id` (refreshRow). */
+private[mongodb] case class RunOptions(excludeUnselectedId: Boolean = false, batchSize: Option[Int] = None, rowId: Option[org.bson.BsonValue] = None)

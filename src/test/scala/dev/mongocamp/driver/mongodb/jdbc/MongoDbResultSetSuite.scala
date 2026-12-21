@@ -432,7 +432,10 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getString("name"), "updated_name")
     resultSet.refreshRow()
     val document = connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("people").find("id", resultSet.getLong("id")).result()
-    assertEquals(document, resultSet.asInstanceOf[MongoDbResultSet].getDocument)
+    // getDocument is the row as selected (the refreshed values of the selected columns), not the whole stored document
+    val selected = resultSet.asInstanceOf[MongoDbResultSet].getDocument
+    assertEquals(selected.keys.toSet, Set("_id", "id", "name", "age"))
+    selected.keys.foreach(k => assertEquals(selected(k), document(k), k))
   }
 
   test("deleteRow() should delete the current row") {
@@ -1418,6 +1421,301 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       val resultSet = selectUpdatable()
       intercept[SQLException](resultSet.updateBlob("does_not_exist", stream))
       assertEquals(stream.available(), 3)
+    }
+  }
+
+  private val refreshCollection = "jdbc_rs_refresh"
+
+  private def withRefreshDocs(test: => Unit): Unit = {
+    updateDao(refreshCollection).deleteMany(Document()).result()
+    updateDao(refreshCollection).insertOne(Document("_id" -> 1, "name" -> "a", "a" -> Document("b" -> "old", "c" -> 1))).result()
+    try test
+    finally updateDao(refreshCollection).deleteMany(Document()).result()
+  }
+
+  test("refreshRow keeps an aliased label: the alias reads the refreshed value") {
+    withRefreshDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name as n from $refreshCollection where _id = 1")
+      assert(resultSet.next())
+      assertEquals(resultSet.getString("n"), "a")
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("name", "refreshed")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("n"), "refreshed")
+      assertEquals(resultSet.getString(2), "refreshed")
+      // the labels of the row stay the selected ones
+      assertEquals((1 to 2).map(resultSet.getMetaData.getColumnLabel).toList, List("_id", "n"))
+    }
+  }
+
+  test("refreshRow keeps a nested path label, with and without an alias") {
+    withRefreshDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, a.b, a.c as c from $refreshCollection where _id = 1")
+      assert(resultSet.next())
+      assertEquals(resultSet.getString("a.b"), "old")
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.combine(Updates.set("a.b", "new"), Updates.set("a.c", 2))).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("a.b"), "new")
+      assertEquals(resultSet.getInt("c"), 2)
+      assert(!resultSet.wasNull())
+    }
+  }
+
+  test("refreshRow drops the pending update of the row, a later updateRow writes the aliased column of the refreshed row") {
+    withRefreshDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name as n from $refreshCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("n", "pending")
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("name", "refreshed")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("n"), "refreshed")
+      resultSet.updateString("n", "written")
+      resultSet.updateRow()
+      assertEquals(updateDao(refreshCollection).find("_id", 1).result()("name").asString().getValue, "written")
+    }
+  }
+
+  test("an explicit CONCUR_READ_ONLY statement yields a read-only result set whose update methods throw SQLException") {
+    withUpdateDocs {
+      val sql = s"select _id, name from $updateCollection where _id = 1"
+      val resultSets = List(
+        connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).executeQuery(sql),
+        connection.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).executeQuery(),
+        connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY, ResultSet.CLOSE_CURSORS_AT_COMMIT).executeQuery(sql)
+      )
+      resultSets.foreach {
+        resultSet =>
+          assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+          assert(resultSet.next())
+          intercept[SQLException](resultSet.updateString("name", "b"))
+          intercept[SQLException](resultSet.updateRow())
+          intercept[SQLException](resultSet.deleteRow())
+          intercept[SQLException](resultSet.insertRow())
+      }
+      assertEquals(updateDao().find("_id", 1).result()("name").asString().getValue, "a")
+      assertEquals(updateDao().count().result(), 2L)
+    }
+  }
+
+  test("the default statement keeps its updatable result sets, CONCUR_UPDATABLE is subject to the query shape") {
+    withUpdateDocs {
+      val sql = s"select _id, name from $updateCollection where _id = 1"
+      assertEquals(connection.createStatement().executeQuery(sql).getConcurrency, ResultSet.CONCUR_UPDATABLE)
+      assertEquals(connection.prepareStatement(sql).executeQuery().getConcurrency, ResultSet.CONCUR_UPDATABLE)
+      assertEquals(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE).executeQuery(sql).getConcurrency, ResultSet.CONCUR_UPDATABLE)
+      val grouped = connection
+        .createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE)
+        .executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      assertEquals(grouped.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      // the statements keep reporting what they were created with
+      assertEquals(connection.createStatement().getResultSetConcurrency, ResultSet.CONCUR_READ_ONLY)
+    }
+  }
+
+  test("the metadata type of a column comes from the first row with a non-null value among the held rows") {
+    val rows = Vector(
+      Document("id" -> 1, "total" -> org.mongodb.scala.bson.BsonNull(), "note" -> org.mongodb.scala.bson.BsonNull()),
+      Document("id" -> 2),
+      Document("id" -> 3, "total" -> 10L, "note" -> "n")
+    )
+    val resultSet = new MongoDbResultSet(null, new dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource(rows), 0, List("id", "total", "note"))
+    val metaData  = resultSet.getMetaData
+    assertEquals((1 to 3).map(metaData.getColumnLabel).toList, List("id", "total", "note"))
+    assertEquals(metaData.getColumnType(1), Types.INTEGER)
+    assertEquals(metaData.getColumnType(2), Types.BIGINT)
+    assertEquals(metaData.getColumnType(3), Types.VARCHAR)
+    // a column without any value stays NULL
+    val onlyNull = new MongoDbResultSet(null, new dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource(Vector(rows.head)), 0, List("id", "total"))
+    assertEquals(onlyNull.getMetaData.getColumnType(2), Types.NULL)
+  }
+
+  test("refreshRow re-runs the query: computed columns, missing fields and unselected sub-fields") {
+    withRefreshDocs {
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("age", 10)).result()
+      val resultSet = connection
+        .createStatement()
+        .executeQuery(s"select _id, age + 1 as next, upper(name) as name, a.b as ab, extra from $refreshCollection where _id = 1")
+      assert(resultSet.next())
+      assertEquals(resultSet.getInt("next"), 11)
+      assertEquals(resultSet.getString("name"), "A")
+      assertEquals(resultSet.getString("ab"), "old")
+      assertEquals(resultSet.getString("extra"), null)
+      updateDao(refreshCollection)
+        .updateOne(Map("_id" -> 1), Updates.combine(Updates.set("age", 20), Updates.set("name", "z"), Updates.set("a.b", "new"), Updates.set("extra", "now")))
+        .result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getInt("next"), 21)
+      assertEquals(resultSet.getString("name"), "Z")
+      assertEquals(resultSet.getString("ab"), "new")
+      assertEquals(resultSet.getString("extra"), "now")
+    }
+  }
+
+  test("refreshRow of an unaliased nested path holds only the selected sub-field") {
+    withRefreshDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, a.b from $refreshCollection where _id = 1")
+      assert(resultSet.next())
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("a.b", "new")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("a.b"), "new")
+      val a = resultSet.asInstanceOf[MongoDbResultSet].getDocument("a").asDocument()
+      assertEquals(a.keySet().size(), 1)
+      assertEquals(a.getString("b").getValue, "new")
+    }
+  }
+
+  test("setQueryTimeout after the query does not change the timeouts of refreshRow") {
+    withRefreshDocs {
+      val statement = connection.createStatement()
+      val resultSet = statement.executeQuery(s"select _id, name from $refreshCollection where _id = 1")
+      assert(resultSet.next())
+      statement.setQueryTimeout(1)
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("name", "z")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("name"), "z")
+    }
+  }
+
+  test("the warning of an explicit CONCUR_UPDATABLE has SQLState 01000, is cleared by the next execution and by a batch, and a failed execution sets none") {
+    withUpdateDocs {
+      val statement = connection.prepareStatement(s"select name, count(*) as cnt from $updateCollection group by name", ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE)
+      statement.executeQuery()
+      assert(statement.getWarnings != null)
+      assertEquals(statement.getWarnings.getSQLState, "01000")
+      statement.executeQuery()
+      assert(statement.getWarnings.getNextWarning == null)
+      val plain = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE)
+      plain.executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      assert(plain.getWarnings != null)
+      plain.executeQuery(s"select _id, name from $updateCollection")
+      assertEquals(plain.getWarnings, null)
+      plain.executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      assert(plain.getWarnings != null)
+      plain.addBatch(s"update $updateCollection set age = 1 where _id = 1")
+      plain.executeBatch()
+      assertEquals(plain.getWarnings, null)
+      plain.executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      intercept[SQLException](plain.executeQuery("select from from"))
+      assertEquals(plain.getWarnings, null)
+    }
+  }
+
+  test("an explicit CONCUR_READ_ONLY with prepareCall of 3 arguments") {
+    withUpdateDocs {
+      val resultSet = connection.prepareCall(s"select _id, name from $updateCollection where _id = 1", ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).executeQuery()
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateString("name", "b"))
+    }
+  }
+
+  test("refreshRow of a deleted row throws SQLException, a row that no longer matches the WHERE reads the stored value") {
+    withRefreshDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $refreshCollection where name = 'a'")
+      assert(resultSet.next())
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("name", "other")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("name"), "other")
+      val deleted = connection.createStatement().executeQuery(s"select _id, name from $refreshCollection")
+      assert(deleted.next())
+      updateDao(refreshCollection).deleteMany(Document()).result()
+      val e = intercept[SQLException](deleted.refreshRow())
+      assert(e.getMessage.contains("the row was deleted"), e.getMessage)
+    }
+  }
+
+  test("updateRow of a column of the WHERE, then refreshRow reads the stored value") {
+    withRefreshDocs {
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("status", "open")).result()
+      val resultSet = connection.createStatement().executeQuery(s"select _id, status from $refreshCollection where status = 'open'")
+      assert(resultSet.next())
+      resultSet.updateString("status", "closed")
+      resultSet.updateRow()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("status"), "closed")
+    }
+  }
+
+  test("refreshRow of a single table with a dotted alias keeps the label of an aliased column") {
+    withRefreshDocs {
+      val resultSet = connection.createStatement().executeQuery(s"""select _id, "a.b".name as n from $refreshCollection "a.b"""")
+      assert(resultSet.next())
+      assertEquals(resultSet.getString("n"), "a")
+      updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("name", "refreshed")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("n"), "refreshed")
+    }
+  }
+
+  test("refreshRow of a query with OFFSET and LIMIT still finds the row") {
+    withRefreshDocs {
+      updateDao(refreshCollection).insertOne(Document("_id" -> 2, "name" -> "b")).result()
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $refreshCollection order by _id limit 1 offset 1")
+      assert(resultSet.next())
+      assertEquals(resultSet.getInt("_id"), 2)
+      updateDao(refreshCollection).updateOne(Map("_id" -> 2), Updates.set("name", "bb")).result()
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("name"), "bb")
+    }
+  }
+
+  test("refreshRow drops a pending update: updateRow afterwards writes nothing") {
+    withRefreshDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $refreshCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("name", "pending")
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("name"), "a")
+      resultSet.updateRow()
+      assertEquals(updateDao(refreshCollection).find("_id", 1).result()("name").asString().getValue, "a")
+    }
+  }
+
+  test("an explicit CONCUR_READ_ONLY: prepareStatement and prepareCall with 4 arguments, execute and getResultSet, refreshRow throws") {
+    withUpdateDocs {
+      val sql     = s"select _id, name from $updateCollection where _id = 1"
+      val type1   = ResultSet.TYPE_FORWARD_ONLY
+      val ro      = ResultSet.CONCUR_READ_ONLY
+      val holdable = ResultSet.CLOSE_CURSORS_AT_COMMIT
+      val fromPrepare = connection.prepareStatement(sql, type1, ro, holdable).executeQuery()
+      val fromCall    = connection.prepareCall(sql, type1, ro, holdable).executeQuery()
+      val statement   = connection.createStatement(type1, ro)
+      assert(statement.execute(sql))
+      val fromExecute = statement.getResultSet
+      List(fromPrepare, fromCall, fromExecute).foreach {
+        resultSet =>
+          assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+          assert(resultSet.next())
+          val e = intercept[SQLException](resultSet.updateString("name", "b"))
+          assert(e.getMessage.contains("CONCUR_READ_ONLY"), e.getMessage)
+          intercept[SQLException](resultSet.refreshRow())
+      }
+    }
+  }
+
+  test("an explicit CONCUR_READ_ONLY also holds for a streamed result set") {
+    withUpdateDocs {
+      val statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)
+      statement.setFetchSize(1)
+      val resultSet = statement.executeQuery(s"select _id, name from $updateCollection order by _id")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateString("name", "b"))
+      resultSet.close()
+    }
+  }
+
+  test("an explicit CONCUR_UPDATABLE on a query that cannot be updated gives a SQLWarning on the statement") {
+    withUpdateDocs {
+      val statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE)
+      statement.executeQuery(s"select _id, name from $updateCollection")
+      assertEquals(statement.getWarnings, null)
+      val resultSet = statement.executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(statement.getWarnings != null)
+      assert(statement.getWarnings.getMessage.contains("CONCUR_UPDATABLE"), statement.getWarnings.getMessage)
+      statement.clearWarnings()
+      assertEquals(statement.getWarnings, null)
+      assertEquals(connection.createStatement().getWarnings, null)
     }
   }
 
