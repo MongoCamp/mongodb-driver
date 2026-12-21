@@ -28,6 +28,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Filters
 
+* `Filter.valueFilter(key, null)` now filters on `key = null`; before it matched all documents. If you relied on the match-all behaviour, pass no filter instead.
 * `fieldComparisonFilter` is built with `$expr` and an operator whitelist. Operators outside the whitelist and field names that are not plain dotted paths throw `IllegalArgumentException`. `==` and `===` map to `$eq` (strict BSON equality), `<` and `>` follow the BSON type order. Use whitelisted operators and plain field names, or build the filter yourself. The old JavaScript (`$where`) variant is available as `fieldComparisonFilterJs` (deprecated).
 
 ### Import and export
