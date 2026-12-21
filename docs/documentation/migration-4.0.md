@@ -107,7 +107,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 ### Transactions
 
 * A failed commit in `withTransaction` throws the driver exception (for example `MongoException`) instead of `IllegalStateException`. Errors of the abort are suppressed. `runTransaction` rethrows the original exception when abort rethrows the same instance.
-* `withTransaction` retries the commit when it fails with the error label `UnknownTransactionCommitResult` (`dev.mongocamp.mongodb.transaction.commitRetries`, default 3 retries). The block is not run again. When the retries are used up, the last commit error is rethrown and the transaction is not aborted. A single commit waits at most `commitMaxWait` (default 60s, before 10s).
+* `withTransaction` retries the commit when it fails with the error label `UnknownTransactionCommitResult` (`dev.mongocamp.mongodb.transaction.commitRetries`, default 3 retries). The block is not run again. When the retries are used up, the last commit error is rethrown and the transaction is not aborted. A single commit waits at most `commitMaxWait` (default 60s).
 
 ### Config and TLS
 
