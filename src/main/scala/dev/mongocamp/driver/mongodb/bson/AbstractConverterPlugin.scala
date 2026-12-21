@@ -46,7 +46,11 @@ abstract class AbstractConverterPlugin {
     try {
       val document = new BsonDocument()
       ClassUtil.members(value).foreach {
-        case (k, v) => document.put(k, BsonConverter.toBson(v))
+        case (k, v) =>
+          // a field that points directly to the object itself is skipped, longer cycles are detected via the path
+          if (v == null || !(v.asInstanceOf[AnyRef] eq value)) {
+            document.put(k, BsonConverter.toBson(v))
+          }
       }
       if (document.isEmpty && value.isInstanceOf[Product]) {
         org.mongodb.scala.bson.BsonString(value.asInstanceOf[Product].productPrefix)
