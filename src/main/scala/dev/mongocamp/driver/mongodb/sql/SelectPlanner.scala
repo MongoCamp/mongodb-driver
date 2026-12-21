@@ -250,7 +250,8 @@ private[sql] trait SelectPlanner {
         }
         sqlTable = convertFromItemToTable(plainSelect.getFromItem)
         // a single table with an alias reads the document itself: `p.age` is `age` and there is no alias stage, so a leading $match can use an index
-        val flatAlias = plainSelect.getFromItem.getAlias != null && Option(plainSelect.getJoins).forall(_.isEmpty)
+        // (an alias with a dot cannot be a field name of $replaceWith, it keeps the alias stage: a nested path)
+        val flatAlias = plainSelect.getFromItem.getAlias != null && !plainSelect.getFromItem.getAlias.getName.contains('.') && Option(plainSelect.getJoins).forall(_.isEmpty)
         alias = Option(plainSelect.getFromItem.getAlias).map(
           alias => {
             val aliasName = unquoteName(alias.getName)
