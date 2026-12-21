@@ -27,7 +27,7 @@ class NestedArraySuite extends munit.FunSuite {
 
   private val maxWait = 5.minutes
 
-  private def array(values: BsonValue*): BsonArray = new BsonArray(java.util.Arrays.asList(values: _*))
+  private def array(values: BsonValue*): BsonArray = new BsonArray(java.util.Arrays.asList(values*))
 
   private def int(i: Int): BsonValue = new BsonInt32(i)
 

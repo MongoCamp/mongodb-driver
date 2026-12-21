@@ -86,7 +86,7 @@ class MongoDatabaseMetaDataFixRound3Suite extends BaseJdbcSuite {
 
   private def createFiveFieldIndex(): Unit = {
     dao("fix3_five").insertOne(Document("zeta" -> 1)).result()
-    dao("fix3_five").createIndex(Indexes.compoundIndex(fiveFields.map(f => Indexes.ascending(f)): _*), IndexOptions().name("five_idx")).result()
+    dao("fix3_five").createIndex(Indexes.compoundIndex(fiveFields.map(f => Indexes.ascending(f))*), IndexOptions().name("five_idx")).result()
   }
 
   test("MongoIndex.fields keeps the key order of a 5-field compound index") {

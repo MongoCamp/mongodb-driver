@@ -270,6 +270,6 @@ private[sql] trait DmlConverter {
         ()
     }
     indexOptions = Some(mongoIndexOptions)
-    setElement = Some(ascending(indexToCreate.getColumns.asScala.map(c => unquoteParts(c.getColumnName)).toSeq: _*))
+    setElement = Some(ascending(indexToCreate.getColumns.asScala.map(c => unquoteParts(c.getColumnName)).toSeq*))
   }
 }

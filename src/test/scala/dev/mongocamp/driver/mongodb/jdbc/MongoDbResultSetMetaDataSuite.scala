@@ -17,7 +17,7 @@ import org.mongodb.scala.Document
 
 class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
 
-  var metaData: ResultSetMetaData = _
+  var metaData: ResultSetMetaData = null
 
   override def beforeAll(): Unit = {
     super.beforeAll()

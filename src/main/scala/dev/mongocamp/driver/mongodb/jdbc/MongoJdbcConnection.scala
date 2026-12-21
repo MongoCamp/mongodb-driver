@@ -194,12 +194,12 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     createMongoStatement(Some(sql), resultSetConcurrency)
   }
 
-  override def getTypeMap: util.Map[String, Class[_]] = {
+  override def getTypeMap: util.Map[String, Class[?]] = {
     checkClosed()
     null
   }
 
-  override def setTypeMap(map: util.Map[String, Class[_]]): Unit = {
+  override def setTypeMap(map: util.Map[String, Class[?]]): Unit = {
     checkClosed()
   }
 
@@ -443,7 +443,7 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new SQLException("not a wrapper for " + iface)
   }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = {
+  override def isWrapperFor(iface: Class[?]): Boolean = {
     checkClosed()
     iface != null && iface.isInstance(this)
   }

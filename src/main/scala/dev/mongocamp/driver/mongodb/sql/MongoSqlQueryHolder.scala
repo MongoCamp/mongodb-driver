@@ -86,9 +86,9 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   import WhereConverter._
   import SqlNames._
   private[sql] val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
-  private[sql] var sqlTable: Table                                = _
+  private[sql] var sqlTable: Table                                = null
   private[sql] var alias: Option[String]                          = None
-  private[sql] var sqlCommandType: SQLCommandType                 = _
+  private[sql] var sqlCommandType: SQLCommandType                 = null
   private[sql] var updateOrDeleteFilter: Option[Map[String, Any]] = None
   private[sql] var setElement: Option[Bson]                       = None
   private[sql] var updatePipeline: Option[List[Document]]         = None

@@ -303,7 +303,7 @@ class BsonConverterSuite extends munit.FunSuite {
   test("converterPlugin takes precedence over the Throwable conversion") {
     val previous = BsonConverter.converterPlugin
     BsonConverter.converterPlugin = new AbstractConverterPlugin {
-      override def customClassList: List[Class[_]] = List(classOf[IllegalStateException])
+      override def customClassList: List[Class[?]] = List(classOf[IllegalStateException])
       override def toBson(value: Any): BsonValue   = BsonString("from-plugin")
     }
     try assertEquals(BsonConverter.toBson(new IllegalStateException("x")), BsonString("from-plugin"))
@@ -473,10 +473,10 @@ private object BsonConverterSuite {
   }
 
   class CycA {
-    var b: CycB = _
+    var b: CycB = null
   }
 
   class CycB {
-    var a: CycA = _
+    var a: CycA = null
   }
 }

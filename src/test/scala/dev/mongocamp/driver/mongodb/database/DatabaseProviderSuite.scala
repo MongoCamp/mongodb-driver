@@ -239,7 +239,7 @@ class DatabaseProviderSuite extends BasePersonSuite {
       out.close()
       // resolve classes through the test classloader: under sbt's layered classloaders the default loader does not see the driver jars
       val in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray)) {
-        override protected def resolveClass(desc: java.io.ObjectStreamClass): Class[_] =
+        override protected def resolveClass(desc: java.io.ObjectStreamClass): Class[?] =
           try Class.forName(desc.getName, false, classOf[DatabaseProvider].getClassLoader)
           catch { case _: ClassNotFoundException => super.resolveClass(desc) }
       }

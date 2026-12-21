@@ -130,7 +130,7 @@ trait CirceConverter {
         Json.arr(
           seq.map(
             e => recurse(e, depth, path)
-          ): _*
+          )*
         )
       case set: Set[_] =>
         Json.arr(
@@ -138,7 +138,7 @@ trait CirceConverter {
             .map(
               e => recurse(e, depth, path)
             )
-            .toList: _*
+            .toList*
         )
       case r: Document                                          => BsonJson.toJson(r.toBsonDocument)
       // raw BSON values: BsonDocument and BsonArray are Java Map/List too, so they must come before the Java cases

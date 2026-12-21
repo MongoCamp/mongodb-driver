@@ -47,7 +47,7 @@ class MongoIndexOrderSuite extends FunSuite {
   test("MongoIndex keys and fields keep the key order of an 8-field index, from indexList() and from convertIndexDocumentsToMongoIndexList") {
     withCollection("fix4_idx_order") {
       dao("fix4_idx_order").insertOne(Document("kilo" -> 1)).result()
-      dao("fix4_idx_order").createIndex(Indexes.compoundIndex(eightFields.map(f => Indexes.ascending(f)): _*), IndexOptions().name("eight_idx")).result()
+      dao("fix4_idx_order").createIndex(Indexes.compoundIndex(eightFields.map(f => Indexes.ascending(f))*), IndexOptions().name("eight_idx")).result()
       val serverOrder = keyOrder(rawIndex("fix4_idx_order", "eight_idx").getDocument("key"))
       assertEquals(serverOrder, eightFields, "the server keeps the creation order")
 
@@ -68,7 +68,7 @@ class MongoIndexOrderSuite extends FunSuite {
   test("MongoIndex weights and fields keep the server's weights order of a 6-field text index, from both read paths") {
     withCollection("fix4_text_order") {
       dao("fix4_text_order").insertOne(Document("tango" -> "x")).result()
-      dao("fix4_text_order").createIndex(Indexes.compoundIndex(sixTextFields.map(f => Indexes.text(f)): _*), IndexOptions().name("six_text")).result()
+      dao("fix4_text_order").createIndex(Indexes.compoundIndex(sixTextFields.map(f => Indexes.text(f))*), IndexOptions().name("six_text")).result()
       val serverWeights = keyOrder(rawIndex("fix4_text_order", "six_text").getDocument("weights"))
       assertEquals(serverWeights.toSet, sixTextFields.toSet)
 

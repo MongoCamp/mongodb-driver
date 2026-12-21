@@ -22,8 +22,8 @@ class BlockingObservableIteratorSuite extends FunSuite {
   private class Recording extends Observable[Int] {
     val requested    = new java.util.concurrent.atomic.AtomicLong(0)
     val unsubscribed = new java.util.concurrent.atomic.AtomicBoolean(false)
-    @volatile var observer: Observer[_ >: Int] = _
-    override def subscribe(o: Observer[_ >: Int]): Unit = {
+    @volatile var observer: Observer[? >: Int] = null
+    override def subscribe(o: Observer[? >: Int]): Unit = {
       observer = o
       o.onSubscribe(new Subscription {
         override def request(n: Long): Unit  = requested.addAndGet(n)
@@ -54,9 +54,9 @@ class BlockingObservableIteratorSuite extends FunSuite {
 
   test("a subscription arriving after close is cancelled") {
     val late = new java.util.concurrent.atomic.AtomicBoolean(false)
-    var obs: Observer[_ >: Int] = null
+    var obs: Observer[? >: Int] = null
     val source = new Observable[Int] {
-      override def subscribe(o: Observer[_ >: Int]): Unit = obs = o
+      override def subscribe(o: Observer[? >: Int]): Unit = obs = o
     }
     val it = new BlockingObservableIterator[Int](source, 10, 10.seconds)
     it.close()
@@ -70,7 +70,7 @@ class BlockingObservableIteratorSuite extends FunSuite {
 
   test("onError is rethrown from hasNext") {
     val failing = new Observable[Int] {
-      override def subscribe(observer: Observer[_ >: Int]): Unit =
+      override def subscribe(observer: Observer[? >: Int]): Unit =
         observer.onSubscribe(new Subscription {
           override def request(n: Long): Unit = observer.onError(new IllegalStateException("boom"))
           override def unsubscribe(): Unit    = ()
@@ -84,7 +84,7 @@ class BlockingObservableIteratorSuite extends FunSuite {
 
   test("no element within maxWait throws TimeoutException") {
     val silent = new Observable[Int] {
-      override def subscribe(observer: Observer[_ >: Int]): Unit =
+      override def subscribe(observer: Observer[? >: Int]): Unit =
         observer.onSubscribe(new Subscription {
           override def request(n: Long): Unit  = ()
           override def unsubscribe(): Unit     = ()

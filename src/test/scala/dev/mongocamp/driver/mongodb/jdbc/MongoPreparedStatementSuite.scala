@@ -26,7 +26,7 @@ import java.util.UUID
 import scala.jdk.CollectionConverters._
 
 class MongoPreparedStatementSuite extends BaseJdbcSuite {
-  var preparedStatement: MongoPreparedStatement = _
+  var preparedStatement: MongoPreparedStatement = null
 
   test("an unsupported sql command is reported as SQLFeatureNotSupportedException") {
     val cause     = new SqlCommandNotSupportedException("not supported function")
