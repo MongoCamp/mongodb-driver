@@ -881,8 +881,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     _fetchSize
   }
 
+  // the concurrency requested by createStatement/prepareStatement; whether a result set is updatable is decided by the query shape (MongoDbResultSet.getConcurrency)
+  @volatile private[jdbc] var requestedConcurrency: Int = ResultSet.CONCUR_READ_ONLY
+
   override def getResultSetConcurrency: Int = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    requestedConcurrency
   }
 
   override def getResultSetType: Int = {

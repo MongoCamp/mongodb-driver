@@ -292,9 +292,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsCorrelatedSubqueries(): Boolean = false
 
-  override def supportsUnion(): Boolean = true
+  override def supportsUnion(): Boolean = false
 
-  override def supportsUnionAll(): Boolean = true
+  override def supportsUnionAll(): Boolean = false
 
   override def supportsOpenCursorsAcrossCommit(): Boolean = false
 
@@ -451,7 +451,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                   case "string"   => Types.LONGVARCHAR
                   case "null"     => Types.VARCHAR
                   case "objectId" => Types.VARCHAR
-                  case "date"     => Types.DATE
+                  case "date"     => Types.TIMESTAMP
                   case "int" =>
                     decimalDigits = Some(0)
                     Types.INTEGER
@@ -689,9 +689,10 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     `type` == ResultSet.TYPE_FORWARD_ONLY
   }
 
-  override def supportsResultSetConcurrency(`type`: Int, concurrency: Int): Boolean = false
+  override def supportsResultSetConcurrency(`type`: Int, concurrency: Int): Boolean =
+    `type` == ResultSet.TYPE_FORWARD_ONLY && (concurrency == ResultSet.CONCUR_READ_ONLY || concurrency == ResultSet.CONCUR_UPDATABLE)
 
-  override def ownUpdatesAreVisible(`type`: Int): Boolean = false
+  override def ownUpdatesAreVisible(`type`: Int): Boolean = `type` == ResultSet.TYPE_FORWARD_ONLY
 
   override def ownDeletesAreVisible(`type`: Int): Boolean = false
 
