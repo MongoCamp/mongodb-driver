@@ -26,7 +26,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("john.doe@example.com", """{"email": {"$eq": "john.doe@example.com"}}""", "email")
     assertQuery("email:john+tag@example.com", """{"email": {"$eq": "john+tag@example.com"}}""")
     assertQuery("email:john\\+tag@example.com", """{"email": {"$eq": "john+tag@example.com"}}""")
-    assertQuery("-email:john.doe@example.com", """{"$and": [{"email": {"$ne": "john.doe@example.com"}}]}""")
+    assertQuery("-email:john.doe@example.com", """{"email": {"$ne": "john.doe@example.com"}}""")
     assertQuery("email:'john.doe@example.com'", """{"email": {"$eq": "john.doe@example.com"}}""")
     assertQuery("email:o'brien@example.com", """{"email": {"$eq": "o'brien@example.com"}}""")
   }
@@ -40,7 +40,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("email:*@example.com", """{"email": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}""")
     assertQuery("email:*john+tag@example.com", """{"email": {"$regex": "^(.*?)john\\+tag@example\\.com\\z", "$options": "is"}}""")
     assertQuery("email:john?doe@*.com", """{"email": {"$regex": "^john.doe@(.*?)\\.com\\z", "$options": "is"}}""")
-    assertQuery("-email:*@example.com", """{"$and": [{"email": {"$not": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}}]}""")
+    assertQuery("-email:*@example.com", """{"email": {"$not": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}}""")
   }
 
   test("wildcard query has to match the whole value") {
@@ -67,7 +67,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("name:\"a.b c+d (e)\"", """{"name": {"$eq": "a.b c+d (e)"}}""")
     assertQuery("name:\"'Hallo Welt'\"", """{"name": {"$eq": "'Hallo Welt'"}}""")
     assertQuery("name:\"Hallo Welt\"~2", """{"name": {"$eq": "Hallo Welt"}}""")
-    assertQuery("-name:\"Hallo Welt\"", """{"$and": [{"name": {"$ne": "Hallo Welt"}}]}""")
+    assertQuery("-name:\"Hallo Welt\"", """{"name": {"$ne": "Hallo Welt"}}""")
     assertQuery("name:(\"Hallo Welt\" OR \"Hello World\")", """{"$or": [{"name": {"$eq": "Hallo Welt"}}, {"name": {"$eq": "Hello World"}}]}""")
   }
 
@@ -83,7 +83,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("name:\"Latasha *millan\"", """{"name": {"$regex": "^Latasha (.*?)millan\\z", "$options": "is"}}""")
     assertQuery("name:\"a.b *\"", """{"name": {"$regex": "^a\\.b (.*?)\\z", "$options": "is"}}""")
     assertQuery("name:\"Latasha*millan\"", """{"name": {"$regex": "^Latasha(.*?)millan\\z", "$options": "is"}}""")
-    assertQuery("-name:\"Latasha*millan\"", """{"$and": [{"name": {"$not": {"$regex": "^Latasha(.*?)millan\\z", "$options": "is"}}}]}""")
+    assertQuery("-name:\"Latasha*millan\"", """{"name": {"$not": {"$regex": "^Latasha(.*?)millan\\z", "$options": "is"}}}""")
   }
 
   test("date with time zone offset keeps the offset") {
@@ -234,7 +234,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("n:[* TO 5}", """{"n": {"$lt": 5}}""")
     assertQuery("n:[5 TO 50]", """{"n": {"$gte": 5, "$lte": 50}}""")
     assertQuery("n:{5 TO 50}", """{"n": {"$gt": 5, "$lt": 50}}""")
-    assertQuery("-n:[5 TO *]", """{"$and": [{"n": {"$not": {"$gte": 5}}}]}""")
+    assertQuery("-n:[5 TO *]", """{"n": {"$not": {"$gte": 5}}}""")
     assertQuery("d:[2018-01-01T00:00:00Z TO *]", """{"d": {"$gte": {"$date": "2018-01-01T00:00:00Z"}}}""")
     assertQuery("d:[* TO 2018-01-01T00:00:00Z]", """{"d": {"$lte": {"$date": "2018-01-01T00:00:00Z"}}}""")
     assertQuery("n:[* TO *]", """{"n": {"$exists": true}}""")
@@ -246,7 +246,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("n:<=5", """{"n": {"$lte": 5}}""")
     assertQuery("n:<5", """{"n": {"$lt": 5}}""")
     assertQuery("n:>=2.5", """{"n": {"$gte": 2.5}}""")
-    assertQuery("-n:>=5", """{"$and": [{"n": {"$not": {"$gte": 5}}}]}""")
+    assertQuery("-n:>=5", """{"n": {"$not": {"$gte": 5}}}""")
     assertQuery("n:>=5 AND n:<10", """{"$and": [{"n": {"$gte": 5}}, {"n": {"$lt": 10}}]}""")
     assertQuery("d:>=2018-01-01T00\\:00\\:00Z", """{"d": {"$gte": {"$date": "2018-01-01T00:00:00Z"}}}""")
     // quoted values are exact values
@@ -255,13 +255,13 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
 
   test("exists") {
     assertQuery("_exists_:opt", """{"opt": {"$exists": true}}""")
-    assertQuery("-_exists_:opt", """{"$and": [{"opt": {"$exists": false}}]}""")
-    assertQuery("NOT _exists_:opt", """{"$and": [{"opt": {"$exists": false}}]}""")
+    assertQuery("-_exists_:opt", """{"opt": {"$exists": false}}""")
+    assertQuery("NOT _exists_:opt", """{"opt": {"$exists": false}}""")
     assertQuery("_exists_:opt AND a:b", """{"$and": [{"opt": {"$exists": true}}, {"a": {"$eq": "b"}}]}""")
     assertQuery("n:*", """{"n": {"$exists": true}}""")
     assertQuery("_id:*", """{"_id": {"$exists": true}}""")
     assertQuery("name:*", """{"name": {"$exists": true}}""")
-    assertQuery("-n:*", """{"$and": [{"n": {"$exists": false}}]}""")
+    assertQuery("-n:*", """{"n": {"$exists": false}}""")
   }
 
   test("operator-like field in exists queries is rejected") {
