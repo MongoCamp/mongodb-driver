@@ -267,7 +267,7 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("setNetworkTimeout rejects a null executor and a negative timeout") {
     intercept[java.sql.SQLException](connection.setNetworkTimeout(null.asInstanceOf[Executor], 0))
-    intercept[java.sql.SQLException](connection.setNetworkTimeout(java.util.concurrent.Executors.newSingleThreadExecutor(), -1))
+    intercept[java.sql.SQLException](connection.setNetworkTimeout(((r: Runnable) => r.run()): Executor, -1))
   }
 
   test("unwrap should return the connection") {
