@@ -125,6 +125,13 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   override def isReadOnly: Boolean = _isReadOnly
 
+  /** Throws `SQLException` with SQLState 25006 when the connection is read-only; called before every statement that is not a read. */
+  def checkWritable(): Unit = {
+    if (_isReadOnly) {
+      throw new SQLException("connection is read-only", "25006")
+    }
+  }
+
   override def setCatalog(catalog: String): Unit = {
     checkClosed()
   }

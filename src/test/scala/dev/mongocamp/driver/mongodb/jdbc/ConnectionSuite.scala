@@ -613,4 +613,97 @@ class ConnectionSuite extends BaseJdbcSuite {
     }
     finally conn.close()
   }
+
+  private val readOnlyCollection = "jdbc_readonly_connection"
+
+  private def withReadOnlyConnection(test: Connection => Unit): Unit = {
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    val dao = c.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao(readOnlyCollection)
+    dao.deleteMany(org.mongodb.scala.bson.collection.immutable.Document()).result()
+    dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("_id" -> 1, "name" -> "a")).result()
+    try {
+      c.setReadOnly(true)
+      test(c)
+    }
+    finally {
+      dao.deleteMany(org.mongodb.scala.bson.collection.immutable.Document()).result()
+      c.close()
+    }
+  }
+
+  private def assertReadOnlyRejected(body: => Any): Unit = {
+    val e = intercept[java.sql.SQLException](body)
+    assertEquals(e.getSQLState, "25006")
+  }
+
+  test("read-only connection rejects INSERT") {
+    withReadOnlyConnection { c =>
+      assertReadOnlyRejected(c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (2, 'b')"))
+    }
+  }
+
+  test("read-only connection rejects UPDATE") {
+    withReadOnlyConnection { c =>
+      assertReadOnlyRejected(c.createStatement().executeUpdate(s"update $readOnlyCollection set name = 'z' where _id = 1"))
+    }
+  }
+
+  test("read-only connection rejects DELETE") {
+    withReadOnlyConnection { c =>
+      assertReadOnlyRejected(c.createStatement().executeUpdate(s"delete from $readOnlyCollection where _id = 1"))
+    }
+  }
+
+  test("read-only connection rejects CREATE TABLE") {
+    withReadOnlyConnection { c =>
+      assertReadOnlyRejected(c.createStatement().executeUpdate("create table jdbc_readonly_created (id int)"))
+    }
+  }
+
+  test("read-only connection rejects DROP TABLE") {
+    withReadOnlyConnection { c =>
+      assertReadOnlyRejected(c.createStatement().executeUpdate(s"drop table $readOnlyCollection"))
+    }
+  }
+
+  test("read-only connection rejects executeBatch with an INSERT") {
+    withReadOnlyConnection { c =>
+      val statement = c.prepareStatement(s"insert into $readOnlyCollection (_id, name) values (?, ?)")
+      statement.setInt(1, 5)
+      statement.setString(2, "e")
+      statement.addBatch()
+      assertReadOnlyRejected(statement.executeBatch())
+    }
+  }
+
+  test("read-only connection rejects updateRow") {
+    withReadOnlyConnection { c =>
+      val statement = c.createStatement(java.sql.ResultSet.TYPE_FORWARD_ONLY, java.sql.ResultSet.CONCUR_UPDATABLE)
+      val resultSet = statement.executeQuery(s"select _id, name from $readOnlyCollection where _id = 1")
+      assert(resultSet.next())
+      assertReadOnlyRejected {
+        resultSet.updateString("name", "b")
+        resultSet.updateRow()
+      }
+    }
+  }
+
+  test("read-only connection still runs SELECT and reports isReadOnly") {
+    withReadOnlyConnection { c =>
+      assert(c.isReadOnly)
+      assert(c.getMetaData.isReadOnly)
+      val resultSet = c.createStatement().executeQuery(s"select _id, name from $readOnlyCollection")
+      assert(resultSet.next())
+      assertEquals(resultSet.getString("name"), "a")
+    }
+  }
+
+  test("after setReadOnly(false) INSERT works again") {
+    withReadOnlyConnection { c =>
+      c.setReadOnly(false)
+      assert(!c.getMetaData.isReadOnly)
+      val count = c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (3, 'c')")
+      assertEquals(count, 1)
+    }
+  }
 }
