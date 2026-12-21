@@ -117,9 +117,9 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
 
   // the key fields in key order; a text index stores its text fields as `_fts`/`_ftsx`, its fields come from `weights` at that place
   private def indexFields(indexOptions: Map[String, Any]): List[String] = {
-    val keyFields = indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, _]].keys.toList
+    val keyFields = indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, ?]].keys.toList
     if (indexOptions.contains("textIndexVersion")) {
-      val textFields = indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, _]].keys.toList
+      val textFields = indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, ?]].keys.toList
       if (keyFields.contains("_fts"))
         keyFields.flatMap {
           case "_fts"  => textFields
@@ -144,8 +144,8 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
           },
           indexOptions.getOrElse("v", -1).asInstanceOf[Int],
           indexOptions.getOrElse("ns", "").toString,
-          indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, _]],
-          indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, _]],
+          indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, ?]],
+          indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, ?]],
           indexOptions.contains("expireAfterSeconds"),
           indexOptions.getOrElse("expireAfterSeconds", -1).toString.toLong,
           indexOptions.contains("textIndexVersion"),

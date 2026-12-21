@@ -38,7 +38,7 @@ class JsonFieldOrderSuite extends munit.FunSuite {
 
   test("a ListMap encodes in map order") {
     val keys = List("k9", "k1", "z", "a", "k5", "k3", "m", "b", "k7", "c", "y", "d")
-    val map  = ListMap(keys.map(k => k -> (k.length: Any)): _*)
+    val map  = ListMap(keys.map(k => k -> (k.length: Any))*)
     assertEquals(CirceConverter.encodeMapStringAny(map).asObject.get.keys.toList, keys)
     assertEquals(CirceConverter.encodeAnyToJson(map).asObject.get.keys.toList, keys)
   }

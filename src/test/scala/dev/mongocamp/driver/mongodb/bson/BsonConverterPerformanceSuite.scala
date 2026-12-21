@@ -40,7 +40,7 @@ class BsonConverterPerformanceSuite extends munit.FunSuite {
     val finished = new CountDownLatch(threads)
     val failures = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
     val results  = new java.util.concurrent.ConcurrentLinkedQueue[(Int, Any)]()
-    val fields   = new java.util.concurrent.ConcurrentLinkedQueue[(Class[_], Array[java.lang.reflect.Field])]()
+    val fields   = new java.util.concurrent.ConcurrentLinkedQueue[(Class[?], Array[java.lang.reflect.Field])]()
     try {
       (0 until threads).foreach {
         t =>
@@ -122,7 +122,7 @@ class BsonConverterPerformanceSuite extends munit.FunSuite {
   test("a plugin evaluates customClassList at most once per class") {
     val evaluations = new AtomicInteger(0)
     val plugin = new BaseConverterPlugin {
-      override def customClassList: List[Class[_]] = {
+      override def customClassList: List[Class[?]] = {
         evaluations.incrementAndGet()
         List(classOf[CustomA])
       }

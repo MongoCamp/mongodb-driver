@@ -128,7 +128,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
   }
 
   private def watchChanges(
-    observer: CancellableChangeObserver[_, A],
+    observer: CancellableChangeObserver[?, A],
     fullDocument: FullDocument,
     pipeline: Seq[Bson],
     resumeAfter: Option[BsonDocument]
@@ -141,7 +141,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     finalStream.subscribe(changeAdapter(observer))
   }
 
-  private[mongodb] def changeAdapter(observer: CancellableChangeObserver[_, A]): Observer[ChangeStreamDocument[Document]] =
+  private[mongodb] def changeAdapter(observer: CancellableChangeObserver[?, A]): Observer[ChangeStreamDocument[Document]] =
     new Observer[ChangeStreamDocument[Document]] {
       override def onSubscribe(s: Subscription): Unit = observer.onSubscribe(s)
       override def onError(e: Throwable): Unit        = observer.onError(e)

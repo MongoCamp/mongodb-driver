@@ -15,8 +15,8 @@ import org.mongodb.scala.bson.BsonTimestamp
 import org.mongodb.scala.Document
 
 class MongoDbResultSetMetaData extends ResultSetMetaData {
-  private var document: Document                = _
-  private var collectionDao: MongoDAO[Document] = _
+  private var document: Document                = null
+  private var collectionDao: MongoDAO[Document] = null
   private var keySet: List[String]              = List.empty
 
   // test seam: the row copies (NestedPath.copyWith) made while the metadata was built, must stay 0
@@ -203,7 +203,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
     if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new java.sql.SQLException("not a wrapper for " + iface)
   }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = iface != null && iface.isInstance(this)
+  override def isWrapperFor(iface: Class[?]): Boolean = iface != null && iface.isInstance(this)
 
   private lazy val labelIndex: Map[String, Int] = columns.zipWithIndex.map { case (label, position) => label -> (position + 1) }.toMap
 

@@ -27,7 +27,7 @@ abstract class Metadata(provider: DatabaseProvider, bucketName: String) extends 
 
   def updateMetadataElements(filter: Bson, updates: Bson*): Observable[UpdateResult] = {
     require(updates.nonEmpty, "updateMetadataElements needs at least one update, an empty update is not allowed")
-    val result = Files.updateMany(filter, combine(updates: _*))
+    val result = Files.updateMany(filter, combine(updates*))
     result
   }
 
@@ -38,7 +38,7 @@ abstract class Metadata(provider: DatabaseProvider, bucketName: String) extends 
         entry => set("metadata.%s".format(entry._1), BsonConverter.toBson(entry._2))
       )
       .toList
-    updateMetadataElements(filter, list: _*)
+    updateMetadataElements(filter, list*)
   }
 
   def updateMetadataElements(oid: ObjectId, elements: Map[String, Any]): Observable[UpdateResult] =

@@ -74,7 +74,7 @@ class MongoDbResultSet private[jdbc] (
 
   override def isClosed: Boolean = super.isClosed || connectionClosed()
 
-  @volatile private var currentRow: Document = _
+  @volatile private var currentRow: Document = null
   @volatile private var rawRow: Document     = null
 
   // the row of the cursor: a getter before the first next() or after the last row has no row to read
@@ -128,7 +128,7 @@ class MongoDbResultSet private[jdbc] (
   // cached in a var, released on close (it keeps the union of the columns, not the rows)
   // Note: with a streamed result (setFetchSize) the metadata (column count, labels) is built from the first batch only; fields that first appear in
   // later documents of a `SELECT *` are not part of it, but can be read by their name.
-  @volatile private var cachedMetaData: MongoDbResultSetMetaData = _
+  @volatile private var cachedMetaData: MongoDbResultSetMetaData = null
 
   private def metaData: MongoDbResultSetMetaData = {
     val cached = cachedMetaData
@@ -894,8 +894,8 @@ class MongoDbResultSet private[jdbc] (
   @volatile private[jdbc] var updateSourcePath: String => Option[String] = label => Some(label)
 
   // the row as the cursor moved to it, for cancelRowUpdates, and the _id it is addressed by (an update of another column must never move it)
-  private var snapshotRow: Document        = _
-  private var snapshotRaw: Document        = _
+  private var snapshotRow: Document        = null
+  private var snapshotRaw: Document        = null
   private var originalId: Option[BsonValue] = None
 
   private def positioned(): Unit = {
@@ -955,7 +955,7 @@ class MongoDbResultSet private[jdbc] (
       val sets = changedColumns.toList.map(
         entry => Updates.set(entry._1, entry._2)
       )
-      timed(timedCollection.updateOne(idFilter(), Updates.combine(sets: _*)).resultOption(clientWait))
+      timed(timedCollection.updateOne(idFilter(), Updates.combine(sets*)).resultOption(clientWait))
       changedColumns.clear()
       snapshotRow = currentRow
       snapshotRaw = rawRow
@@ -998,14 +998,14 @@ class MongoDbResultSet private[jdbc] (
   override def moveToCurrentRow(): Unit = sqlFeatureNotSupported()
 
   /** Set by the statement that created the result set; stays null for the result sets of the DatabaseMetaData. */
-  @volatile private[jdbc] var producingStatement: Statement = _
+  @volatile private[jdbc] var producingStatement: Statement = null
 
   override def getStatement: Statement = {
     checkClosed()
     producingStatement
   }
 
-  override def getObject(columnIndex: Int, map: util.Map[String, Class[_]]): AnyRef = {
+  override def getObject(columnIndex: Int, map: util.Map[String, Class[?]]): AnyRef = {
     checkClosed()
     if (map == null || map.isEmpty) {
       getObject(columnIndex)
@@ -1015,7 +1015,7 @@ class MongoDbResultSet private[jdbc] (
     }
   }
 
-  override def getObject(columnLabel: String, map: util.Map[String, Class[_]]): AnyRef = {
+  override def getObject(columnLabel: String, map: util.Map[String, Class[?]]): AnyRef = {
     checkClosed()
     if (map == null || map.isEmpty) {
       getObject(columnLabel)
@@ -1044,7 +1044,7 @@ class MongoDbResultSet private[jdbc] (
       null.asInstanceOf[T]
     }
     else {
-      val target: Class[_] = `type`.asInstanceOf[Class[_]] match {
+      val target: Class[?] = `type`.asInstanceOf[Class[?]] match {
         case c if c == java.lang.Integer.TYPE   => classOf[java.lang.Integer]
         case c if c == java.lang.Long.TYPE      => classOf[java.lang.Long]
         case c if c == java.lang.Short.TYPE     => classOf[java.lang.Short]
@@ -1291,7 +1291,7 @@ class MongoDbResultSet private[jdbc] (
     if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new java.sql.SQLException("not a wrapper for " + iface)
   }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = iface != null && iface.isInstance(this)
+  override def isWrapperFor(iface: Class[?]): Boolean = iface != null && iface.isInstance(this)
 
   // the read-only and the column check come before the stream is read, a rejected update leaves the stream of the caller untouched;
   // a null stream sets NULL, a missing length reads everything, a negative or too large length is an error
