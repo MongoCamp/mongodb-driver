@@ -1186,59 +1186,46 @@ class MongoDbResultSet private[jdbc] (
 
   override def updateAsciiStream(columnIndex: Int, x: InputStream, length: Long): Unit = updateAsciiStream(metaData.getColumnName(columnIndex), x, length)
 
-  override def updateAsciiStream(columnLabel: String, x: InputStream, length: Long): Unit =
-    updateString(columnLabel, new String(readBytes(x, length), StandardCharsets.UTF_8))
+  override def updateAsciiStream(columnLabel: String, x: InputStream, length: Long): Unit = storeText(columnLabel, x, Some(length))
 
-  override def updateAsciiStream(columnIndex: Int, x: InputStream): Unit = updateAsciiStream(columnIndex, x, -1L)
+  override def updateAsciiStream(columnIndex: Int, x: InputStream): Unit = updateAsciiStream(metaData.getColumnName(columnIndex), x)
 
-  override def updateAsciiStream(columnLabel: String, x: InputStream): Unit = updateAsciiStream(columnLabel, x, -1L)
+  override def updateAsciiStream(columnLabel: String, x: InputStream): Unit = storeText(columnLabel, x, None)
 
-  // binary streams are stored as BsonBinary; a negative length reads the whole stream
+  // binary streams are stored as BsonBinary, without a length the whole stream is read
   override def updateBinaryStream(columnIndex: Int, x: InputStream, length: Long): Unit = updateBinaryStream(metaData.getColumnName(columnIndex), x, length)
 
-  override def updateBinaryStream(columnLabel: String, x: InputStream, length: Long): Unit = updateBytes(columnLabel, readBytes(x, length))
+  override def updateBinaryStream(columnLabel: String, x: InputStream, length: Long): Unit = storeBinary(columnLabel, x, Some(length))
 
-  override def updateBinaryStream(columnIndex: Int, x: InputStream): Unit = updateBinaryStream(columnIndex, x, -1L)
+  override def updateBinaryStream(columnIndex: Int, x: InputStream): Unit = updateBinaryStream(metaData.getColumnName(columnIndex), x)
 
-  override def updateBinaryStream(columnLabel: String, x: InputStream): Unit = updateBinaryStream(columnLabel, x, -1L)
+  override def updateBinaryStream(columnLabel: String, x: InputStream): Unit = storeBinary(columnLabel, x, None)
 
   override def updateCharacterStream(columnIndex: Int, x: Reader, length: Long): Unit = updateCharacterStream(metaData.getColumnName(columnIndex), x, length)
 
-  override def updateCharacterStream(columnLabel: String, reader: Reader, length: Long): Unit = updateString(columnLabel, readText(reader, length))
+  override def updateCharacterStream(columnLabel: String, reader: Reader, length: Long): Unit = storeCharacters(columnLabel, reader, Some(length))
 
-  override def updateCharacterStream(columnIndex: Int, x: Reader): Unit = updateCharacterStream(columnIndex, x, -1L)
+  override def updateCharacterStream(columnIndex: Int, x: Reader): Unit = updateCharacterStream(metaData.getColumnName(columnIndex), x)
 
-  override def updateCharacterStream(columnLabel: String, reader: Reader): Unit = updateCharacterStream(columnLabel, reader, -1L)
+  override def updateCharacterStream(columnLabel: String, reader: Reader): Unit = storeCharacters(columnLabel, reader, None)
 
-  override def updateNCharacterStream(columnIndex: Int, x: Reader): Unit         = updateCharacterStream(columnIndex, x, -1L)
-  override def updateNCharacterStream(columnLabel: String, reader: Reader): Unit = updateCharacterStream(columnLabel, reader, -1L)
+  override def updateNCharacterStream(columnIndex: Int, x: Reader): Unit         = updateCharacterStream(columnIndex, x)
+  override def updateNCharacterStream(columnLabel: String, reader: Reader): Unit = updateCharacterStream(columnLabel, reader)
 
-  override def updateBlob(columnIndex: Int, inputStream: InputStream, length: Long): Unit = updateBinaryStream(columnIndex, inputStream, length)
+  override def updateBlob(columnIndex: Int, inputStream: InputStream, length: Long): Unit    = updateBinaryStream(columnIndex, inputStream, length)
   override def updateBlob(columnLabel: String, inputStream: InputStream, length: Long): Unit = updateBinaryStream(columnLabel, inputStream, length)
-  override def updateBlob(columnIndex: Int, inputStream: InputStream): Unit = updateBinaryStream(columnIndex, inputStream, -1L)
-  override def updateBlob(columnLabel: String, inputStream: InputStream): Unit = updateBinaryStream(columnLabel, inputStream, -1L)
+  override def updateBlob(columnIndex: Int, inputStream: InputStream): Unit                  = updateBinaryStream(columnIndex, inputStream)
+  override def updateBlob(columnLabel: String, inputStream: InputStream): Unit               = updateBinaryStream(columnLabel, inputStream)
 
-  override def updateClob(columnIndex: Int, reader: Reader, length: Long): Unit = updateCharacterStream(columnIndex, reader, length)
+  override def updateClob(columnIndex: Int, reader: Reader, length: Long): Unit    = updateCharacterStream(columnIndex, reader, length)
+  override def updateClob(columnLabel: String, reader: Reader, length: Long): Unit = updateCharacterStream(columnLabel, reader, length)
+  override def updateClob(columnIndex: Int, reader: Reader): Unit                  = updateCharacterStream(columnIndex, reader)
+  override def updateClob(columnLabel: String, reader: Reader): Unit               = updateCharacterStream(columnLabel, reader)
 
-  override def updateNClob(columnIndex: Int, reader: Reader, length: Long): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnIndex, text)
-  }
-
-  override def updateNClob(columnLabel: String, reader: Reader, length: Long): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnLabel, text)
-  }
-
-  override def updateNClob(columnIndex: Int, reader: Reader): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnIndex, text)
-  }
-
-  override def updateNClob(columnLabel: String, reader: Reader): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnLabel, text)
-  }
+  override def updateNClob(columnIndex: Int, reader: Reader, length: Long): Unit    = updateCharacterStream(columnIndex, reader, length)
+  override def updateNClob(columnLabel: String, reader: Reader, length: Long): Unit = updateCharacterStream(columnLabel, reader, length)
+  override def updateNClob(columnIndex: Int, reader: Reader): Unit                  = updateCharacterStream(columnIndex, reader)
+  override def updateNClob(columnLabel: String, reader: Reader): Unit               = updateCharacterStream(columnLabel, reader)
 
   override def getBlob(columnIndex: Int): Blob = {
     Option(getBytes(columnIndex)).map(new SerialBlob(_): Blob).orNull
@@ -1251,7 +1238,7 @@ class MongoDbResultSet private[jdbc] (
   override def updateBlob(columnIndex: Int, x: Blob): Unit = updateBlob(metaData.getColumnName(columnIndex), x)
 
   override def updateBlob(columnLabel: String, x: Blob): Unit = {
-    if (x == null) updateObject(columnLabel, null) else updateBytes(columnLabel, x.getBytes(1L, x.length().toInt))
+    if (x == null) updateObject(columnLabel, null) else storeBinary(columnLabel, x.getBinaryStream, Some(x.length()))
   }
 
   override def getClob(columnIndex: Int): Clob = getClob(metaData.getColumnName(columnIndex))
@@ -1264,22 +1251,7 @@ class MongoDbResultSet private[jdbc] (
   override def updateClob(columnIndex: Int, x: Clob): Unit = updateClob(metaData.getColumnName(columnIndex), x)
 
   override def updateClob(columnLabel: String, x: Clob): Unit = {
-    if (x == null) updateObject(columnLabel, null) else updateCharacterStream(columnLabel, x.getCharacterStream, -1L)
-  }
-
-  override def updateClob(columnLabel: String, reader: Reader, length: Long): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnLabel, text)
-  }
-
-  override def updateClob(columnIndex: Int, reader: Reader): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnIndex, text)
-  }
-
-  override def updateClob(columnLabel: String, reader: Reader): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnLabel, text)
+    if (x == null) updateObject(columnLabel, null) else storeCharacters(columnLabel, x.getCharacterStream, None)
   }
 
   override def getArray(columnIndex: Int): sql.Array = sqlFeatureNotSupported()
@@ -1294,13 +1266,35 @@ class MongoDbResultSet private[jdbc] (
 
   override def isWrapperFor(iface: Class[_]): Boolean = false
 
-  // a negative length reads everything
-  private def readBytes(in: InputStream, length: Long): scala.Array[Byte] = if (length < 0) in.readAllBytes() else in.readNBytes(length.toInt)
-
-  private def readText(reader: Reader, length: Long): String = {
-    val text = convertReaderToString(reader)
-    if (length >= 0 && length < text.length) text.substring(0, length.toInt) else text
+  // the read-only and the column check come before the stream is read, a rejected update leaves the stream of the caller untouched;
+  // a null stream sets NULL, a missing length reads everything, a negative or too large length is an error
+  private def prepareStream(columnLabel: String, stream: AnyRef, length: Option[Long]): Boolean = {
+    requireUpdatable()
+    findColumn(columnLabel)
+    length.foreach(
+      l => if (l < 0 || l > Int.MaxValue) throw new SQLException(s"Invalid stream length $l: it must be between 0 and ${Int.MaxValue}")
+    )
+    if (stream == null) {
+      updateObject(columnLabel, null)
+    }
+    stream != null
   }
+
+  private def storeBinary(columnLabel: String, in: InputStream, length: Option[Long]): Unit =
+    if (prepareStream(columnLabel, in, length)) {
+      updateBytes(columnLabel, length.map(l => in.readNBytes(l.toInt)).getOrElse(in.readAllBytes()))
+    }
+
+  private def storeText(columnLabel: String, in: InputStream, length: Option[Long]): Unit =
+    if (prepareStream(columnLabel, in, length)) {
+      updateString(columnLabel, new String(length.map(l => in.readNBytes(l.toInt)).getOrElse(in.readAllBytes()), StandardCharsets.UTF_8))
+    }
+
+  private def storeCharacters(columnLabel: String, reader: Reader, length: Option[Long]): Unit =
+    if (prepareStream(columnLabel, reader, length)) {
+      val text = convertReaderToString(reader)
+      updateString(columnLabel, length.filter(_ < text.length).map(l => text.substring(0, l.toInt)).getOrElse(text))
+    }
 
   private def convertReaderToString(reader: Reader): String = {
     val buffer = new StringBuilder
