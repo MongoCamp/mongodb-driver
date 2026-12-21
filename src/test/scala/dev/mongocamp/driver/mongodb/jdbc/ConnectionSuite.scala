@@ -636,55 +636,118 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(e.getSQLState, "25006")
   }
 
+  private def storedNames(c: Connection): List[String] = {
+    val resultSet = c.createStatement().executeQuery(s"select _id, name from $readOnlyCollection order by _id")
+    val names     = scala.collection.mutable.ListBuffer[String]()
+    while (resultSet.next()) names += resultSet.getString("name")
+    names.toList
+  }
+
+  private def tableNames(c: Connection): List[String] = {
+    val resultSet = c.createStatement().executeQuery("show tables")
+    val names     = scala.collection.mutable.ListBuffer[String]()
+    while (resultSet.next()) names += resultSet.getString(1)
+    names.toList
+  }
+
+  private def updatableResultSet(c: Connection): java.sql.ResultSet = {
+    val statement = c.createStatement(java.sql.ResultSet.TYPE_FORWARD_ONLY, java.sql.ResultSet.CONCUR_UPDATABLE)
+    val resultSet = statement.executeQuery(s"select _id, name from $readOnlyCollection where _id = 1")
+    assert(resultSet.next())
+    resultSet
+  }
+
   test("read-only connection rejects INSERT") {
     withReadOnlyConnection { c =>
       assertReadOnlyRejected(c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (2, 'b')"))
+      assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects UPDATE") {
     withReadOnlyConnection { c =>
       assertReadOnlyRejected(c.createStatement().executeUpdate(s"update $readOnlyCollection set name = 'z' where _id = 1"))
+      assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects DELETE") {
     withReadOnlyConnection { c =>
       assertReadOnlyRejected(c.createStatement().executeUpdate(s"delete from $readOnlyCollection where _id = 1"))
+      assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects CREATE TABLE") {
     withReadOnlyConnection { c =>
       assertReadOnlyRejected(c.createStatement().executeUpdate("create table jdbc_readonly_created (id int)"))
+      assert(!tableNames(c).contains("jdbc_readonly_created"))
     }
   }
 
   test("read-only connection rejects DROP TABLE") {
     withReadOnlyConnection { c =>
       assertReadOnlyRejected(c.createStatement().executeUpdate(s"drop table $readOnlyCollection"))
+      assertEquals(storedNames(c), List("a"))
+      assert(tableNames(c).contains(readOnlyCollection))
     }
   }
 
-  test("read-only connection rejects executeBatch with an INSERT") {
+  test("read-only connection rejects executeBatch with an INSERT with a BatchUpdateException") {
     withReadOnlyConnection { c =>
       val statement = c.prepareStatement(s"insert into $readOnlyCollection (_id, name) values (?, ?)")
       statement.setInt(1, 5)
       statement.setString(2, "e")
       statement.addBatch()
-      assertReadOnlyRejected(statement.executeBatch())
+      val e = intercept[java.sql.BatchUpdateException](statement.executeBatch())
+      assertEquals(e.getSQLState, "25006")
+      assertEquals(e.getUpdateCounts.length, 0)
+      assertEquals(storedNames(c), List("a"))
     }
   }
 
-  test("read-only connection rejects updateRow") {
+  test("read-only connection rejects update* on an updatable result set") {
     withReadOnlyConnection { c =>
-      val statement = c.createStatement(java.sql.ResultSet.TYPE_FORWARD_ONLY, java.sql.ResultSet.CONCUR_UPDATABLE)
-      val resultSet = statement.executeQuery(s"select _id, name from $readOnlyCollection where _id = 1")
-      assert(resultSet.next())
-      assertReadOnlyRejected {
-        resultSet.updateString("name", "b")
-        resultSet.updateRow()
-      }
+      val resultSet = updatableResultSet(c)
+      assertReadOnlyRejected(resultSet.updateString("name", "b"))
+      assertEquals(storedNames(c), List("a"))
+    }
+  }
+
+  test("read-only connection rejects updateRow after update* was called while writable") {
+    withReadOnlyConnection { c =>
+      c.setReadOnly(false)
+      val resultSet = updatableResultSet(c)
+      resultSet.updateString("name", "b")
+      c.setReadOnly(true)
+      assertReadOnlyRejected(resultSet.updateRow())
+      assertEquals(storedNames(c), List("a"))
+    }
+  }
+
+  test("read-only connection rejects deleteRow") {
+    withReadOnlyConnection { c =>
+      val resultSet = updatableResultSet(c)
+      assertReadOnlyRejected(resultSet.deleteRow())
+      assertEquals(storedNames(c), List("a"))
+    }
+  }
+
+  test("read-only connection rejects insertRow") {
+    withReadOnlyConnection { c =>
+      val resultSet = updatableResultSet(c)
+      assertReadOnlyRejected(resultSet.insertRow())
+      assertEquals(storedNames(c), List("a"))
+    }
+  }
+
+  test("refreshRow and cancelRowUpdates work on a read-only connection") {
+    withReadOnlyConnection { c =>
+      val resultSet = updatableResultSet(c)
+      resultSet.refreshRow()
+      assertEquals(resultSet.getString("name"), "a")
+      resultSet.cancelRowUpdates()
+      assertEquals(resultSet.getString("name"), "a")
     }
   }
 
@@ -695,6 +758,16 @@ class ConnectionSuite extends BaseJdbcSuite {
       val resultSet = c.createStatement().executeQuery(s"select _id, name from $readOnlyCollection")
       assert(resultSet.next())
       assertEquals(resultSet.getString("name"), "a")
+    }
+  }
+
+  test("read-only connection still runs SHOW TABLES, SHOW DATABASES and CALL current_schema()") {
+    withReadOnlyConnection { c =>
+      assert(tableNames(c).contains(readOnlyCollection))
+      val databases = c.createStatement().executeQuery("show databases")
+      assert(databases.next())
+      val schema = c.createStatement().executeQuery("call current_schema()")
+      assert(schema.next())
     }
   }
 

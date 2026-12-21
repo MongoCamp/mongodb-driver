@@ -846,7 +846,7 @@ class MongoDbResultSet private[jdbc] (
   }
 
   override def updateObject(columnLabel: String, x: Any): Unit = {
-    requireUpdatable()
+    requireWritable()
     if (currentRow == null || rawRow == null) {
       throw new SQLException("the result set is not positioned on a row")
     }
@@ -904,6 +904,11 @@ class MongoDbResultSet private[jdbc] (
     if (!updatable) {
       throw new SQLException("The result set is read-only: only a plain SELECT of one collection (no JOIN, GROUP BY, aggregate, DISTINCT or aliased _id) is updatable")
     }
+  }
+
+  // a write (update*, updateRow, insertRow, deleteRow) additionally needs a connection that is not read-only; refreshRow and cancelRowUpdates are reads
+  private def requireWritable(): Unit = {
+    requireUpdatable()
     checkWritable()
   }
 
@@ -925,13 +930,13 @@ class MongoDbResultSet private[jdbc] (
     }
 
   override def insertRow(): Unit = {
-    requireUpdatable()
+    requireWritable()
     val row = writableRow
     timed(timedCollection.insertOne(row).resultOption(clientWait))
   }
 
   override def updateRow(): Unit = {
-    requireUpdatable()
+    requireWritable()
     writableRow // fails when the cursor is not on a row
     if (changedColumns.nonEmpty) {
       val sets = changedColumns.toList.map(
@@ -945,7 +950,7 @@ class MongoDbResultSet private[jdbc] (
   }
 
   override def deleteRow(): Unit = {
-    requireUpdatable()
+    requireWritable()
     writableRow
     timed(timedCollection.deleteOne(idFilter()).resultOption(clientWait))
   }
@@ -1273,7 +1278,7 @@ class MongoDbResultSet private[jdbc] (
   // the read-only and the column check come before the stream is read, a rejected update leaves the stream of the caller untouched;
   // a null stream sets NULL, a missing length reads everything, a negative or too large length is an error
   private def prepareStream(columnLabel: String, stream: AnyRef, length: Option[Long]): Boolean = {
-    requireUpdatable()
+    requireWritable()
     findColumn(columnLabel)
     length.foreach(
       l => if (l < 0 || l > Int.MaxValue) throw new SQLException(s"Invalid stream length $l: it must be between 0 and ${Int.MaxValue}")
