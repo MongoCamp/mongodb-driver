@@ -855,36 +855,36 @@ private[sql] trait SelectPlanner {
           // a column whose output field is not its label (alias, unqualified column of a nested row, renamed group key) is copied to the label
           def copied(se: SelectItem[?]): Boolean =
             !flatLabel(se) && (se.getAlias != null || isComputedItem(se) || rowResolved(itemExpression(se)) || (grouped && groupedField(itemExpression(se)).exists(_ != labelOfItem(se))))
+          // a single table with an alias is read without the alias stage up to here; the select list is built on the row document `{alias: <row>}`
+          // (as before), so labels, nested fields and values of the result stay the same
+          val aliasRow = flatAlias && !grouped
+          def selectPath(se: SelectItem[?]): String =
+            if (aliasRow && computedField(itemExpression(se)).isEmpty && itemExpression(se).isInstanceOf[Column]) alias.get + "." + outputPath(se) else outputPath(se)
+          if (aliasRow) {
+            val aliasDocument = Map[String, Any](alias.get -> "$$CURRENT") ++ computedFields.values.toList.sorted.map(f => f -> ("$" + f))
+            aggregatePipeline += Map("$replaceWith" -> aliasDocument)
+            aliasList += alias.get
+          }
           val fields: Map[String, Any] = selectItems.toList
             .filter(copied)
             .map(
-              se => labelOfItem(se) -> ("$" + outputPath(se))
+              se => labelOfItem(se) -> ("$" + selectPath(se))
             )
             .toMap
 
           if (fields.nonEmpty) {
             aggregatePipeline += Map("$addFields" -> fields)
           }
-          val projected = selectItems.toList.map(se => (if (copied(se)) labelOfItem(se) else outputPath(se)) -> 1).toMap
-          // the alias stage dropped the _id of the row: it stays out unless it is selected
-          val dropsId = flatAlias && !grouped && !projected.keys.exists(key => key == "_id" || key.startsWith("_id."))
-          aggregatePipeline += Map("$project" -> (if (dropsId) projected + ("_id" -> 0) else projected))
-          if (flatAlias && !grouped) {
-            // the qualified columns are also kept in a document named like the alias (as the alias stage did)
-            def build(paths: List[String], prefix: String): Map[String, Any] =
-              paths.groupBy(_.split('.').head).map {
-                case (head, group) =>
-                  val full     = if (prefix.isEmpty) head else prefix + "." + head
-                  val children = group.filter(_.contains('.')).map(_.substring(head.length + 1))
-                  head -> (if (children.isEmpty || group.contains(head)) "$" + full else build(children, full))
-              }
-            val qualifiedPaths = selectItems.toList.filter(se => !copied(se) && itemExpression(se).isInstanceOf[Column]).map(outputPath).distinct
-            if (qualifiedPaths.nonEmpty) aggregatePipeline += Map("$addFields" -> Map(alias.get -> build(qualifiedPaths, "")))
-          }
-
+          aggregatePipeline += Map(
+            "$project" -> selectItems.toList
+              .map(
+                se => (if (copied(se)) labelOfItem(se) else selectPath(se)) -> 1
+              )
+              .toMap
+          )
         }
         if (aliasList.nonEmpty && !hasAllColumns) {
-          aliasList += "$$ROOT"
+          aliasList += (if (flatAlias) "$$CURRENT" else "$$ROOT")
           aggregatePipeline += Map(
             "$replaceWith" -> Map(
               "$mergeObjects" -> aliasList

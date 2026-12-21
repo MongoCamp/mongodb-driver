@@ -373,9 +373,14 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
     assertEquals(stage.get("$match").asDocument().get("age").asDocument().get("$gt").asNumber().longValue(), 30L, context)
   }
 
-  test("characterization: single table alias keeps labels and values") {
+  test("characterization: select * of a single table alias keeps labels and values") {
     withTask21Data {
       assertEquals(runRows("select * from t21_people p where p.age > 30"), parsed("""{"_id": 1, "name": "Ann", "age": 35}""", """{"_id": 3, "name": "Cid", "age": 40}"""))
+    }
+  }
+
+  test("characterization: select p.name of a single table alias keeps labels and values") {
+    withTask21Data {
       assertEquals(
         runRows("select p.name from t21_people p where p.age > 30 order by p.name"),
         parsed("""{"name": "Ann", "p": {"name": "Ann"}}""", """{"name": "Cid", "p": {"name": "Cid"}}""")
@@ -392,7 +397,7 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
     }
   }
 
-  test("RED: single table alias has no $$ROOT stage") {
+  test("single table alias has no $$ROOT stage") {
     List("select * from t21_people p where p.age > 30", "select p.name from t21_people p where p.age > 30 order by p.name").foreach {
       sql =>
         val pipeline = stages(sql)
@@ -401,7 +406,7 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
     }
   }
 
-  test("RED: join pushes base filter first") {
+  test("join pushes base filter first") {
     withTask21Data {
       val sql      = "select p.name, o.x from t21_people p join t21_orders o on p._id = o.pid where p.age > 30 and o.x = 1"
       val pipeline = stages(sql)
@@ -411,6 +416,135 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
       assert(pipeline.drop(lookupIndex + 1).exists(stage => matchedFields(stage) == Set("o.x")), pipeline.toString)
       assertEquals(
         runRows(sql),
+        parsed("""{"name": "Ann", "x": 1, "p": {"name": "Ann"}, "o": {"x": 1}}""")
+      )
+    }
+  }
+
+  // characterization of the alias and join output before the alias stage was removed (Task 21 fix round) ---------------------------------
+
+  private def withTask21Docs[T](body: => T): T = {
+    val dao = TestDatabase.provider.dao("t21_docs")
+    dao.drop().result()
+    dao
+      .insertMany(
+        List(
+          Document("_id" -> 1, "name" -> "Ann", "age" -> 35, "address" -> Document("city" -> "X", "zip" -> "1"), "items" -> List(Document("name" -> "a"), Document("name" -> "b"))),
+          Document("_id" -> 2, "name" -> "Bob", "age" -> 25),
+          Document("_id" -> 3, "name" -> "Cid", "age" -> 40, "address" -> List(Document("city" -> "Y"), Document("city" -> "Z")))
+        )
+      )
+      .result()
+    try body
+    finally dao.drop().result()
+  }
+
+  test("characterization: unqualified path of an array of documents with an alias") {
+    withTask21Docs {
+      assertEquals(
+        runRows("select items.name from t21_docs o where o._id < 3"),
+        parsed("""{"items": {"name": ["a", "b"]}}""", """{"items": {}}""")
+      )
+    }
+  }
+
+  test("characterization: qualified nested path with an alias, missing and array address") {
+    withTask21Docs {
+      assertEquals(
+        runRows("select p.address.city from t21_docs p"),
+        parsed(
+          """{"address": {"city": "X"}, "p": {"address": {"city": "X"}}}""",
+          """{"p": {}}""",
+          """{"address": [{"city": "Y"}, {"city": "Z"}], "p": {"address": [{"city": "Y"}, {"city": "Z"}]}}"""
+        )
+      )
+    }
+  }
+
+  test("characterization: qualified and unqualified nested path of the same parent with an alias") {
+    withTask21Docs {
+      assertEquals(
+        runRows("select p.address.zip, address.city from t21_docs p where p._id < 3"),
+        parsed("""{"address": {"city": "X"}, "p": {"address": {"zip": "1"}}}""", """{"p": {}, "address": {}}""")
+      )
+    }
+  }
+
+  test("guard: a column named like the alias is the column or an error, never the alias document") {
+    withTask21Data {
+      scala.util.Try(runRows("select p.name, p.age as p from t21_people p order by p.name")) match {
+        case scala.util.Success(rows) =>
+          assertEquals(rows.map(_.get("p").asNumber().longValue()), List(35L, 25L, 40L))
+        case scala.util.Failure(_) => ()
+      }
+    }
+  }
+
+  test("characterization: join with OR across tables") {
+    withTask21Data {
+      assertEquals(
+        runRows("select p.name, o.x from t21_people p join t21_orders o on p._id = o.pid where p.age > 30 or o.x = 2"),
+        parsed(
+          """{"name": "Ann", "x": 1, "p": {"name": "Ann"}, "o": {"x": 1}}""",
+          """{"name": "Ann", "x": 2, "p": {"name": "Ann"}, "o": {"x": 2}}""",
+          """{"name": "Cid", "x": 2, "p": {"name": "Cid"}, "o": {"x": 2}}"""
+        )
+      )
+    }
+  }
+
+  test("characterization: self join with two aliases") {
+    withTask21Data {
+      assertEquals(
+        runRows("select p1.name, p2.name as other from t21_people p1 join t21_people p2 on p1._id = p2._id where p1.age > 30"),
+        parsed("""{"name": "Ann", "other": "Ann", "p1": {"name": "Ann"}}""", """{"name": "Cid", "other": "Cid", "p1": {"name": "Cid"}}""")
+      )
+    }
+  }
+
+  test("characterization: p.* with an alias") {
+    withTask21Data {
+      assertEquals(runRows("select p.* from t21_people p where p.age > 30"), parsed("""{"_id": 1, "name": "Ann", "age": 35}""", """{"_id": 3, "name": "Cid", "age": 40}"""))
+    }
+  }
+
+  test("characterization: * next to an aliased column with an alias") {
+    withTask21Data {
+      assertEquals(runRows("select *, p.age as a from t21_people p where p._id = 1"), parsed("""{"_id": 1, "name": "Ann", "age": 35, "a": 35}"""))
+    }
+  }
+
+  test("characterization: GROUP BY with an alias") {
+    withTask21Data {
+      assertEquals(
+        runRows("select p.name, count(*) as c from t21_people p where p.age > 30 group by p.name order by p.name"),
+        parsed("""{"_id": {"name": "Ann"}, "c": 1, "name": "Ann"}""", """{"_id": {"name": "Cid"}, "c": 1, "name": "Cid"}""")
+      )
+    }
+  }
+
+  test("characterization: selected p._id with an alias") {
+    withTask21Data {
+      assertEquals(
+        runRows("select p._id, p.name from t21_people p where p.age > 30"),
+        parsed("""{"_id": 1, "name": "Ann", "p": {"_id": 1, "name": "Ann"}}""", """{"_id": 3, "name": "Cid", "p": {"_id": 3, "name": "Cid"}}""")
+      )
+    }
+  }
+
+  test("characterization: unaliased base table in a join") {
+    withTask21Data {
+      assertEquals(
+        runRows("select t21_people.name, o.x from t21_people join t21_orders o on t21_people._id = o.pid where t21_people.age > 30 and o.x = 1"),
+        parsed("""{"name": "Ann", "x": 1, "t21_people": {"name": "Ann"}, "o": {"x": 1}}""")
+      )
+    }
+  }
+
+  test("characterization: comma join") {
+    withTask21Data {
+      assertEquals(
+        runRows("select p.name, o.x from t21_people p, t21_orders o where p._id = o.pid and p.age > 30 and o.x = 1"),
         parsed("""{"name": "Ann", "x": 1, "p": {"name": "Ann"}, "o": {"x": 1}}""")
       )
     }
