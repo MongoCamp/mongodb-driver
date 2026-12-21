@@ -55,4 +55,9 @@ class JdbcPropertiesSuite extends BasePersonSuite {
   test("getURL falls back to the scheme for an unparsable SRV url") {
     assertEquals(MongoDatabaseMetaData.withoutCredentials("mongodb+srv://u:p@h1.example.com,h2.example.com/db?authMechanismProperties=A:b"), "mongodb+srv://")
   }
+
+  test("appName property info defaults to the config default application name") {
+    val info = new MongodbJdbcDriverPropertyInfoHelper().getPropertyInfo.find(_.name == MongodbJdbcDriverPropertyInfoHelper.ApplicationName).get
+    assertEquals(info.value, dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultApplicationName)
+  }
 }
