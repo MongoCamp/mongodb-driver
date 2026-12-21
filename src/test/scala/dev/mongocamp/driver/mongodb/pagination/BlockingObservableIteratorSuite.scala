@@ -100,9 +100,10 @@ class BlockingObservableIteratorSuite extends FunSuite {
     val it     = new BlockingObservableIterator[Int](silent, 10, 10.seconds)
     val thrown = new AtomicReference[Throwable](null)
     val done   = new CountDownLatch(1)
+    val flag   = new AtomicReference[java.lang.Boolean](null)
     val worker = new Thread(new Runnable { override def run(): Unit = {
       try { it.hasNext; () }
-      catch { case e: Throwable => thrown.set(e) }
+      catch { case e: Throwable => thrown.set(e); flag.set(Thread.currentThread().isInterrupted) }
       finally done.countDown()
     }})
     worker.setDaemon(true)
@@ -114,6 +115,7 @@ class BlockingObservableIteratorSuite extends FunSuite {
     assert(done.await(5, TimeUnit.SECONDS), "hasNext did not return after interrupt")
     assert(thrown.get().isInstanceOf[InterruptedException], s"expected InterruptedException but got ${thrown.get()}")
     assert(silent.awaitCancelled(1), "upstream was not cancelled")
+    assertEquals(flag.get(), java.lang.Boolean.FALSE, "the interrupt flag must be cleared when InterruptedException is thrown")
   }
 
 }

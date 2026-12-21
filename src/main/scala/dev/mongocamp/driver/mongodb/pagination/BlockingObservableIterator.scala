@@ -47,7 +47,6 @@ private[mongodb] final class BlockingObservableIterator[A](observable: Observabl
           catch {
             case e: InterruptedException =>
               close()
-              Thread.currentThread().interrupt()
               throw e
           }
         if (signal == null) {
