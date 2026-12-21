@@ -42,7 +42,14 @@ private[mongodb] final class BlockingObservableIterator[A](observable: Observabl
     if (finished || closed) false
     else {
       if (head.isEmpty) {
-        val signal = if (maxWait.isFinite) queue.poll(maxWait.toMillis, TimeUnit.MILLISECONDS) else queue.take()
+        val signal =
+          try if (maxWait.isFinite) queue.poll(maxWait.toMillis, TimeUnit.MILLISECONDS) else queue.take()
+          catch {
+            case e: InterruptedException =>
+              close()
+              Thread.currentThread().interrupt()
+              throw e
+          }
         if (signal == null) {
           close()
           throw new TimeoutException(s"no element received within $maxWait")
