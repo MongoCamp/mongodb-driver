@@ -183,4 +183,50 @@ class DatabaseProviderSuite extends BasePersonSuite {
     finally p.closeAll()
   }
 
+  private def unknownCommitResult(): com.mongodb.MongoException = {
+    val ex = new com.mongodb.MongoException("unknown commit result")
+    ex.addLabel(com.mongodb.MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL)
+    ex
+  }
+
+  test("commit is retried on UnknownTransactionCommitResult") {
+    var blocks  = 0
+    var commits = 0
+    var aborts  = 0
+    val result = DatabaseProvider.runTransaction(
+      { blocks += 1; 42 },
+      { commits += 1; if (commits == 1) throw unknownCommitResult() },
+      aborts += 1,
+      3
+    )
+    assertEquals(result, 42)
+    assertEquals(commits, 2)
+    assertEquals(aborts, 0)
+    assertEquals(blocks, 1)
+  }
+
+  test("commit retries are limited") {
+    var blocks  = 0
+    var commits = 0
+    var aborts  = 0
+    intercept[com.mongodb.MongoException](
+      DatabaseProvider.runTransaction[Int]({ blocks += 1; 1 }, { commits += 1; throw unknownCommitResult() }, aborts += 1, 3)
+    )
+    assertEquals(commits, 4)
+    assertEquals(aborts, 0)
+    assertEquals(blocks, 1)
+  }
+
+  test("other commit errors are not retried") {
+    var blocks  = 0
+    var commits = 0
+    var aborts  = 0
+    intercept[com.mongodb.MongoException](
+      DatabaseProvider.runTransaction[Int]({ blocks += 1; 1 }, { commits += 1; throw new com.mongodb.MongoException("other") }, aborts += 1, 3)
+    )
+    assertEquals(commits, 1)
+    assertEquals(aborts, 0)
+    assertEquals(blocks, 1)
+  }
+
 }
