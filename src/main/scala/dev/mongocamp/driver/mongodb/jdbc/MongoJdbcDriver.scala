@@ -101,9 +101,9 @@ class MongoJdbcDriver extends java.sql.Driver {
 
   override def getMinorVersion: Int = semVer.getMinor
 
-  override def jdbcCompliant(): Boolean = true
+  override def jdbcCompliant(): Boolean = false
 
-  override def getParentLogger: Logger = null
+  override def getParentLogger: Logger = throw new java.sql.SQLFeatureNotSupportedException("The driver does not use java.util.logging")
 }
 
 object MongoJdbcDriver {
