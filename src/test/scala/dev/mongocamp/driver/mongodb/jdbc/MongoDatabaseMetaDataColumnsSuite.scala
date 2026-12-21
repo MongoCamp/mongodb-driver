@@ -65,11 +65,9 @@ class MongoDatabaseMetaDataColumnsSuite extends BaseJdbcSuite {
       val cols = columns(md, table).map(_._1)
       assert(Set("_id", "i", "name").subsetOf(cols.toSet))
       assert(!commands.asScala.exists(_._1 == "count"), commands.asScala.map(_._1).toString)
-      assert(
-        !commands.asScala.exists(
-          c => c._1 == "aggregate" && c._2.getArray("pipeline").asScala.exists(_.asDocument().containsKey("$count"))
-        )
-      )
+      val aggregates = commands.asScala.filter(c => c._1 == "aggregate" && c._2.getString("aggregate").getValue == table).toList
+      assertEquals(aggregates.size, 1, commands.asScala.map(_._1).toString)
+      assert(aggregates.head._2.getArray("pipeline").get(0).asDocument().containsKey("$sample"))
     }
     finally listenedConnection.close()
   }

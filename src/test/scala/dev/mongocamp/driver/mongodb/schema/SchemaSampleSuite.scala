@@ -89,15 +89,15 @@ class SchemaSampleSuite extends munit.FunSuite {
       val explorer = new SchemaExplorer()
 
       def aggregates(): List[BsonDocument] = commands.asScala.filter(_._1 == "aggregate").map(_._2).toList
-      def isCountAggregation(command: BsonDocument): Boolean =
-        command.getArray("pipeline").asScala.exists(_.asDocument().containsKey("$count"))
+      // the only aggregate is the field analysis, a countDocuments aggregate ($match/$group or $count) would be a second one
+      def isFieldsPipeline(command: BsonDocument): Boolean = command.getArray("pipeline").get(0).asDocument().containsKey("$sample")
 
       commands.clear()
       val analysis = explorer.analyzeSchema(dao, sample = Some(100))
       assertEquals(analysis.sample, 100L)
       assertEquals(analysis.count, 5000L)
       assertEquals(aggregates().size, 1, commands.asScala.map(_._1).toString)
-      assert(!aggregates().exists(isCountAggregation))
+      assert(aggregates().forall(isFieldsPipeline), aggregates().toString)
       // a filterless estimatedDocumentCount may be a count command, a count with a filter would not be an estimate
       commands.asScala.filter(_._1 == "count").foreach(
         c => assert(!c._2.containsKey("query") || c._2.getDocument("query").isEmpty, c._2.toString)
@@ -107,9 +107,12 @@ class SchemaSampleSuite extends munit.FunSuite {
       explorer.analyzeFields(dao, sample = Some(100))
       assertEquals(aggregates().size, 1)
       assert(!commands.asScala.exists(_._1 == "count"), commands.asScala.map(_._1).toString)
-      assert(!aggregates().exists(isCountAggregation))
+      assert(aggregates().forall(isFieldsPipeline), aggregates().toString)
     }
-    finally dao.drop().result()
+    finally {
+      dao.drop().result()
+      listenedProvider.closeClient()
+    }
   }
 
   test("characterization the field pipeline starts with a $sample stage when a sample is given") {
@@ -152,18 +155,41 @@ class SchemaSampleSuite extends munit.FunSuite {
         assert(schema.`$ref`.startsWith("#/$defs/"))
         val properties = rootProperties(schema)
         assertEquals(properties("i"), Map[String, Any]("type" -> "integer"))
-        assertEquals(properties("tags")("type"), "array")
+        assertEquals(properties("tags"), Map[String, Any]("type" -> "array"))
         assert(!schema.toJson.contains("\"Error\""))
     }
   }
 
-  test("mixed number element types give items oneOf over all types and no nested array type") {
+  test("integer and floating point element types collapse to number") {
     withDocuments("mixednumbers", Seq(Document("x" -> arr(new BsonInt32(1), new BsonDouble(2.5))))) {
       dao =>
         val x = rootProperties(detectSchema(dao))("x")
-        assertEquals(x("type"), "array")
-        val oneOf = x("items").asInstanceOf[Map[String, Any]]("oneOf").asInstanceOf[List[Map[String, Any]]]
-        assertEquals(oneOf.map(_("type")).toSet, Set[Any]("integer", "number"))
+        assertEquals(x, Map[String, Any]("type" -> "array", "items" -> Map[String, Any]("type" -> "number")))
+    }
+  }
+
+  test("integer and floating point field types collapse to number") {
+    withDocuments("mixedfield", Seq(Document("n" -> 1), Document("n" -> 2.5))) {
+      dao =>
+        assertEquals(rootProperties(detectSchema(dao))("n"), Map[String, Any]("type" -> "number"))
+    }
+  }
+
+  test("a definition named like its parent field does not overwrite the object definition") {
+    withDocuments("collision", Seq(Document("node" -> Document("a" -> 1)), Document("node" -> arr(new BsonDocument("node", new BsonDocument("b", new BsonInt32(1))))))) {
+      dao =>
+        val schema = detectSchema(dao)
+        val oneOf  = rootProperties(schema)("node")("oneOf").asInstanceOf[List[Map[String, Any]]]
+        val objectRef = oneOf.flatMap(_.get("$ref")).head.toString.stripPrefix("#/$defs/")
+        val itemsRef  = oneOf.flatMap(_.get("items")).head.asInstanceOf[Map[String, Any]]("$ref").toString.stripPrefix("#/$defs/")
+        assert(objectRef != itemsRef)
+        assertEquals(schema.`$defs`(objectRef).properties.keySet, Set("a"))
+        val itemProperties = schema.`$defs`(itemsRef).properties
+        assertEquals(itemProperties.keySet, Set("node"))
+        val innerRef = itemProperties("node")("$ref").toString.stripPrefix("#/$defs/")
+        assert(innerRef != objectRef && innerRef != itemsRef)
+        assertEquals(schema.`$defs`(innerRef).properties.keySet, Set("b"))
+        refNames(schema.toJson).foreach(name => assert(schema.`$defs`.contains(name), name))
     }
   }
 
