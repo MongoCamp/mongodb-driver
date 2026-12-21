@@ -198,7 +198,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Native image
 
-* **Breaking:** the native image config now names the existing classes only, includes the `schema/*.json` resources and the `.xml`, `.properties`, `.conf` and native library files by their real suffix, and enables only the `https` URL protocol (3.3.7 also enabled `http`). Native image builds that load `http` URLs must add `--enable-url-protocols=http` themselves. Resources that matched the old patterns only by accident (paths ending in `xml`, `conf` and so on without the dot, or in `a`) are no longer bundled; add your own `resource-config.json` if you need them.
+* **Breaking:** the native image configuration shipped in the jar now covers only the library itself. `reflection-config.json` lists only `dev.mongocamp.driver.mongodb.server.ServerBackend$` (the `Enumeration` is read reflectively), `resource-config.json` only `reference.conf` and `META-INF/services/java.sql.Driver`, and `native-image.properties` enables only the `https` URL protocol (3.3.7 also enabled `http`). Removed: entries for build tools, logback, netty and foreign native libraries (`.so`, `.dll`, `.dylib`, `.a`, `.jnilib`), the generic `.xml`/`.properties`/`.conf` resource patterns and `--initialize-at-build-time`. Applications must bring their own configuration for logback, netty and other dependencies (generate it with the GraalVM tracing agent, `-agentlib:native-image-agent`), add `--enable-url-protocols=http` if they load `http` URLs, and register every class they pass to the reflective object converter (`ClassUtil`, user case classes and objects) in their own `reflect-config.json`.
 
 ### Aggregation projections
 
