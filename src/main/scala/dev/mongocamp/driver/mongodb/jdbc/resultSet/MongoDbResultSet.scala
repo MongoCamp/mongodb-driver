@@ -858,7 +858,8 @@ class MongoDbResultSet private[jdbc] (
     }
     val value = BsonConverter.toBson(x)
     currentRow = currentRow.updated(columnLabel, value)
-    rawRow = rawRow.updated(columnLabel, value)
+    // the row of the select as stored: a label that is not the field itself (alias, nested path) is no top-level field of it
+    if (path == columnLabel) rawRow = rawRow.updated(columnLabel, value)
     changedColumns.put(path, value)
   }
 

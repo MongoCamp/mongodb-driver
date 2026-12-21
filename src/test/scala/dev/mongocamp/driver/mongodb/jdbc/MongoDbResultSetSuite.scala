@@ -1036,6 +1036,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       updateDao().insertOne(Document("_id" -> 3, "name" -> "n", "x" -> Document("_id" -> 7))).result()
       val resultSet = connection.createStatement().executeQuery(s"select x._id as _id from $updateCollection")
       assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
       intercept[SQLException](resultSet.deleteRow())
       assertEquals(updateDao().count().result(), 3L)
     }
@@ -1045,6 +1046,8 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     withUpdateDocs {
       val resultSet = connection.createStatement().executeQuery(s"select name, count(*) as cnt from $updateCollection group by name having count(*) > 0")
       assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      val onlyHaving = connection.createStatement().executeQuery(s"select _id, name from $updateCollection having name = 'a'")
+      assertEquals(onlyHaving.getConcurrency, ResultSet.CONCUR_READ_ONLY)
       val withoutGroup = connection.createStatement().executeQuery(s"select count(*) as cnt from $updateCollection having count(*) > 0")
       assertEquals(withoutGroup.getConcurrency, ResultSet.CONCUR_READ_ONLY)
     }
@@ -1059,6 +1062,8 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       val stored = updateDao().find("_id", 1).result()
       assertEquals(stored("name").asString().getValue, "z")
       assert(!stored.contains("n"), stored.toString)
+      assertEquals(resultSet.getString("n"), "z")
+      assert(!resultSet.asInstanceOf[MongoDbResultSet].getDocument.contains("n"))
     }
   }
 
@@ -1071,6 +1076,20 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       resultSet.updateRow()
       val stored = updateDao().find("_id", 1).result()
       assert(!stored.contains("nxt") && !stored.contains("nope"), stored.toString)
+    }
+  }
+
+  test("a column aliased with the name of a field that * brings later is not updatable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select name as age, * from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateInt("age", 99))
+      resultSet.updateString("city", "z")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored("name").asString().getValue, "a")
+      assertEquals(stored("age").asNumber().intValue(), 30)
+      assertEquals(stored("city").asString().getValue, "z")
     }
   }
 
