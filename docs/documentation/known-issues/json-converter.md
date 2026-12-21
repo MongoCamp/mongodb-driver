@@ -16,7 +16,7 @@ For scala 3 you can ignore this issue.
 * a self-containing `java.util.Map`, `Collection` or array is rejected with an `IllegalArgumentException` (instead of a `StackOverflowError`)
 * keys of a `java.util.Map` that are equal after `String.valueOf` are merged, the last one wins
 
-Inside a `Document` (the `BsonJson` path) a `BsonTimestamp` is converted to the date of its seconds (unsigned), the increment is lost. A regular expression is written as its pattern without the options. A UUID binary of the wrong length throws a `BSONException` (`BsonInvalidOperationException` or `BsonSerializationException`) there, and a binary without a UUID subtype becomes the text `"[B@<hash>"`. The conversion of a timestamp to a date is new in 4.0.0, the other cases are not.
+Inside a `Document` (the `BsonJson` path) a `BsonTimestamp` is converted to the date of its seconds (unsigned), the increment is lost. A regular expression is written as its pattern without the options. A UUID binary of the wrong length throws a `BSONException` (`BsonInvalidOperationException` or `BsonSerializationException`) there, and a binary without a UUID subtype becomes the text `"[B@<hash>"`. The conversion of a timestamp to a date is not new (3.3.7 read the seconds as milliseconds); only reading the seconds as unsigned is new in 4.0.0. The other cases are not new either.
 
 `decodeFromJson` has no type information, so an `Enumeration` value is decoded as `String`.
 
