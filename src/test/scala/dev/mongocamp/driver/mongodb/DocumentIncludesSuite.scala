@@ -72,7 +72,8 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   }
 
   test("stringToObjectId should convert String to ObjectId") {
-    val str      = "507f1f77bcf86cd799439011"
+    val str = "507f1f77bcf86cd799439011"
+    @annotation.nowarn("cat=deprecation")
     val objectId = stringToObjectId(str)
     assert(objectId.isInstanceOf[ObjectId])
     assertEquals(objectId.toHexString, str)
