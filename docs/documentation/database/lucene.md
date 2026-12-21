@@ -70,13 +70,16 @@ Clauses are mapped by their kind, independent of their order, like Lucene evalua
 | `a:x OR b:y`           | at least one matches                                                    |
 | `NOT a:x`, `-a:x`      | `a` is not `x`                                                          |
 | `a:x -c:z`, `-c:z a:x` | `a` is `x` and `c` is not `z` (the order does not matter)               |
+| `a:x AND b:y OR c:z`   | Lucene reads this as `+a +b c`: `a` is `x` and `b` is `y`, the optional `c:z` is ignored |
 | `+a:x b:y`             | `a` is `x`; the optional `b:y` does not restrict the result             |
 | `a:x OR b:y -c:z`      | (`a` is `x` or `b` is `y`) and `c` is not `z`                           |
 | `-(a:x AND b:y)`       | not (`a` is `x` and `b` is `y`)                                         |
 | `-status:deleted`      | purely negative: all documents except the matches                       |
 | `*:* -status:deleted`  | all documents except the matches (same as the purely negative query)    |
 
-Optional clauses only count when the query has no required (`+`, `AND`) clause. Then at least one of them has to match. To combine a user query with a restriction of your application, combine the filters on the BSON level (`Filters.and(userFilter, appFilter)`) instead of concatenating query strings.
+Optional clauses only count when their group has no required (`+`, `AND`) clause. Then at least one of them has to match. To combine a user query with a restriction of your application, combine the filters on the BSON level (`Filters.and(userFilter, appFilter)`) instead of concatenating query strings.
+
+Difference from Lucene: Lucene returns no documents for a purely negative query or group. The converter treats a group with only `-` or `NOT` clauses as "all documents except the matches", also for nested groups (`a:x OR (-b:y)` is `a = x OR b != y`).
 
 ### Supported Queries
 The converter supports term, quoted/phrase, range (also open ranges and comparisons), exists, prefix, wildcard and boolean queries and the match all query (`*:*`, which matches every document, while `-*:*` matches none). A boost (`name:John^2`) is ignored, because a filter has no score, the wrapped query is converted. All other query types (for example fuzzy `name:John~` and regular expression `name:/jo.n/` queries) can not be converted, the conversion throws an `IllegalArgumentException` that names the query type. Earlier versions ignored such queries, so the filter matched every document.

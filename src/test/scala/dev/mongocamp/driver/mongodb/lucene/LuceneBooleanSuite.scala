@@ -51,6 +51,22 @@ class LuceneBooleanSuite extends munit.FunSuite {
     assertQuery("a:x OR *:*", "{}")
   }
 
+  test("required match all next to a required clause") {
+    assertQuery("+a:x +*:*", """{"a":{"$eq":"x"}}""")
+  }
+
+  test("minimumShouldMatch 1 next to a required clause makes the optional clauses required") {
+    val builder = new BooleanQuery.Builder()
+    builder.add(new TermQuery(new Term("a", "x")), BooleanClause.Occur.MUST)
+    builder.add(new TermQuery(new Term("b", "y")), BooleanClause.Occur.SHOULD)
+    builder.add(new TermQuery(new Term("c", "z")), BooleanClause.Occur.SHOULD)
+    builder.setMinimumNumberShouldMatch(1)
+    assertEquals(
+      LuceneQueryConverter.toDocument(builder.build()).toBsonDocument,
+      BsonDocument.parse("""{"$and":[{"a":{"$eq":"x"}},{"$or":[{"b":{"$eq":"y"}},{"c":{"$eq":"z"}}]}]}""")
+    )
+  }
+
   test("minimumShouldMatch greater than one is rejected") {
     val builder = new BooleanQuery.Builder()
     List("a", "b", "c").foreach(field => builder.add(new TermQuery(new Term(field, "x")), BooleanClause.Occur.SHOULD))
