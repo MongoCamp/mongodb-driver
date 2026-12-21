@@ -1,7 +1,38 @@
 [
   {
+    "name": "dev.mongocamp.driver.mongodb.Aggregate$ZeroDividendStrategy$",
+    "allDeclaredFields": true,
+    "allDeclaredMethods": true,
+    "allPublicMethods": true
+  },
+  {
+    "name": "dev.mongocamp.driver.mongodb.database.TopologyType$",
+    "allDeclaredFields": true,
+    "allDeclaredMethods": true,
+    "allPublicMethods": true
+  },
+  {
     "name": "dev.mongocamp.driver.mongodb.server.ServerBackend$",
     "allDeclaredFields": true,
-    "allDeclaredMethods": true
+    "allDeclaredMethods": true,
+    "allPublicMethods": true
+  },
+  {
+    "name": "dev.mongocamp.driver.mongodb.sql.SQLCommandType$",
+    "allDeclaredFields": true,
+    "allDeclaredMethods": true,
+    "allPublicMethods": true
+  },
+  {
+    "name": "dev.mongocamp.driver.mongodb.sync.SyncDirection$",
+    "allDeclaredFields": true,
+    "allDeclaredMethods": true,
+    "allPublicMethods": true
+  },
+  {
+    "name": "dev.mongocamp.driver.mongodb.sync.SyncStrategy$",
+    "allDeclaredFields": true,
+    "allDeclaredMethods": true,
+    "allPublicMethods": true
   }
 ]
