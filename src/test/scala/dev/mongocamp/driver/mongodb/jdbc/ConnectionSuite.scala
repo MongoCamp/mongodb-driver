@@ -773,16 +773,38 @@ class ConnectionSuite extends BaseJdbcSuite {
   test("abort closes the connection") {
     val c        = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    val ran      = new java.util.concurrent.CountDownLatch(1)
+    val counting = new Executor {
+      override def execute(command: Runnable): Unit = executor.execute(new Runnable {
+        override def run(): Unit = {
+          command.run()
+          ran.countDown()
+        }
+      })
+    }
     try {
-      c.abort(executor)
-      val deadline = System.currentTimeMillis() + 5000
-      while (!c.isClosed && System.currentTimeMillis() < deadline) Thread.sleep(20)
+      c.abort(counting)
+      assert(c.isClosed)
+      assert(ran.await(5, java.util.concurrent.TimeUnit.SECONDS), "the close did not run on the executor")
       assert(c.isClosed)
     }
     finally {
       executor.shutdownNow()
       if (!c.isClosed) c.close()
     }
+  }
+
+  test("abort with a rejecting executor throws SQLException and still closes the connection") {
+    val c        = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    executor.shutdown()
+    val e = intercept[java.sql.SQLException](c.abort(executor))
+    assert(e.getCause.isInstanceOf[java.util.concurrent.RejectedExecutionException])
+    assert(c.isClosed)
+    // the client is released: a ping on the closed connection does not reach the server
+    assert(!c.isValid(1))
+    val provider = c.asInstanceOf[MongoJdbcConnection].getDatabaseProvider
+    intercept[Exception](provider.runCommand(org.mongodb.scala.bson.collection.immutable.Document("ping" -> 1)).result(2))
   }
 
   test("abort on a closed connection does not throw") {
