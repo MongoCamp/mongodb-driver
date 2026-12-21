@@ -23,6 +23,7 @@ def withTransaction[T](block: ClientSession => T): T
 ### Error behavior
 
 * If `commitTransaction` fails, that error is thrown unchanged. No abort is attempted, because the driver does not allow `abortTransaction` after a commit attempt.
+* If the commit fails with the error label `UnknownTransactionCommitResult`, only the commit is retried (`dev.mongocamp.mongodb.transaction.commitRetries`, default 3 retries); `block` is not run again. When the retries are used up, the last error is thrown. One commit waits at most `dev.mongocamp.mongodb.transaction.commitMaxWait` (default 60s).
 * If `block` throws, the transaction is aborted and the original exception is re-thrown. An error raised by the abort itself is attached to it and available via `getSuppressed`.
 
 ### Example — commit

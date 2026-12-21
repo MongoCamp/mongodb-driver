@@ -171,8 +171,9 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     session.startTransaction()
     try DatabaseProvider.runTransaction(
         block(session),
-        awaitVoidPublisher(session.commitTransaction()),
-        awaitVoidPublisher(session.abortTransaction())
+        awaitVoidPublisher(session.commitTransaction(), DatabaseProvider.configuredCommitMaxWait),
+        awaitVoidPublisher(session.abortTransaction()),
+        DatabaseProvider.configuredCommitRetries
       )
     finally session.close()
   }
@@ -339,7 +340,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 
   case class DocumentDao(provider: DatabaseProvider, collectionName: String) extends MongoDAO[Document](provider, collectionName)
 
-  private def awaitVoidPublisher[T](publisher: Publisher[T]): Unit = {
+  private def awaitVoidPublisher[T](publisher: Publisher[T], maxWait: Duration = DefaultMaxWaitDuration): Unit = {
     val promise = Promise[Unit]()
     publisher.subscribe(new Subscriber[T] {
       override def onSubscribe(s: Subscription): Unit = s.request(Long.MaxValue)
@@ -347,7 +348,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
       override def onError(t: Throwable): Unit        = promise.failure(t)
       override def onComplete(): Unit                 = promise.success(())
     })
-    Await.result(promise.future, DefaultMaxWaitDuration)
+    Await.result(promise.future, maxWait)
   }
 
 }
@@ -369,10 +370,29 @@ object DatabaseProvider {
       case _: com.typesafe.config.ConfigException => DefaultDaoCacheSize
     }
 
+  private[mongodb] val DefaultCommitRetries = 3
+  private[mongodb] val DefaultCommitMaxWait  = 60.seconds
+
+  private val TransactionConfigPath = "dev.mongocamp.mongodb.transaction"
+
+  private object TransactionConfig extends ConfigHelper
+
+  private[database] def configuredCommitRetries: Int =
+    try math.max(TransactionConfig.intConfig(TransactionConfigPath, "commitRetries", DefaultCommitRetries), 0)
+    catch {
+      case _: com.typesafe.config.ConfigException => DefaultCommitRetries
+    }
+
+  private[database] def configuredCommitMaxWait: FiniteDuration =
+    try TransactionConfig.durationConfig(TransactionConfigPath, "commitMaxWait", DefaultCommitMaxWait)
+    catch {
+      case _: com.typesafe.config.ConfigException => DefaultCommitMaxWait
+    }
+
   private[database] def newDaoCache(size: Int): Cache[String, MongoDAO[Document]] =
     Caffeine.newBuilder().maximumSize(math.max(size, 0).toLong).build[String, MongoDAO[Document]]()
 
-  private[mongodb] def runTransaction[T](block: => T, commit: => Unit, abort: => Unit): T = {
+  private[mongodb] def runTransaction[T](block: => T, commit: => Unit, abort: => Unit, commitRetries: Int = 3): T = {
     val result =
       try block
       catch {
@@ -384,7 +404,21 @@ object DatabaseProvider {
           }
           throw ex
       }
-    commit
+    // only the commit is retried (the block ran once); abort is not called when the retries are used up,
+    // the commit error is rethrown as before
+    var attempt = 0
+    var done    = false
+    while (!done) {
+      try {
+        commit
+        done = true
+      }
+      catch {
+        case ex: com.mongodb.MongoException
+            if ex.hasErrorLabel(com.mongodb.MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL) && attempt < commitRetries =>
+          attempt += 1
+      }
+    }
     result
   }
 

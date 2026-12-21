@@ -107,6 +107,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 ### Transactions
 
 * A failed commit in `withTransaction` throws the driver exception (for example `MongoException`) instead of `IllegalStateException`. Errors of the abort are suppressed. `runTransaction` rethrows the original exception when abort rethrows the same instance.
+* `withTransaction` retries the commit when it fails with the error label `UnknownTransactionCommitResult` (`dev.mongocamp.mongodb.transaction.commitRetries`, default 3 retries). The block is not run again. When the retries are used up, the last commit error is rethrown and the transaction is not aborted. A single commit waits at most `commitMaxWait` (default 60s, before 10s).
 
 ### Config and TLS
 
@@ -232,6 +233,8 @@ All properties can be set in `application.conf` or as system properties, see [Co
 |---|---|---|
 | `dev.mongocamp.mongodb.sql.parseCacheSize` | `256` | parsed SQL statements kept in the parse cache, `0` or less turns it off |
 | `dev.mongocamp.mongodb.jdbc.schemaSampleSize` | `1000` | documents per collection that `getColumns` analyses (random sample), `0` or less analyses every document |
+| `dev.mongocamp.mongodb.transaction.commitRetries` | `3` | retries of the commit in `withTransaction` after `UnknownTransactionCommitResult`, `0` turns the retry off |
+| `dev.mongocamp.mongodb.transaction.commitMaxWait` | `60s` | maximum wait for one commit in `withTransaction` |
 | `dev.mongocamp.mongodb.dao.cacheSize` | `10000` | collection DAOs kept in the DAO cache of a `DatabaseProvider`, rarely used entries are evicted, `0` or less keeps none |
 | `dev.mongocamp.mongodb.import.batchSize` | `1000` | documents per bulk write of `importJsonFile`, a value `<= 0` falls back to the default |
 
