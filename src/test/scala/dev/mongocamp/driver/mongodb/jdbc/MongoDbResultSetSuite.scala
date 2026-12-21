@@ -302,25 +302,74 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assert(resultSet.isLast)
   }
 
+  // Task 19 (RED): forward-only navigation per JDBC spec
+  test("isAfterLast only after the end") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.next())
+    assert(resultSet.next())
+    assert(resultSet.isLast)
+    assert(!resultSet.isAfterLast)
+    assert(!resultSet.next())
+    assert(resultSet.isAfterLast)
+  }
+
+  test("scroll methods throw") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    intercept[SQLException](resultSet.first())
+    intercept[SQLException](resultSet.last())
+    intercept[SQLException](resultSet.beforeFirst())
+    intercept[SQLException](resultSet.afterLast())
+    intercept[SQLException](resultSet.absolute(1))
+    intercept[SQLException](resultSet.relative(1))
+    intercept[SQLException](resultSet.previous())
+  }
+
+  test("getBinaryStream returns bytes and null for a null column, getUnicodeStream is not supported") {
+    val bytes = scala.Array[Byte](1, 2, 3, 4)
+    val data  = List(Document("id" -> 1, "bin" -> new org.bson.BsonBinary(bytes), "nothing" -> org.bson.BsonNull.VALUE))
+    val rs    = new MongoDbResultSet(null, data, 0)
+    assert(rs.next())
+    assertEquals(rs.getBytes("bin").toList, bytes.toList)
+    val in = rs.getBinaryStream("bin")
+    assert(in != null)
+    assertEquals(in.readAllBytes().toList, rs.getBytes("bin").toList)
+    assertEquals(rs.getBinaryStream("nothing"), null)
+    intercept[SQLFeatureNotSupportedException](rs.getUnicodeStream("bin"))
+    intercept[SQLFeatureNotSupportedException](rs.getUnicodeStream(1))
+  }
+
+  test("getByte and getShort saturate") {
+    def rs(v: Int): ResultSet = {
+      val r = new MongoDbResultSet(null, List(Document("v" -> v)), 0)
+      assert(r.next())
+      r
+    }
+    assertEquals(rs(300).getByte("v"), 127.toByte)
+    assertEquals(rs(-300).getByte("v"), (-128).toByte)
+    assertEquals(rs(70000).getShort("v"), 32767.toShort)
+    assertEquals(rs(-70000).getShort("v"), (-32768).toShort)
+    assertEquals(rs(300).getByte(1), 127.toByte)
+  }
+
+  test("getBigDecimal of double 0.1 is 0.1") {
+    val r = new MongoDbResultSet(null, List(Document("v" -> 0.1)), 0)
+    assert(r.next())
+    assertEquals(r.getBigDecimal("v"), new java.math.BigDecimal("0.1"))
+    assertEquals(r.getBigDecimal(1), new java.math.BigDecimal("0.1"))
+  }
+
   test("getRow() should return the correct row number") {
     val resultSet = initializeResultSet()
     resultSet.next()
     assertEquals(resultSet.getRow, 1)
   }
 
-  test("absolute() should return false") {
+  test("absolute(), relative() and previous() throw on a forward-only result set") {
     val resultSet = initializeResultSet()
-    assert(!resultSet.absolute(1))
-  }
-
-  test("relative() should return false") {
-    val resultSet = initializeResultSet()
-    assert(!resultSet.relative(1))
-  }
-
-  test("previous() should return false") {
-    val resultSet = initializeResultSet()
-    assert(!resultSet.previous())
+    intercept[SQLException](resultSet.absolute(1))
+    intercept[SQLException](resultSet.relative(1))
+    intercept[SQLException](resultSet.previous())
   }
 
   test("getFetchDirection() should return FETCH_FORWARD") {
@@ -537,12 +586,14 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     intercept[SQLException](resultSet.updateCharacterStream("does_not_exist", chars, 1))
   }
 
-  test("null values for not implemented get methods") {
+  test("getUnicodeStream is not supported and getBinaryStream follows getBytes") {
     val resultSet = initializeResultSet()
-    assertEquals(resultSet.getUnicodeStream(1), null)
-    assertEquals(resultSet.getBinaryStream(1), null)
-    assertEquals(resultSet.getUnicodeStream("id"), null)
-    assertEquals(resultSet.getBinaryStream("id"), null)
+    resultSet.next()
+    intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream(1))
+    intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream("id"))
+    // getBinaryStream follows getBytes: the text "test_name" is no byte list, a missing value is null
+    intercept[NumberFormatException](resultSet.getBytes("name"))
+    intercept[NumberFormatException](resultSet.getBinaryStream("name"))
   }
 
   test("text readers throw for an unknown column and read the value of a known one") {
@@ -583,31 +634,31 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
   private def rowsOf(count: Int): MongoDbResultSet =
     new MongoDbResultSet(null, (1 to count).map(i => Document("id" -> i)).toList, 0)
 
-  test("characterization: positions for 0 rows") {
+  test("positions for 0 rows are all false") {
     val rs = rowsOf(0)
-    assertEquals(positions(rs), List(true, false, true, true, 0))
+    assertEquals(positions(rs), List(false, false, false, false, 0))
     assert(!rs.next())
-    assertEquals(positions(rs), List(true, false, true, true, 0))
+    assertEquals(positions(rs), List(false, false, false, false, 0))
   }
 
-  test("characterization: positions for 1 row") {
+  test("positions for 1 row") {
     val rs = rowsOf(1)
     assertEquals(positions(rs), List(true, false, false, false, 0))
     assert(rs.next())
-    assertEquals(positions(rs), List(false, true, true, true, 1))
+    assertEquals(positions(rs), List(false, true, true, false, 1))
     assert(!rs.next())
-    assertEquals(positions(rs), List(false, true, true, true, 0))
+    assertEquals(positions(rs), List(false, false, false, true, 0))
   }
 
-  test("characterization: positions for 2 rows") {
+  test("positions for 2 rows") {
     val rs = rowsOf(2)
     assertEquals(positions(rs), List(true, false, false, false, 0))
     assert(rs.next())
     assertEquals(positions(rs), List(false, true, false, false, 1))
     assert(rs.next())
-    assertEquals(positions(rs), List(false, false, true, true, 2))
+    assertEquals(positions(rs), List(false, false, true, false, 2))
     assert(!rs.next())
-    assertEquals(positions(rs), List(false, false, true, true, 0))
+    assertEquals(positions(rs), List(false, false, false, true, 0))
   }
 
   test("characterization: metadata of heterogeneous rows is the union of keys, the first present value decides the type") {

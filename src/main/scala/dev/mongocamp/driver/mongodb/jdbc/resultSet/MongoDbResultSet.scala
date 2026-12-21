@@ -195,6 +195,9 @@ class MongoDbResultSet private[jdbc] (
   /** Set by the statement of a streaming result set: the fetch size it reads with (0 for a materialised result). */
   @volatile private[jdbc] var streamFetchSize: Int = 0
 
+  // true once next() returned false: only then is the cursor after the last row
+  private var afterLastRow: Boolean = false
+
   override def next(): Boolean = {
     checkClosed()
     if (sourceHasNext) {
@@ -211,6 +214,7 @@ class MongoDbResultSet private[jdbc] (
       currentRow = null
       rawRow = null
       positioned()
+      afterLastRow = true
       false
     }
   }
@@ -234,12 +238,12 @@ class MongoDbResultSet private[jdbc] (
 
   override def getByte(columnIndex: Int): Byte = {
     checkClosed()
-    getInt(columnIndex).toByte
+    getByte(metaData.getColumnName(columnIndex))
   }
 
   override def getShort(columnIndex: Int): Short = {
     checkClosed()
-    getInt(columnIndex).toShort
+    getShort(metaData.getColumnName(columnIndex))
   }
 
   override def getInt(columnIndex: Int): Int = {
@@ -282,12 +286,12 @@ class MongoDbResultSet private[jdbc] (
 
   override def getUnicodeStream(columnIndex: Int): InputStream = {
     checkClosed()
-    null
+    sqlFeatureNotSupported("getUnicodeStream is deprecated in JDBC and not supported, use getCharacterStream")
   }
 
   override def getBinaryStream(columnIndex: Int): InputStream = {
     checkClosed()
-    null
+    getBinaryStream(metaData.getColumnName(columnIndex))
   }
 
   override def getString(columnLabel: String): String = {
@@ -327,12 +331,12 @@ class MongoDbResultSet private[jdbc] (
 
   override def getByte(columnLabel: String): Byte = {
     checkClosed()
-    getInt(columnLabel).toByte
+    saturate(getLong(columnLabel), Byte.MinValue.toLong, Byte.MaxValue.toLong).toByte
   }
 
   override def getShort(columnLabel: String): Short = {
     checkClosed()
-    getInt(columnLabel).toShort
+    saturate(getLong(columnLabel), Short.MinValue.toLong, Short.MaxValue.toLong).toShort
   }
 
   override def getInt(columnLabel: String): Int = {
@@ -425,12 +429,14 @@ class MongoDbResultSet private[jdbc] (
 
   private def doubleToBigDecimal(value: Double, columnLabel: String): java.math.BigDecimal = {
     if (value.isNaN || value.isInfinite) throw notConvertible(value.toString, columnLabel)
-    else new java.math.BigDecimal(value)
+    else java.math.BigDecimal.valueOf(value)
   }
 
   private def notConvertible(value: String, columnLabel: String): SQLException = {
     new SQLException(s"Value $value of column $columnLabel cannot be converted to BigDecimal")
   }
+
+  private def saturate(value: Long, min: Long, max: Long): Long = if (value > max) max else if (value < min) min else value
 
   private def clampToInt(value: Long): Int = {
     if (value > Int.MaxValue) Int.MaxValue else if (value < Int.MinValue) Int.MinValue else value.toInt
@@ -525,12 +531,12 @@ class MongoDbResultSet private[jdbc] (
 
   override def getUnicodeStream(columnLabel: String): InputStream = {
     checkClosed()
-    null
+    sqlFeatureNotSupported("getUnicodeStream is deprecated in JDBC and not supported, use getCharacterStream")
   }
 
   override def getBinaryStream(columnLabel: String): InputStream = {
     checkClosed()
-    null
+    Option(getBytes(columnLabel)).map(bytes => new ByteArrayInputStream(bytes): InputStream).orNull
   }
 
   override def getWarnings: SQLWarning = {
@@ -613,35 +619,38 @@ class MongoDbResultSet private[jdbc] (
 
   override def isBeforeFirst: Boolean = {
     checkClosed()
-    index == 0
+    // false for a result without rows
+    index == 0 && !afterLastRow && sourceHasNext
   }
 
   override def isAfterLast: Boolean = {
     checkClosed()
-    !sourceHasNext
+    afterLastRow && index > 0
   }
 
   override def isFirst: Boolean = {
     checkClosed()
-    index == 1
+    currentRow != null && index == 1
   }
 
   override def isLast: Boolean = {
     checkClosed()
-    !sourceHasNext
+    currentRow != null && !sourceHasNext
   }
 
-  override def beforeFirst(): Unit = {
+  // the result set is TYPE_FORWARD_ONLY: the scroll methods are not allowed
+  private def forwardOnly[A](): A = {
     checkClosed()
+    throw new SQLException("Result set type is TYPE_FORWARD_ONLY")
   }
 
-  override def afterLast(): Unit = {
-    checkClosed()
-  }
+  override def beforeFirst(): Unit = forwardOnly[Unit]()
 
-  override def first(): Boolean = isBeforeFirst
+  override def afterLast(): Unit = forwardOnly[Unit]()
 
-  override def last(): Boolean = isLast
+  override def first(): Boolean = forwardOnly[Boolean]()
+
+  override def last(): Boolean = forwardOnly[Boolean]()
 
   override def getRow: Int = {
     checkClosed()
@@ -653,20 +662,11 @@ class MongoDbResultSet private[jdbc] (
     }
   }
 
-  override def absolute(row: Int): Boolean = {
-    checkClosed()
-    false
-  }
+  override def absolute(row: Int): Boolean = forwardOnly[Boolean]()
 
-  override def relative(rows: Int): Boolean = {
-    checkClosed()
-    false
-  }
+  override def relative(rows: Int): Boolean = forwardOnly[Boolean]()
 
-  override def previous(): Boolean = {
-    checkClosed()
-    false
-  }
+  override def previous(): Boolean = forwardOnly[Boolean]()
 
   override def setFetchDirection(direction: Int): Unit = sqlFeatureNotSupported()
 
@@ -1308,10 +1308,11 @@ class MongoDbResultSet private[jdbc] (
 
   private def convertReaderToString(reader: Reader): String = {
     val buffer = new StringBuilder
-    var c      = reader.read()
-    while (c != -1) {
-      buffer.append(c.toChar)
-      c = reader.read()
+    val chars  = new scala.Array[Char](8192)
+    var n      = reader.read(chars)
+    while (n != -1) {
+      buffer.appendAll(chars, 0, n)
+      n = reader.read(chars)
     }
     buffer.toString()
   }
