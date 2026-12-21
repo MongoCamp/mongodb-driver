@@ -36,6 +36,9 @@ The connection is always in auto-commit mode, MongoDB statements are applied imm
 
 `rollback()` does not undo statements that are already applied (for example a failed Liquibase changeset stays partly applied). For real MongoDB transactions use the DAO / `ClientSession` API, see [Transactions](../database/transactions.md).
 
+### Read-only connections
+After `Connection.setReadOnly(true)` every statement that is not a read throws a `java.sql.SQLException` with SQLState `25006` (`connection is read-only`): `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `ALTER`, `executeBatch` with such an entry, and `ResultSet.update*`, `updateRow`, `insertRow` and `deleteRow`. `SELECT`, `SHOW TABLES`, `SHOW DATABASES` and `EXECUTE`/`CALL` keep working. `DatabaseMetaData.isReadOnly()` reports the flag of the connection; `setReadOnly(false)` allows writes again.
+
 ### Liquibase
 
 The driver can be used to migrate your database with Liquibase, see `LiquibaseJdbcSuite` in the tests of the repository for an example. The `mergeColumns` change works too: its `UPDATE ... SET c = a || ' ' || b` runs as an update pipeline (MongoDB 4.2 or newer).
