@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.json
 
+import io.circe.DecodingFailure
 import io.circe.Json
 
 /** Task 10b (RED until the seam exists): decoding valid date strings never takes the exception path, invalid strings keep the old `DecodingFailure`
@@ -78,5 +79,11 @@ class DateDecodeSuite extends munit.FunSuite {
 
   test("invalid strings still give the JDK message of an unparsable string") {
     assertEquals(decodeDate("not-a-date").left.toOption.map(_.message), Some("Text 'not-a-date' could not be parsed at index 0"))
+  }
+
+  test("invalid date string is a DecodingFailure for Date, DateTime and ObjectId") {
+    assert(DateCodec.decodeJson(Json.fromString("nope")).left.exists(_.isInstanceOf[DecodingFailure]))
+    assert(DateTimeCodec.decodeJson(Json.fromString("nope")).left.exists(_.isInstanceOf[DecodingFailure]))
+    assert(ObjectIdCodec.decodeJson(Json.fromString("xyz")).left.exists(_.isInstanceOf[DecodingFailure]))
   }
 }
