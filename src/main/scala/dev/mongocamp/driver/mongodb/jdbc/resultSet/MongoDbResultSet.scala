@@ -871,10 +871,11 @@ class MongoDbResultSet private[jdbc] (
       throw new SQLException("The _id column cannot be updated")
     }
     val value = BsonConverter.toBson(x)
-    currentRow = currentRow.updated(columnLabel, value)
     // getDocument is the row as selected, keyed by the labels: a top-level label (also an alias) keeps its value, a nested path label is
-    // written into the nested document (never as a flat dotted key)
-    rawRow = if (columnLabel.contains('.')) setNested(rawRow, columnLabel.split('.').toList, value) else rawRow.updated(columnLabel, value)
+    // written into the nested document (never as a flat dotted key); computed first, setNested may throw and the row must stay unchanged
+    val newRawRow = if (columnLabel.contains('.')) setNested(rawRow, columnLabel.split('.').toList, value) else rawRow.updated(columnLabel, value)
+    currentRow = currentRow.updated(columnLabel, value)
+    rawRow = newRawRow
     changedColumns.put(path, value)
   }
 

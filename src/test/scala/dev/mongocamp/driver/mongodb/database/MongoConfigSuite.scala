@@ -169,6 +169,14 @@ class MongoConfigSuite extends FunSuite {
     assertEquals(plain.connectionString, "mongodb://localhost:27018/config_test")
   }
 
+  test("connectionString of a bracketed IPv6 host and of IPv6 entries of serverAddressList") {
+    val bracketed = DatabaseProvider(MongoConfig("config_test", host = "[::1]", port = 27018))
+    assertEquals(bracketed.connectionString, "mongodb://[::1]:27018/config_test")
+    val withList = DatabaseProvider(MongoConfig("config_test", host = "localhost", port = 27017, serverAddressList = List(MongoConfig.extractServerAddressFromString("[::2]:27019"))))
+    assertEquals(withList.connectionString, "mongodb://localhost:27017,[::2]:27019/config_test")
+    assertEquals(new com.mongodb.ConnectionString(withList.connectionString).getHosts.size(), 2)
+  }
+
   test("fromPath without database reports the missing key") {
     val error = intercept[IllegalArgumentException](MongoConfig.fromPath("config.test.nodb"))
     assert(error.getMessage.contains("config.test.nodb.database"), error.getMessage)
