@@ -336,4 +336,83 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
     assert(names.contains("people"), names.toString)
     assertEquals(names.toSet, expectedNames)
   }
+
+  // (5) alias and join: the base table is filtered before the alias and $lookup stages (Task 21) -----------------------------------------
+
+  private def withTask21Data[T](body: => T): T = {
+    val peopleDao = TestDatabase.provider.dao("t21_people")
+    val ordersDao = TestDatabase.provider.dao("t21_orders")
+    peopleDao.drop().result()
+    ordersDao.drop().result()
+    peopleDao.insertMany(List(Document("_id" -> 1, "name" -> "Ann", "age" -> 35), Document("_id" -> 2, "name" -> "Bob", "age" -> 25), Document("_id" -> 3, "name" -> "Cid", "age" -> 40))).result()
+    ordersDao
+      .insertMany(
+        List(
+          Document("_id" -> 10, "pid" -> 1, "x" -> 1),
+          Document("_id" -> 11, "pid" -> 1, "x" -> 2),
+          Document("_id" -> 12, "pid" -> 3, "x" -> 2),
+          Document("_id" -> 13, "pid" -> 2, "x" -> 1)
+        )
+      )
+      .result()
+    try body
+    finally {
+      peopleDao.drop().result()
+      ordersDao.drop().result()
+    }
+  }
+
+  private def parsed(json: String*): List[BsonDocument] = json.toList.map(org.bson.BsonDocument.parse(_))
+
+  // the $match of a stage as its only condition: field -> operator document
+  private def matchedFields(stage: BsonDocument): Set[String] =
+    if (stage.containsKey("$match")) stage.get("$match").asDocument().keySet().asScala.toSet else Set.empty
+
+  private def assertAgeGreater30(stage: BsonDocument, context: String): Unit = {
+    assertEquals(matchedFields(stage), Set("age"), context)
+    assertEquals(stage.get("$match").asDocument().get("age").asDocument().get("$gt").asNumber().longValue(), 30L, context)
+  }
+
+  test("characterization: single table alias keeps labels and values") {
+    withTask21Data {
+      assertEquals(runRows("select * from t21_people p where p.age > 30"), parsed("""{"_id": 1, "name": "Ann", "age": 35}""", """{"_id": 3, "name": "Cid", "age": 40}"""))
+      assertEquals(
+        runRows("select p.name from t21_people p where p.age > 30 order by p.name"),
+        parsed("""{"name": "Ann", "p": {"name": "Ann"}}""", """{"name": "Cid", "p": {"name": "Cid"}}""")
+      )
+    }
+  }
+
+  test("characterization: join with a base filter and a joined filter keeps labels and values") {
+    withTask21Data {
+      assertEquals(
+        runRows("select p.name, o.x from t21_people p join t21_orders o on p._id = o.pid where p.age > 30 and o.x = 1"),
+        parsed("""{"name": "Ann", "x": 1, "p": {"name": "Ann"}, "o": {"x": 1}}""")
+      )
+    }
+  }
+
+  test("RED: single table alias has no $$ROOT stage") {
+    List("select * from t21_people p where p.age > 30", "select p.name from t21_people p where p.age > 30 order by p.name").foreach {
+      sql =>
+        val pipeline = stages(sql)
+        assert(!pipeline.exists(_.toJson.contains("$$ROOT")), s"$sql: $pipeline")
+        assertAgeGreater30(pipeline.head, sql)
+    }
+  }
+
+  test("RED: join pushes base filter first") {
+    withTask21Data {
+      val sql      = "select p.name, o.x from t21_people p join t21_orders o on p._id = o.pid where p.age > 30 and o.x = 1"
+      val pipeline = stages(sql)
+      assertAgeGreater30(pipeline.head, pipeline.toString)
+      val lookupIndex = pipeline.indexWhere(_.containsKey("$lookup"))
+      assert(lookupIndex > 0, pipeline.toString)
+      assert(pipeline.drop(lookupIndex + 1).exists(stage => matchedFields(stage) == Set("o.x")), pipeline.toString)
+      assertEquals(
+        runRows(sql),
+        parsed("""{"name": "Ann", "x": 1, "p": {"name": "Ann"}, "o": {"x": 1}}""")
+      )
+    }
+  }
 }
