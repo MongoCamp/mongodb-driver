@@ -393,8 +393,16 @@ class BsonConverterSuite extends munit.FunSuite {
   }
 
   test("too large BigInt throws") {
-    val tooLarge = "1" + "0" * 34
+    val tooLarge = "1" * 35
     intercept[IllegalArgumentException](BsonConverter.toBson(BigInt(tooLarge)))
     intercept[IllegalArgumentException](BsonConverter.toBson(new java.math.BigInteger(tooLarge)))
+  }
+
+  test("BigInt exactly representable as Decimal128 is stored") {
+    val value = "1" + "0" * 34
+    val expected = BsonDecimal128(org.bson.types.Decimal128.parse("1E+34"))
+    assertEquals(BsonConverter.toBson(BigInt(value)), expected)
+    assertEquals(BsonConverter.toBson(new java.math.BigInteger(value)), expected)
+    assertEquals(expected.getValue.bigDecimalValue().toBigIntegerExact, new java.math.BigInteger(value))
   }
 }
