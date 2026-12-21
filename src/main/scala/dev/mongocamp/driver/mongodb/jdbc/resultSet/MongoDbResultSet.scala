@@ -429,7 +429,11 @@ class MongoDbResultSet private[jdbc] (
 
   private def doubleToBigDecimal(value: Double, columnLabel: String): java.math.BigDecimal = {
     if (value.isNaN || value.isInfinite) throw notConvertible(value.toString, columnLabel)
-    else java.math.BigDecimal.valueOf(value)
+    else {
+      // valueOf(1e7) is 1.0E+7 (negative scale): a plain integral value keeps scale 0
+      val result = java.math.BigDecimal.valueOf(value)
+      if (result.scale < 0) result.setScale(0) else result
+    }
   }
 
   private def notConvertible(value: String, columnLabel: String): SQLException = {
@@ -512,7 +516,13 @@ class MongoDbResultSet private[jdbc] (
         .filterNot(
           s => s.trim.isEmpty
         )
-        .map(_.trim.toByte)
+        .map(
+          part =>
+            try part.trim.toByte
+            catch {
+              case e: NumberFormatException => throw new java.sql.SQLDataException(s"Value cannot be converted to bytes: $text", e)
+            }
+        )
     }
 
   override def getDate(columnLabel: String): Date = getDate(columnLabel, null.asInstanceOf[Calendar])
