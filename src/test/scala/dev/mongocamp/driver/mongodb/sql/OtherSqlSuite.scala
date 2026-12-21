@@ -172,4 +172,8 @@ class OtherSqlSuite extends BasePersonSuite {
     }
     finally dao.drop().resultList()
   }
+
+  test("an unknown SHOW command is rejected at construction") {
+    intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder("SHOW FOO"))
+  }
 }

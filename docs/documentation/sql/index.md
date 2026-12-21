@@ -18,7 +18,8 @@ The driver also supports a [JDBC driver](jdbc-driver.md) to use the SQL queries 
 | `DROP INDEX` | yes | the collection must be part of the name, e.g. `DROP INDEX people.idx_name` |
 | `SHOW TABLES` | yes | |
 | `SHOW DATABASES` / `SHOW SCHEMAS` | yes | |
-| `CREATE TABLE`, `ALTER TABLE` | yes | handled by the query holder, not covered by the SQL test suites |
+| `CREATE TABLE` | partly | only creates the collection (columns and types are ignored); not covered by the SQL test suites |
+| `ALTER TABLE` | no-op | changes nothing and reports `changed`; not covered by the SQL test suites |
 | `EXECUTE` | partly | only `current_schema` |
 | `DROP DATABASE` | no | is parsed, but not executed |
 | Subselects | no | |
@@ -104,3 +105,7 @@ A `WHERE` on a single table with an alias (`FROM people p WHERE p.age > 30`) rea
 * **`NOT LIKE`, `ILIKE`, `NOT ILIKE`:** `NOT LIKE` negates the match. `ILIKE` is parsed and behaves exactly like `LIKE` (which is already case-insensitive).
 * **`ESCAPE`:** `LIKE 'a!%b' ESCAPE '!'` takes a single character literal; the escape character followed by `%`, `_` or itself is that literal character, anything else throws an `IllegalArgumentException`. Without `ESCAPE` a backslash in a pattern is a normal character.
 * **Shared translation:** the SQL `LIKE` and the JDBC `DatabaseMetaData` patterns (`getTables`, `getColumns`, `getSchemas`) use the same pattern translation, but the metadata methods compare in Java, with the backslash as fixed escape character and a case-sensitive match. A backslash before any other character than `%`, `_` or a backslash, or at the end of a metadata pattern, is a literal backslash.
+
+## Date literals
+
+Date and timestamp literals are interpreted in the time zone of the JVM (`user.timezone`), then stored as UTC dates.

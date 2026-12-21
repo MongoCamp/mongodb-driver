@@ -1808,6 +1808,20 @@ class SelectSqlSuite extends BasePersonSuite {
     assert(sub.getMessage.contains("a subquery in JOIN is not supported"), sub.getMessage)
   }
 
+  test("a JOIN ON with AND is rejected as not a single equality") {
+    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](
+      MongoSqlQueryHolder("SELECT * FROM a JOIN b ON a.x = b.y AND a.z = b.w")
+    )
+    assert(e.getMessage.contains("single equality"), e.getMessage)
+  }
+
+  test("a JOIN ON with a non-equality comparison is rejected as not a single equality") {
+    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](
+      MongoSqlQueryHolder("SELECT * FROM a JOIN b ON a.x > b.y")
+    )
+    assert(e.getMessage.contains("single equality"), e.getMessage)
+  }
+
   test("the same label for columns that differ only in case is ambiguous") {
     val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("SELECT Age AS x, age AS x FROM people"))
     assert(e.getMessage.contains("ambiguous column 'x'"), e.getMessage)
