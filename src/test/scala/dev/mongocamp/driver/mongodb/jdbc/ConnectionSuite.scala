@@ -261,10 +261,6 @@ class ConnectionSuite extends BaseJdbcSuite {
     finally own.close()
   }
 
-  test("abort should not throw an exception") {
-    connection.abort(null.asInstanceOf[Executor])
-  }
-
   test("setNetworkTimeout should not throw an exception") {
     connection.setNetworkTimeout(null.asInstanceOf[Executor], 0)
   }
@@ -391,13 +387,6 @@ class ConnectionSuite extends BaseJdbcSuite {
     assert(!statement.isClosed)
     c.close()
     assert(statement.isClosed)
-  }
-
-  test("isValid returns false on a closed connection and true on an open one") {
-    val c = new MongoJdbcConnection(countingProvider(new java.util.concurrent.atomic.AtomicInteger(0)))
-    assert(c.isValid(1))
-    c.close()
-    assert(!c.isValid(1))
   }
 
   test("closing a statement twice is a no-op") {
@@ -778,5 +767,70 @@ class ConnectionSuite extends BaseJdbcSuite {
       val count = c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (3, 'c')")
       assertEquals(count, 1)
     }
+  }
+
+  // RED (Task 16): abort is a no-op today
+  test("abort closes the connection") {
+    val c        = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    try {
+      c.abort(executor)
+      val deadline = System.currentTimeMillis() + 5000
+      while (!c.isClosed && System.currentTimeMillis() < deadline) Thread.sleep(20)
+      assert(c.isClosed)
+    }
+    finally {
+      executor.shutdownNow()
+      if (!c.isClosed) c.close()
+    }
+  }
+
+  test("abort on a closed connection does not throw") {
+    val c        = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    try {
+      c.close()
+      c.abort(executor)
+      assert(c.isClosed)
+    }
+    finally executor.shutdownNow()
+  }
+
+  test("abort(null) on an open connection throws SQLException") {
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    try {
+      intercept[java.sql.SQLException](c.abort(null.asInstanceOf[Executor]))
+      assert(!c.isClosed)
+    }
+    finally c.close()
+  }
+
+  // RED (Task 16): isValid always returns true on an open connection today
+  test("isValid pings an open connection") {
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    try assert(c.isValid(5))
+    finally c.close()
+  }
+
+  test("isValid returns false for an unreachable server") {
+    val c = new MongoJdbcDriver().connect("jdbc:mongodb://localhost:1/test?serverSelectionTimeoutMS=500", new Properties())
+    try {
+      val start = System.currentTimeMillis()
+      assert(!c.isValid(1))
+      assert(System.currentTimeMillis() - start < 10000)
+    }
+    finally c.close()
+  }
+
+  test("isValid with a negative timeout throws SQLException") {
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    try intercept[java.sql.SQLException](c.isValid(-1))
+    finally c.close()
+  }
+
+  test("isValid returns false on a closed connection (real connection)") {
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    c.close()
+    assert(!c.isValid(1))
   }
 }
