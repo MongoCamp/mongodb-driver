@@ -580,7 +580,7 @@ class MongoDbResultSet private[jdbc] (
       case Some(b: org.bson.BsonBinary) if b.getType != 3 && b.getType != 4 => b.getData.clone()
       case Some(d: org.bson.BsonDateTime)                                    => new Timestamp(d.getValue)
       case Some(t: org.bson.BsonTimestamp)                                   => new Timestamp(Integer.toUnsignedLong(t.getTime) * 1000L)
-      case Some(d: org.bson.BsonDecimal128)                                  => BsonConverter.decimalToBigDecimal(d.getValue)
+      case Some(d: org.bson.BsonDecimal128)                                  => decimalToBigDecimal(d.getValue, columnLabel)
       case Some(v)                                                           => BsonConverter.fromBson(v).asInstanceOf[AnyRef]
       case None                                                              => null
     }

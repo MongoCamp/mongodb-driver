@@ -309,4 +309,9 @@ class MongoDbResultSetNumericSuite extends FunSuite {
     assertEquals(single(dec("1.5")).getBigDecimal("v", 2), new java.math.BigDecimal("1.50"))
     assertEquals(single(new BsonInt32(3)).getBigDecimal(1, 1), new java.math.BigDecimal("3.0"))
   }
+
+  test("getObject of a Decimal128 NaN or Infinity throws SQLException") {
+    intercept[SQLException](single(dec("NaN")).getObject("v"))
+    intercept[SQLException](single(dec("Infinity")).getObject(1))
+  }
 }
