@@ -929,7 +929,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (holders.exists(_.isSelect)) {
       throw new BatchUpdateException("A SELECT can not be part of a batch", Array.empty[Int])
     }
-    if (holders.exists(!_.returnsRows)) connection.checkWritable()
+    if (holders.exists(!_.returnsRows)) {
+      try connection.checkWritable()
+      catch {
+        case e: SQLException => throw new BatchUpdateException(e.getMessage, e.getSQLState, Array.empty[Int], e)
+      }
+    }
     val counts = mutable.ArrayBuffer[Int]()
     def fail(cause: Throwable, extra: Seq[Int] = Seq.empty): Nothing = {
       cause match {
