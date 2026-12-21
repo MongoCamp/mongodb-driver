@@ -86,57 +86,42 @@ object LuceneQueryConverter extends LazyLogging {
     searchWithValueAndString: Boolean,
     negate: Boolean
   ): Unit = {
-    val subQueries  = booleanQuery.clauses().asScala
-    val listOfAnd   = ArrayBuffer[Map[String, Any]]()
-    val listOfOr    = ArrayBuffer[Map[String, Any]]()
-    val listOfNOr   = ArrayBuffer[Map[String, Any]]()
-    var nextTypeAnd = true
-    subQueries.foreach(
-      c => {
-        val negateSubquery = (c.occur() == Occur.MUST_NOT)
-        val queryMap       = getMongoDbSearchMap(c.query(), negateSubquery, searchWithValueAndString)
-        var thisTypeAnd    = true
-
-        // FILTER is MUST without scoring, which does not matter for a MongoDB filter
-        if (c.occur == Occur.MUST || c.occur == Occur.FILTER) {
-          thisTypeAnd = true
-        }
-        else if (c.occur == Occur.SHOULD) {
-          thisTypeAnd = false
-        }
-        else if (c.occur == Occur.MUST_NOT) {
-          //                searchMapResponse ++= queryMap
-        }
-        else {
+    if (booleanQuery.getMinimumNumberShouldMatch > 1) {
+      throw new IllegalArgumentException(
+        s"minimumShouldMatch greater than 1 is not supported (was ${booleanQuery.getMinimumNumberShouldMatch}): it can not be converted to a MongoDB filter"
+      )
+    }
+    val clauses = booleanQuery.clauses().asScala.toList
+    clauses.foreach(
+      c =>
+        if (c.occur != Occur.MUST && c.occur != Occur.FILTER && c.occur != Occur.SHOULD && c.occur != Occur.MUST_NOT) {
           logger.error(s"Unexpected Occur <${c.occur.name()}>")
           throw new NotSupportedException(s"${c.occur.name()} currently not supported")
         }
-
-        if (nextTypeAnd && thisTypeAnd) {
-          listOfAnd += queryMap
-        }
-        else {
-          listOfOr += queryMap
-        }
-        nextTypeAnd = thisTypeAnd
-      }
     )
+    def maps(occurs: Occur*): List[Map[String, Any]] =
+      clauses
+        .filter(c => occurs.contains(c.occur))
+        .map(c => getMongoDbSearchMap(c.query(), c.occur == Occur.MUST_NOT, searchWithValueAndString))
 
-    if (listOfAnd.nonEmpty) {
-      if (negate) {
-        searchMapResponse.put("$nor", listOfAnd.toList)
-      }
-      else {
-        searchMapResponse.put("$and", listOfAnd.toList)
-      }
+    // FILTER is MUST without scoring, which does not matter for a MongoDB filter
+    val hasRequired = clauses.exists(c => c.occur == Occur.MUST || c.occur == Occur.FILTER)
+    val required    = maps(Occur.MUST, Occur.FILTER).filter(_.nonEmpty)
+    val excluded    = maps(Occur.MUST_NOT)
+    val optional    = maps(Occur.SHOULD)
+    // optional clauses only count without required ones, then at least one of them has to match
+    val optionalPart: List[Map[String, Any]] =
+      if (hasRequired || optional.isEmpty || optional.exists(_.isEmpty)) Nil
+      else if (optional.size == 1) optional
+      else List(Map[String, Any]("$or" -> optional))
+
+    val parts    = required ++ excluded ++ optionalPart
+    val combined = if (parts.size == 1) parts.head else if (parts.isEmpty) Map[String, Any]() else Map[String, Any]("$and" -> parts)
+    if (negate) {
+      searchMapResponse.put("$nor", List(combined))
     }
-    if (listOfOr.nonEmpty) {
-      if (negate) {
-        searchMapResponse.put("$nor", listOfOr.toList)
-      }
-      else {
-        searchMapResponse.put("$or", listOfOr.toList)
-      }
+    else {
+      searchMapResponse ++= combined
     }
   }
 
