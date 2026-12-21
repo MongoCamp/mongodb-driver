@@ -115,7 +115,13 @@ class MongoDatabaseMetaDataTypesSuite extends BaseJdbcSuite {
   test("getTypeInfo lists TIMESTAMP and DECIMAL") {
     val resultSet = connection.getMetaData.getTypeInfo
     val types     = scala.collection.mutable.Set[Int]()
-    while (resultSet.next()) types += resultSet.getInt("DATA_TYPE")
+    val names     = scala.collection.mutable.Set[String]()
+    while (resultSet.next()) {
+      types += resultSet.getInt("DATA_TYPE")
+      names += resultSet.getString("TYPE_NAME")
+    }
+    assert(names.contains("TIMESTAMP"))
+    assert(!names.contains("DATE"))
     assert(types.contains(Types.TIMESTAMP))
     assert(types.contains(Types.DECIMAL))
   }
