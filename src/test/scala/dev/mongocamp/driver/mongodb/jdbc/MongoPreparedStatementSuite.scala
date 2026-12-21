@@ -1920,6 +1920,28 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     intercept[SQLException](insertViaStatement((st, i) => st.setBigDecimal(i, tooLong)))
   }
 
+  test("ObjectId parameter matches _id") {
+    val collection = "prepared_objectid_param"
+    val oid        = new ObjectId()
+    provider.dao(collection).drop().result()
+    try {
+      provider.dao(collection).insertOne(Document("_id" -> oid, "name" -> "n1")).result()
+      val st = connection.prepareStatement(s"SELECT * FROM $collection WHERE _id = ?")
+      st.setObject(1, oid)
+      val rs = st.executeQuery()
+      assert(rs.next())
+      assertEquals(rs.getString("name"), "n1")
+      assert(!rs.next())
+    }
+    finally provider.dao(collection).drop().result()
+  }
+
+  test("setObject with an ObjectId stores a BsonObjectId") {
+    val oid = new ObjectId()
+    insertViaStatement((st, i) => st.setObject(i, oid))
+    assertEquals(storedData(), new org.bson.BsonObjectId(oid))
+  }
+
   test("a Decimal128 parameter is found in a Decimal128 and in a double field") {
     seedParamValue(new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("1.50")))
     assertEquals(deleteWhereParam(new java.math.BigDecimal("1.5")), 1)
