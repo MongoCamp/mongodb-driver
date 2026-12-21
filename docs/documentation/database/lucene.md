@@ -81,6 +81,22 @@ Optional clauses only count when their group has no required (`+`, `AND`) clause
 
 Difference from Lucene: Lucene returns no documents for a purely negative query or group. The converter treats a group with only `-` or `NOT` clauses as "all documents except the matches", also for nested groups (`a:x OR (-b:y)` is `a = x OR b != y`).
 
+### Value Type Inference
+The converter does not know the type of a field, so it infers the type of every term from its text. The first matching rule wins:
+
+1. Number: the text is converted to a number only if it is written the way the number prints. `42` is a number, `1.5` is a decimal number. `01234` or `1.50` are not numbers, because they do not print the same way.
+2. Boolean: exactly `true` or `false` (lowercase).
+3. Date: the text is parsed as ISO date (`2020-01`, `2020-01-31`, `2020-01-31T10:15:30`, with optional offset or `Z`) and, if that fails, with the compact patterns like `yyyyMMdd'T'HHmmssSSSZ`, `yyyyMMdd'T'HHmm` or `yyyy-MM-dd'T'HH:mm:ss.SSS`.
+4. Otherwise the value stays a string.
+
+Pitfalls:
+- Short forms are dates. `v:2020-01` is a date (the first day of the month), and a value with leading zeros like `zip:01234` is not a number, but a date in the year 1234. Use `searchWithValueAndString` (below) for such fields.
+- Dates without time zone offset (and without `Z`) are interpreted in the default time zone of the JVM (`user.timezone`). The same query finds a different instant on servers with a different time zone. Add an offset (`2020-01-01T00:00:00Z`) for a reproducible query.
+- Quoting does not prevent the inference: `zip:"01234"` is converted like `zip:01234`. Quotes only keep the value from being split into terms.
+- The same rules apply to the bounds of ranges.
+
+`LuceneQueryConverter.toDocument(query, searchWithValueAndString = true)` searches the inferred value and the original text: `zip:01234` becomes `$or: [{zip: {$eq: <date 1234>}}, {zip: {$eq: "01234"}}]` and finds a string field `"01234"` too. A negated term (`-zip:01234`) becomes an `$and` of two `$ne`. A text that stays a string produces no alternative.
+
 ### Supported Queries
 The converter supports term, quoted/phrase, range (also open ranges and comparisons), exists, prefix, wildcard and boolean queries and the match all query (`*:*`, which matches every document, while `-*:*` matches none). A boost (`name:John^2`) is ignored, because a filter has no score, the wrapped query is converted. All other query types (for example fuzzy `name:John~` and regular expression `name:/jo.n/` queries) can not be converted, the conversion throws an `IllegalArgumentException` that names the query type. Earlier versions ignored such queries, so the filter matched every document.
 
