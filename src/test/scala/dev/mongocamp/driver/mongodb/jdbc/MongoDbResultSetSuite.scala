@@ -524,16 +524,17 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assert(!resultSet.rowDeleted())
   }
 
-  test("getConcurrency reports the updatable flag, the other unsupported methods throw SQLFeatureNotSupportedException") {
+  test("getConcurrency reports the updatable flag, the stream updates reject an unknown column with SQLException") {
     val resultSet = initializeResultSet()
     assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_UPDATABLE)
-    intercept[SQLFeatureNotSupportedException](resultSet.updateAsciiStream(99, null, 1))
-    intercept[SQLFeatureNotSupportedException](resultSet.updateAsciiStream("updateAsciiStream", null, 1))
-    intercept[SQLFeatureNotSupportedException](resultSet.updateBinaryStream(99, null, 1))
-    intercept[SQLFeatureNotSupportedException](resultSet.updateBinaryStream("updateBinaryStream", null, 1))
-    intercept[SQLFeatureNotSupportedException](resultSet.updateCharacterStream(99, null, 1))
-    intercept[SQLFeatureNotSupportedException](resultSet.updateCharacterStream("updateCharacterStream", null, 1))
-
+    def bytes = new java.io.ByteArrayInputStream("a".getBytes)
+    def chars = new java.io.StringReader("a")
+    intercept[SQLException](resultSet.updateAsciiStream(99, bytes, 1))
+    intercept[SQLException](resultSet.updateAsciiStream("does_not_exist", bytes, 1))
+    intercept[SQLException](resultSet.updateBinaryStream(99, bytes, 1))
+    intercept[SQLException](resultSet.updateBinaryStream("does_not_exist", bytes, 1))
+    intercept[SQLException](resultSet.updateCharacterStream(99, chars, 1))
+    intercept[SQLException](resultSet.updateCharacterStream("does_not_exist", chars, 1))
   }
 
   test("null values for not implemented get methods") {
@@ -1136,6 +1137,59 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       updateDao().updateOne(Map("_id" -> 1), Updates.set("name", "changed")).result()
       resultSet.refreshRow()
       assertEquals(resultSet.getString("name"), "changed")
+    }
+  }
+
+  private def selectUpdatable() = {
+    val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+    assert(resultSet.next())
+    resultSet
+  }
+
+  private def reselectBytes(): scala.Array[Byte] = {
+    val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+    assert(resultSet.next())
+    resultSet.getBytes("name")
+  }
+
+  test("updateBlob stores binary") {
+    withUpdateDocs {
+      val bytes     = (0 to 255).map(_.toByte).toArray
+      val resultSet = selectUpdatable()
+      resultSet.updateBlob("name", new java.io.ByteArrayInputStream(bytes))
+      resultSet.updateRow()
+      assert(reselectBytes().sameElements(bytes))
+    }
+  }
+
+  test("updateBinaryStream length is honoured") {
+    withUpdateDocs {
+      val bytes     = (0 until 10).map(_.toByte).toArray
+      val resultSet = selectUpdatable()
+      resultSet.updateBinaryStream("name", new java.io.ByteArrayInputStream(bytes), 4L)
+      resultSet.updateRow()
+      assert(reselectBytes().sameElements(bytes.take(4)))
+    }
+  }
+
+  test("updateBinaryStream int length variant") {
+    withUpdateDocs {
+      val bytes     = (0 until 10).map(_.toByte).toArray
+      val resultSet = selectUpdatable()
+      resultSet.updateBinaryStream("name", new java.io.ByteArrayInputStream(bytes), 4)
+      resultSet.updateRow()
+      assert(reselectBytes().sameElements(bytes.take(4)))
+    }
+  }
+
+  test("updateClob keeps non-ASCII") {
+    withUpdateDocs {
+      val resultSet = selectUpdatable()
+      resultSet.updateClob("name", new javax.sql.rowset.serial.SerialClob("äöü€".toCharArray))
+      resultSet.updateRow()
+      val check = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(check.next())
+      assertEquals(check.getString("name"), "äöü€")
     }
   }
 
