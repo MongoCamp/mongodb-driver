@@ -200,9 +200,8 @@ trait CirceConverter {
             }
             .toList
         )
+      case null => Json.Null
       case any: Any => Json.fromString(any.toString)
-      case _ =>
-        Json.Null
     }
   }
 
