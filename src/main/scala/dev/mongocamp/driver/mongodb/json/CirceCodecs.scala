@@ -62,8 +62,8 @@ trait CirceCodecs extends CirceConverter {
 
     override def apply(c: HCursor): Result[Date] = {
       Decoder.decodeString
-        .map(
-          s => new DateTime(s).toDate
+        .emap(
+          s => Try(new DateTime(s).toDate).toEither.left.map(e => String.valueOf(e.getMessage))
         )
         .apply(c)
     }
@@ -80,8 +80,8 @@ trait CirceCodecs extends CirceConverter {
 
     override def apply(c: HCursor): Result[DateTime] = {
       Decoder.decodeString
-        .map(
-          s => new DateTime(s)
+        .emap(
+          s => Try(new DateTime(s)).toEither.left.map(e => String.valueOf(e.getMessage))
         )
         .apply(c)
     }
@@ -199,8 +199,8 @@ trait CirceCodecs extends CirceConverter {
 
     override def apply(c: HCursor): Result[ObjectId] = {
       Decoder.decodeString
-        .map(
-          s => new ObjectId(s)
+        .emap(
+          s => Try(new ObjectId(s)).toEither.left.map(e => String.valueOf(e.getMessage))
         )
         .apply(c)
     }
