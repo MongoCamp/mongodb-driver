@@ -413,4 +413,13 @@ class BsonConverterSuite extends munit.FunSuite {
     intercept[IllegalArgumentException](BsonConverter.toBson(BigInt(10).pow(6145)))
     intercept[IllegalArgumentException](BsonConverter.toBson(java.math.BigInteger.TEN.pow(6145)))
   }
+
+  test("BigInt at the upper Decimal128 boundary 10^6144 is stored") {
+    val results = Seq(BsonConverter.toBson(BigInt(10).pow(6144)), BsonConverter.toBson(java.math.BigInteger.TEN.pow(6144)))
+    results.foreach { result =>
+      assert(result.isDecimal128)
+      val decimal = result.asDecimal128().getValue.bigDecimalValue()
+      assertEquals(decimal.compareTo(new java.math.BigDecimal(java.math.BigInteger.TEN.pow(6144))), 0)
+    }
+  }
 }
