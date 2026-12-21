@@ -11,17 +11,32 @@ object ClassUtil {
   private val fieldCache = new ClassValue[Array[Field]] {
     override protected def computeValue(clazz: Class[_]): Array[Field] = {
       reflectionLookups.incrementAndGet()
-      val declared = clazz.getDeclaredFields
-      // a Scala object keeps its vals in static fields, so statics are only skipped for classes that are no Scala module
-      val isModule = declared.exists(field => field.getName == "MODULE$" && Modifier.isStatic(field.getModifiers) && field.getType == clazz)
-      // Scala 2.13 puts the bitmap, the lazy val field and its name$lzycompute method into the same class: the methods are only needed then
-      // (and are not touched otherwise, as reflecting them can fail for methods with optional dependencies in their signature)
-      val methodNames =
-        if (declared.exists(_.getName.contains("bitmap$"))) clazz.getDeclaredMethods.map(_.getName).toSet else Set.empty[String]
-      val fields = declared.filter(field => !isSkipped(field, isModule, methodNames))
-      fields.foreach(_.setAccessible(true))
-      fields
+      // the fields of the class first, then those of the superclasses up to Object; a field of a subclass wins over a superclass field with the same name
+      val fields = scala.collection.mutable.LinkedHashMap.empty[String, Field]
+      var current: Class[_] = clazz
+      while (current != null && current != classOf[Object]) {
+        declaredDataFields(current).foreach(field => fields.getOrElseUpdate(field.getName, field))
+        current = current.getSuperclass
+      }
+      val result = fields.values.toArray
+      try result.foreach(_.setAccessible(true))
+      catch {
+        case e @ (_: java.lang.reflect.InaccessibleObjectException | _: SecurityException) =>
+          throw new IllegalArgumentException(s"The fields of ${clazz.getName} are not accessible and cannot be converted to BSON: ${e.getMessage}", e)
+      }
+      result
     }
+  }
+
+  private def declaredDataFields(clazz: Class[_]): Array[Field] = {
+    val declared = clazz.getDeclaredFields
+    // a Scala object keeps its vals in static fields, so statics are only skipped for classes that are no Scala module
+    val isModule = declared.exists(field => field.getName == "MODULE$" && Modifier.isStatic(field.getModifiers) && field.getType == clazz)
+    // Scala 2.13 puts the bitmap, the lazy val field and its name$lzycompute method into the same class: the methods are only needed then
+    // (and are not touched otherwise, as reflecting them can fail for methods with optional dependencies in their signature)
+    val methodNames =
+      if (declared.exists(_.getName.contains("bitmap$"))) clazz.getDeclaredMethods.map(_.getName).toSet else Set.empty[String]
+    declared.filter(field => !isSkipped(field, isModule, methodNames))
   }
 
   // Compiler-generated fields are no data of the object: synthetic fields, the outer reference of inner classes, MODULE$ and Scala 3 OFFSET$ fields,
