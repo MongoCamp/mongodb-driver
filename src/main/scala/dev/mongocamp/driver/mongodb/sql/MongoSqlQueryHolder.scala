@@ -100,6 +100,8 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   private[sql] val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
   private[sql] val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
   private[sql] var selectsAllColumns: Boolean                      = false
+  // a SELECT whose rows are documents of one collection: ResultSet.updateRow/deleteRow can address them by _id
+  private[mongodb] var updatableSource: Boolean                    = false
   // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
   private[sql] var groupsByColumns: Boolean                            = false
   // structured JDBC parameters (document, array) by the name of their placeholder; set before the statement is converted

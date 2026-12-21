@@ -17,8 +17,8 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       Document("id" -> 1, "name" -> "test_name", "active"    -> true, "date" -> new DateTime("2021-01-01T00:00:00Z").toDate),
       Document("id" -> 2, "name" -> "another_name", "active" -> false)
     )
-    val resultSet = new MongoDbResultSet(null, data, 0)
-    resultSet
+    // the rows are held in memory: updatable, so the update* getters can be tested without a collection
+    new MongoDbResultSet(null, new dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource(data.toVector), 0, List.empty, true)
   }
 
   test("next() should move to the next row") {
@@ -524,9 +524,9 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assert(!resultSet.rowDeleted())
   }
 
-  test("getConcurrency should throw SQLFeatureNotSupportedException") {
+  test("getConcurrency reports the updatable flag, the other unsupported methods throw SQLFeatureNotSupportedException") {
     val resultSet = initializeResultSet()
-    intercept[SQLFeatureNotSupportedException](resultSet.getConcurrency)
+    assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_UPDATABLE)
     intercept[SQLFeatureNotSupportedException](resultSet.updateAsciiStream(99, null, 1))
     intercept[SQLFeatureNotSupportedException](resultSet.updateAsciiStream("updateAsciiStream", null, 1))
     intercept[SQLFeatureNotSupportedException](resultSet.updateBinaryStream(99, null, 1))
@@ -896,6 +896,127 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       assert(prs.getStatement eq ps)
     }
     finally own.close()
+  }
+
+  private val updateCollection = "jdbc_rs_update"
+  private val otherCollection  = "jdbc_rs_update_other"
+
+  private def updateDao(name: String = updateCollection) = connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao(name)
+
+  private def withUpdateDocs(test: => Unit): Unit = {
+    updateDao().deleteMany(Document()).result()
+    updateDao(otherCollection).deleteMany(Document()).result()
+    updateDao().insertOne(Document("_id" -> 1, "name" -> "a", "age" -> 30, "city" -> "x")).result()
+    updateDao().insertOne(Document("_id" -> 2, "name" -> "a", "age" -> 40, "city" -> "y")).result()
+    updateDao(otherCollection).insertOne(Document("_id" -> 1, "title" -> "t")).result()
+    try test
+    finally {
+      updateDao().deleteMany(Document()).result()
+      updateDao(otherCollection).deleteMany(Document()).result()
+    }
+  }
+
+  test("updateRow keeps unselected fields") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("name", "b")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored("name").asString().getValue, "b")
+      assertEquals(stored("age").asNumber().intValue(), 30)
+      assertEquals(stored("city").asString().getValue, "x")
+    }
+  }
+
+  test("updateRow only sets changed columns") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name, age from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      // concurrent change of the other selected column between select and updateRow
+      updateDao().updateOne(Map("_id" -> 1), Updates.set("age", 99)).result()
+      resultSet.updateString("name", "b")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored("name").asString().getValue, "b")
+      assertEquals(stored("age").asNumber().intValue(), 99)
+    }
+  }
+
+  test("GROUP BY row is not updatable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateString("name", "b"))
+      intercept[SQLException](resultSet.updateRow())
+      intercept[SQLException](resultSet.deleteRow())
+      assertEquals(updateDao().count().result(), 2L)
+    }
+  }
+
+  test("JOIN row is not updatable") {
+    withUpdateDocs {
+      val resultSet = connection
+        .createStatement()
+        .executeQuery(s"select a._id, a.name, b.title from $updateCollection a join $otherCollection b on a._id = b._id")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateString("name", "b"))
+      intercept[SQLException](resultSet.updateRow())
+      intercept[SQLException](resultSet.deleteRow())
+      assertEquals(updateDao().count().result(), 2L)
+    }
+  }
+
+  test("aggregate and DISTINCT results are not updatable") {
+    withUpdateDocs {
+      val aggregate = connection.createStatement().executeQuery(s"select count(*) as cnt from $updateCollection")
+      assertEquals(aggregate.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      val distinct = connection.createStatement().executeQuery(s"select distinct name from $updateCollection")
+      assertEquals(distinct.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(distinct.next())
+      intercept[SQLException](distinct.deleteRow())
+    }
+  }
+
+  test("aliased _id is not deletable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select name as _id from $updateCollection")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.deleteRow())
+      assertEquals(updateDao().count().result(), 2L)
+    }
+  }
+
+  test("update before next throws SQLException") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      intercept[SQLException](resultSet.updateString("name", "b"))
+      intercept[SQLException](resultSet.updateRow())
+    }
+  }
+
+  test("metadata result set is not updatable") {
+    val resultSet = connection.getMetaData.getTables(null, null, "%", null)
+    assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+    resultSet.next()
+    intercept[SQLException](resultSet.updateRow())
+  }
+
+  test("updatable select reports CONCUR_UPDATABLE") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_UPDATABLE)
+    }
+  }
+
+  test("single table alias select stays updatable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select p.name from $updateCollection p")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_UPDATABLE)
+    }
   }
 
 }
