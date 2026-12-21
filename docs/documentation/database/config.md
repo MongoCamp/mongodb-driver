@@ -106,6 +106,8 @@ Read from `application.conf` (defaults in the library's `reference.conf`).
 | Key                                | Description                                                                                                                                                  | Default value |
 |:-----------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------|
 | dev.mongocamp.mongodb.dao.cacheSize | maximum number of collection DAOs kept in the DAO cache of a `DatabaseProvider`, rarely used entries are evicted (Caffeine's size-based policy), `0` or a negative value keeps none, an invalid value falls back to the default | 10000         |
+| dev.mongocamp.mongodb.transaction.commitRetries | retries of the commit in `withTransaction` after `UnknownTransactionCommitResult` (total attempts = retries + 1), `0` turns the retry off, a negative value counts as `0`, an invalid value falls back to the default | 3             |
+| dev.mongocamp.mongodb.transaction.commitMaxWait | maximum wait for one commit attempt in `withTransaction`, a value `<= 0` or an invalid value falls back to the default | 60s           |
 | dev.mongocamp.mongodb.import.batchSize | number of documents `importJsonFile` writes with one bulk write, a value `<= 0` or an invalid value falls back to the default | 1000          |
 | dev.mongocamp.mongodb.gridfs.ioThreads | maximum number of threads of the shared GridFS I/O pool (default: unlimited). A limit can deadlock coupled streams and callbacks that block on a GridFS result. Read once at start. |
 
