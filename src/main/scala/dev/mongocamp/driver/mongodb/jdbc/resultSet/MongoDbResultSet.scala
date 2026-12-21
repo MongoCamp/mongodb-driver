@@ -162,7 +162,8 @@ class MongoDbResultSet private[jdbc] (
     if (currentRow == null || rawRow == null) {
       throw new SQLException("the result set is not positioned on a row")
     }
-    nestedLabels.filterNot(rawRow.contains).foldLeft(currentRow)((row, label) => row - label)
+    // the row as selected (update* writes into it, a nested path label into its nested document), without the resolved labels of currentRow
+    rawRow
   }
 
   private val sourceClosed = new java.util.concurrent.atomic.AtomicBoolean(false)
