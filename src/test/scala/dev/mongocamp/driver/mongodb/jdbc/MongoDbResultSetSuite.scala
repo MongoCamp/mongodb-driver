@@ -1094,6 +1094,18 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
+  test("insertRow writes the row as selected, an alias label becomes the field name") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select name as n from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.insertRow()
+      assertEquals(updateDao().count().result(), 3L)
+      val inserted = updateDao().find("n", "a").result()
+      assertEquals(inserted("n").asString().getValue, "a")
+      assert(!inserted.contains("name"), inserted.toString)
+    }
+  }
+
   test("cancelRowUpdates restores the row and drops the changes") {
     withUpdateDocs {
       val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
