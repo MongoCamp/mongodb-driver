@@ -63,6 +63,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `BsonConverter.toBson` converts an `org.bson.types.Decimal128` to a BSON decimal (3.3.7 stored a document with `high` and `low`); `Binary`, `BSONTimestamp`, `MinKey`, `MaxKey`, `Symbol`, `Code` and `CodeWithScope` are converted to their BSON types instead of a document of their fields.
 
+* **Breaking:** `BsonConverter.toBson` stores a `BigInt`/`BigInteger` outside the Long range as `Decimal128` (read back as `BigDecimal`) and throws `IllegalArgumentException` for more than 34 digits. 3.3.7 silently truncated it to a Long. Values within the Long range are still `Int64`.
+
 ### Decoding
 
 * Decoding errors of `JsonConverter` are logged with the message of the circe error instead of `LeftProjection(...)`. `readJsonMap` logs a parse failure and `readJsonMapFromFile` a missing resource at warn level; the returned empty map is unchanged.

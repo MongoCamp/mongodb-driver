@@ -24,6 +24,16 @@ import scala.util.matching.Regex
 
 object BsonConverter {
 
+  private def bigIntegerToBson(v: BigInteger): BsonValue =
+    if (v.bitLength < 64) BsonInt64(v.longValue())
+    else {
+      try new org.bson.BsonDecimal128(new org.bson.types.Decimal128(new java.math.BigDecimal(v)))
+      catch {
+        case e: NumberFormatException =>
+          throw new IllegalArgumentException(s"BigInteger with ${v.abs.toString.length} digits is too large for BSON (Decimal128 holds at most 34 digits)", e)
+      }
+    }
+
   // bigDecimalValue throws an ArithmeticException for NaN, the infinities and every negative zero (a java.math.BigDecimal has no sign for zero).
   // A negative zero becomes a zero with the scale of the value (the text keeps the exponent: -0.000 has scale 3, -0E+3 has scale -3), the sign is dropped.
   private[mongodb] def decimalToBigDecimal(value: org.bson.types.Decimal128): java.math.BigDecimal = {
@@ -157,8 +167,8 @@ object BsonConverter {
       case s: Short                 => BsonInt32(s.toInt)
       case i: Int                   => BsonInt32(i)
       case l: Long                  => BsonInt64(l)
-      case bi: BigInt               => BsonInt64(bi.toLong)
-      case bi: BigInteger           => BsonInt64(bi.longValue())
+      case bi: BigInt               => bigIntegerToBson(bi.bigInteger)
+      case bi: BigInteger           => bigIntegerToBson(bi)
       case d: Double                => BsonDouble(d)
       case f: Float                 => BsonDouble(f)
       case bd: BigDecimal           => BsonDecimal128(bd)
