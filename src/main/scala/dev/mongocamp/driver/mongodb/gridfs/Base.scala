@@ -31,11 +31,7 @@ abstract class Base extends LazyLogging {
   protected def gridfsBucket: GridFSBucket
 
   def createMetadataKey(key: String): String = {
-    var metadataKey = key
-    if (!metadataKey.startsWith("metadata")) {
-      metadataKey = "%s.%s".format("metadata", key)
-    }
-    metadataKey
+    if (key == "metadata" || key.startsWith("metadata.")) key else "%s.%s".format("metadata", key)
   }
 
   def drop(): Observable[Unit] = gridfsBucket.drop()

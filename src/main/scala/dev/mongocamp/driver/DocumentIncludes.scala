@@ -30,6 +30,7 @@ trait DocumentIncludes {
   implicit def mapListFromDocuments(documents: List[Document]): List[Map[String, Any]] = BsonConverter.asMapList(documents)
 
   // ObjectId
+  @deprecated("use new ObjectId(str) explicitly", "4.0.0")
   implicit def stringToObjectId(str: String): ObjectId = new ObjectId(str)
 
   implicit def documentToObjectId(doc: Document): ObjectId = {
