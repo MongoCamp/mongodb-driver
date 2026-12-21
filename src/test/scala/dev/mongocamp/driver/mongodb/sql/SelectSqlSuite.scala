@@ -373,10 +373,130 @@ class SelectSqlSuite extends BasePersonSuite {
 
   private def rows(sql: String) = MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList()
 
-  // a dotted alias is a pre-existing limitation (it matches no rows): the perf change keeps the result of the code before it
-  test("a quoted alias with a dot returns the same (empty) result as before the alias shortcut") {
-    val dotted = MongoSqlQueryHolder("select \"a.b\".name, \"a.b\".age from people \"a.b\" where \"a.b\".age > 30 order by \"a.b\".id").run(TestDatabase.provider).resultList()
-    assertEquals(dotted.size, 0)
+  // the rows of a query without the sub-documents of the aliases (the output columns only)
+  private def withoutAliases(sql: String, aliases: String*) =
+    rows(sql).map(d => d.toList.filterNot(e => aliases.contains(e._1)).foldLeft(new org.bson.BsonDocument())((b, e) => b.append(e._1, e._2)).toJson)
+
+  private def renamedKeys(sql: String, renames: (String, String)*) =
+    rows(sql).map(d => d.toList.foldLeft(new org.bson.BsonDocument())((b, e) => b.append(renames.toMap.getOrElse(e._1, e._1), e._2)).toJson)
+
+  test("a quoted alias with a dot returns the same rows and labels as a plain alias") {
+    def run(alias: String) = s"select $alias.name, $alias.age from people $alias where $alias.age > 30 order by $alias.id"
+    val plain = renamedKeys(run("p"), "p" -> "a.b")
+    assert(plain.nonEmpty)
+    val dotted = rows(run("\"a.b\""))
+    assertEquals(dotted.map(_.toJson()), plain)
+    assertEquals(dotted.head.keys.toSet.filterNot(_ == "a.b"), Set("name", "age"))
+    assert(dotted.forall(_.keys.forall(k => !k.contains('\u2024'))))
+    assertEquals(withoutAliases(run("\"a.b\""), "a.b"), withoutAliases(run("p"), "p"))
+  }
+
+  test("a quoted alias with a dot behaves the same with the Turkish default locale") {
+    val previous = java.util.Locale.getDefault
+    try {
+      java.util.Locale.setDefault(new java.util.Locale("tr"))
+      def run(alias: String) = s"select $alias.name, $alias.age from people $alias where $alias.age > 30 order by $alias.id"
+      val plain  = renamedKeys(run("P"), "P" -> "I.B")
+      assert(plain.nonEmpty)
+      assertEquals(rows(run("\"I.B\"")).map(_.toJson()), plain)
+    }
+    finally java.util.Locale.setDefault(previous)
+  }
+
+  test("a quoted alias with a dot on a joined table works in ON, select and where") {
+    withOrders {
+      val dotted = rows("select \"a.b\".name, \"o.x\".total from people \"a.b\" join t11_orders \"o.x\" on \"a.b\".id = \"o.x\".pid where \"a.b\".id = 1")
+      val plain  = renamedKeys("select p.name, o.total from people p join t11_orders o on p.id = o.pid where p.id = 1", "p" -> "a.b", "o" -> "o.x")
+      assertEquals(plain.size, 1)
+      assertEquals(dotted.map(_.toJson()), plain)
+      assertEquals(dotted.head.keys.toSet.filterNot(Set("a.b", "o.x")), Set("name", "total"))
+      assert(dotted.forall(_.keys.forall(k => !k.contains('\u2024'))))
+    }
+  }
+
+  test("a dotted alias works in WHERE on the joined table, ORDER BY, GROUP BY and HAVING of a join") {
+    withOrders {
+      val joined = " from people \"a.b\" join t11_orders \"o.x\" on \"a.b\".id = \"o.x\".pid"
+      val plain  = " from people p join t11_orders o on p.id = o.pid"
+      assertEquals(
+        withoutAliases("select \"a.b\".name, \"o.x\".total" + joined + " where \"o.x\".total > 5 order by \"o.x\".total desc, \"a.b\".name", "a.b", "o.x"),
+        withoutAliases("select p.name, o.total" + plain + " where o.total > 5 order by o.total desc, p.name", "p", "o")
+      )
+      val grouped = withoutAliases("select \"a.b\".name, count(*) as c" + joined + " group by \"a.b\".name having count(*) > 0 order by \"a.b\".name", "a.b", "o.x")
+      assertEquals(grouped, withoutAliases("select p.name, count(*) as c" + plain + " group by p.name having count(*) > 0 order by p.name", "p", "o"))
+      assertEquals(grouped.size, 1)
+      val groupedRows = rows("select \"a.b\".name, count(*) as c" + joined + " group by \"a.b\".name having count(*) > 0 order by \"a.b\".name")
+      val plainRows = rows("select p.name, count(*) as c" + plain + " group by p.name having count(*) > 0 order by p.name")
+      assertEquals(groupedRows.head.keys.toSet, plainRows.head.keys.toSet)
+      assert(groupedRows.forall(_.keys.forall(k => !k.contains('\u2024') && k != "a.b" && k != "o.x")))
+    }
+  }
+
+  test("a dotted alias with * and alias.*") {
+    val star = rows("select \"a.b\".* from people \"a.b\" where \"a.b\".id = 1").head
+    assertEquals(star.keys.toList.sorted, personFields.sorted)
+    assertEquals(star.getString("name"), "Bowen Leon")
+    assertEquals(rows("select \"A.B\".* from people \"a.b\" where \"a.b\".id = 1").head.keys.toList.sorted, personFields.sorted)
+    assertEquals(rows("select * from people \"a.b\" where id = 1").head.keys.toList.sorted, personFields.sorted)
+    withOrders {
+      val doc = rows("select \"o.x\".* from people \"a.b\" join t11_orders \"o.x\" on \"a.b\".id = \"o.x\".pid where \"a.b\".id = 1").head
+      assertEquals(doc.keys.toList.sorted, List("_id", "note", "oid", "pid", "total"))
+    }
+  }
+
+  test("once a dotted alias is declared, \"a.b\".name and a.b.name are the same column") {
+    val expected = rows("select p.name from people p where p.id = 1").map(_.toJson()).map(_.replace("\"p\"", "\"a.b\""))
+    assertEquals(expected.size, 1)
+    val quoted   = rows("select \"a.b\".name from people \"a.b\" where \"a.b\".id = 1").map(_.toJson())
+    val unquoted = rows("select a.b.name from people \"a.b\" where \"a.b\".id = 1").map(_.toJson())
+    assertEquals(quoted, expected)
+    assertEquals(unquoted, expected)
+    assertEquals(rows("select a.b.name from people \"a.b\" where a.b.id = 1").map(_.toJson()), expected)
+  }
+
+  test("an unquoted a.b.* with the alias a.b is the star of the alias") {
+    val expected = rows("select \"a.b\".* from people \"a.b\" where \"a.b\".id = 1").map(_.toJson())
+    assertEquals(expected.size, 1)
+    assertEquals(rows("select a.b.* from people \"a.b\" where \"a.b\".id = 1").map(_.toJson()), expected)
+    assertEquals(rows("select a.b.* from people \"a.b\" where a.b.id = 1").map(_.toJson()), expected)
+  }
+
+  test("a declared dotted alias also hides the nested path of a shorter alias: a.b.total reads the column total of \"a.b\"") {
+    withOrders {
+      val doc = rows("select a.b.total from people a join t11_orders \"a.b\" on a.id = \"a.b\".pid where a.id = 1").head
+      assertEquals(doc.getInteger("total").toInt, 10)
+      assertEquals(doc.keys.toSet.filterNot(Set("a", "a.b")), Set("total"))
+    }
+  }
+
+  test("a dotted alias does not shadow the shorter alias a: the longest qualifier wins and labels drop the alias") {
+    withOrders {
+      val doc = rows("select \"a.b\".total, a.name from people a join t11_orders \"a.b\" on a.id = \"a.b\".pid where a.id = 1").head
+      assertEquals(doc.keys.toSet.filterNot(Set("a", "a.b")), Set("total", "name"))
+      assertEquals(doc.getInteger("total").toInt, 10)
+    }
+  }
+
+  test("a dotted alias with LEFT JOIN, USING and a literal alias with the internal name") {
+    withKeyTables {
+      assertEquals(
+        keyRows("select l.name as name, \"r.x\".v as v from t27b_left l left join t27b_right \"r.x\" on l.k = \"r.x\".k order by name"),
+        List(("a", Some("r1")), ("b", None), ("m", None), ("n", None))
+      )
+      val leftRows = rows("select l.name as name, \"r.x\".v as v from t27b_left l left join t27b_right \"r.x\" on l.k = \"r.x\".k order by name")
+      assert(leftRows.forall(_.keys.forall(k => !k.contains('\u2024'))))
+      assert(leftRows.forall(_.get("r.x").forall(!_.isNull)), leftRows.map(_.toJson()).toString)
+      assertEquals(
+        keyRows("select \"l.x\".name as name, \"r.x\".v as v from t27b_left \"l.x\" left join t27b_right \"r.x\" using (k) order by name"),
+        List(("a", Some("r1")), ("b", None), ("m", None), ("n", None))
+      )
+      assertEquals(
+        keyRows("select \"l.x\".name as name, \"l\u2024x\".v as v from t27b_left \"l.x\" join t27b_right \"l\u2024x\" on \"l.x\".k = \"l\u2024x\".k order by name"),
+        List(("a", Some("r1")))
+      )
+      val collisionRows = rows("select \"l.x\".name as name from t27b_left \"l.x\" join t27b_right \"l\u2024x\" on \"l.x\".k = \"l\u2024x\".k")
+      assert(collisionRows.forall(_.keys.forall(k => !k.endsWith("\u2024x\u2024"))), collisionRows.map(_.toJson()).toString)
+    }
   }
 
   test("p.* in a join returns only the fields of p") {
@@ -2313,6 +2433,17 @@ class SelectSqlSuite extends BasePersonSuite {
         case (sql, message) => assert(notSupported(sql).getMessage.contains(message), sql)
       }
     }
+  }
+
+  test("GLOBAL, FETCH and WITHIN joins are rejected with their own message") {
+    val global = notSupported("select * from t27b_left l global join t27b_right r on l.k = r.k")
+    assert(global.getMessage.contains("GLOBAL JOIN is not supported"), global.getMessage)
+    val fetch = notSupported("select * from t27b_left l join fetch t27b_right r on l.k = r.k")
+    assert(fetch.getMessage.contains("FETCH"), fetch.getMessage)
+    assert(fetch.getMessage.contains("is not supported"), fetch.getMessage)
+    List("INNER", "CROSS", "LEFT").foreach(kind => assert(!fetch.getMessage.contains(kind), fetch.getMessage))
+    val within = notSupported("select * from t27b_left l join t27b_right r within (1 hour) on l.k = r.k")
+    assert(within.getMessage.contains("JOIN ... WITHIN is not supported"), within.getMessage)
   }
 
   test("a LEFT JOIN without ON or USING is rejected") {
