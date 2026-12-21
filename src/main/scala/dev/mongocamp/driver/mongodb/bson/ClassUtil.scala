@@ -14,7 +14,8 @@ object ClassUtil {
       // the fields of the class first, then those of the superclasses up to Object; a field of a subclass wins over a superclass field with the same name
       val fields = scala.collection.mutable.LinkedHashMap.empty[String, Field]
       var current: Class[_] = clazz
-      while (current != null && current != classOf[Object]) {
+      // the walk stops at the first platform class (JDK classes of encapsulated modules cannot be reflected), the class itself is always reflected
+      while (current != null && current != classOf[Object] && ((current eq clazz) || !isPlatformClass(current))) {
         declaredDataFields(current).foreach(field => fields.getOrElseUpdate(field.getName, field))
         current = current.getSuperclass
       }
@@ -26,6 +27,11 @@ object ClassUtil {
       }
       result
     }
+  }
+
+  private def isPlatformClass(clazz: Class[_]): Boolean = {
+    val loader = clazz.getClassLoader
+    loader == null || loader == ClassLoader.getPlatformClassLoader
   }
 
   private def declaredDataFields(clazz: Class[_]): Array[Field] = {
