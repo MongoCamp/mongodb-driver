@@ -187,6 +187,22 @@ private[sql] trait SelectPlanner {
             }
           }
         )
+        // updatable by ResultSet.updateRow/deleteRow: one collection, no JOIN, GROUP BY, aggregate or DISTINCT and no other column labelled `_id`
+        val aliasesId = selectItems.exists(
+          sI => {
+            val item  = unwrapSingle(sI.getExpression.asInstanceOf[Expression])
+            val label = Option(sI.getAlias).map(a => unquoteName(a.getName)).getOrElse(if (item.isInstanceOf[Column]) unquoteParts(item.toString) else item.toString)
+            val isId  = item match {
+              case c: Column => unquoteName(c.getColumnName) == "_id"
+              case _         => false
+            }
+            label.equalsIgnoreCase("_id") && !isId
+          }
+        )
+        updatableSource = plainSelect.getFromItem.isInstanceOf[Table] && Option(plainSelect.getJoins).forall(_.isEmpty) && plainSelect.getGroupBy == null &&
+          maybeDistinct.isEmpty && !selectItems.exists(
+            sI => aggregatesIn(unwrapSingle(sI.getExpression.asInstanceOf[Expression])).nonEmpty
+          ) && !aliasesId
         val aliasList = ArrayBuffer[String]()
         sqlCommandType = SQLCommandType.Select
         def convertFromItemToTable(fromItem: FromItem): Table = fromItem match {

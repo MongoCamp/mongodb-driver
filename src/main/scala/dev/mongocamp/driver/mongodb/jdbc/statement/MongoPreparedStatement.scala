@@ -198,7 +198,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         val collectionName = Option(queryHolder.getCollection).map(
           c => connection.getDatabaseProvider.dao(c)
         )
-        val resultSet = new MongoDbResultSet(collectionName.orNull, source, getQueryTimeout, queryHolder.getSelectColumns)
+        val resultSet = new MongoDbResultSet(collectionName.orNull, source, getQueryTimeout, queryHolder.getSelectColumns, queryHolder.updatableSource)
         if (source.isInstanceOf[ObservableRowSource]) {
           resultSet.streamFetchSize = _fetchSize
           connection.registerStream(resultSet)

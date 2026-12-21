@@ -36,6 +36,7 @@ import javax.sql.rowset.serial.SerialClob
 import org.bson.conversions.Bson
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.model.Filters
+import org.mongodb.scala.model.Updates
 import org.mongodb.scala.MongoCollection
 import org.bson.BsonDecimal128
 import org.bson.BsonValue
@@ -48,7 +49,13 @@ import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.documentToUntypedDocument
 import scala.concurrent.duration.Duration
 
-class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source: RowSource, queryTimeOut: Int, keySet: List[String])
+class MongoDbResultSet private[jdbc] (
+    collectionDao: MongoDAO[Document],
+    source: RowSource,
+    queryTimeOut: Int,
+    keySet: List[String],
+    updatable: Boolean = false
+)
     extends ResultSet
     with MongoJdbcCloseable {
   def this(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String] = List.empty) =
@@ -194,12 +201,14 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
       if (did) nestedRowCopies += 1
       currentRow = resolved
       rawRow = raw
+      changedColumns.clear()
       index += 1
       true
     }
     else {
       currentRow = null
       rawRow = null
+      changedColumns.clear()
       false
     }
   }
@@ -677,7 +686,10 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     ResultSet.TYPE_FORWARD_ONLY
   }
 
-  override def getConcurrency: Int = sqlFeatureNotSupported()
+  override def getConcurrency: Int = {
+    checkClosed()
+    if (updatable) ResultSet.CONCUR_UPDATABLE else ResultSet.CONCUR_READ_ONLY
+  }
 
   override def rowUpdated(): Boolean = {
     checkClosed()
@@ -832,10 +844,25 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
   }
 
   override def updateObject(columnLabel: String, x: Any): Unit = {
-    checkClosed()
+    requireUpdatable()
+    if (currentRow == null || rawRow == null) {
+      throw new SQLException("the result set is not positioned on a row")
+    }
     val value = BsonConverter.toBson(x)
     currentRow = currentRow.updated(columnLabel, value)
     rawRow = rawRow.updated(columnLabel, value)
+    changedColumns.put(columnLabel, value)
+  }
+
+  // the columns changed by update* since the cursor moved to the row (only these are written by updateRow)
+  private val changedColumns = scala.collection.mutable.LinkedHashMap[String, BsonValue]()
+
+  // update*, updateRow, insertRow, deleteRow and refreshRow work only on a result set of one collection that maps its rows to documents
+  private def requireUpdatable(): Unit = {
+    checkClosed()
+    if (!updatable) {
+      throw new SQLException("The result set is read-only: only a plain SELECT of one collection (no JOIN, GROUP BY, aggregate, DISTINCT or aliased _id) is updatable")
+    }
   }
 
   // set by the statement when setQueryTimeout was called: then the query timeout (seconds, 0 is no limit) is also the server operation timeout
@@ -856,31 +883,38 @@ class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source:
     }
 
   override def insertRow(): Unit = {
-    checkClosed()
+    requireUpdatable()
     val row = writableRow
     timed(timedCollection.insertOne(row).resultOption(clientWait))
   }
 
   override def updateRow(): Unit = {
-    checkClosed()
+    requireUpdatable()
     val row = writableRow
-    timed(timedCollection.replaceOne(idFilter(row), row).resultOption(clientWait))
+    if (changedColumns.nonEmpty) {
+      val sets = changedColumns.toList.map(
+        entry => Updates.set(entry._1, entry._2)
+      )
+      timed(timedCollection.updateOne(idFilter(row), Updates.combine(sets: _*)).resultOption(clientWait))
+      changedColumns.clear()
+    }
   }
 
   override def deleteRow(): Unit = {
-    checkClosed()
+    requireUpdatable()
     val row = writableRow
     timed(timedCollection.deleteOne(idFilter(row)).resultOption(clientWait))
   }
 
   override def refreshRow(): Unit = {
-    checkClosed()
+    requireUpdatable()
     row.get("_id") match {
       case Some(id) =>
         timed(timedCollection.find(Filters.equal("_id", id)).resultOption(clientWait)) match {
           case Some(document) =>
             currentRow = document
             rawRow = document
+            changedColumns.clear()
           case None           => throw new SQLException("Row not found")
         }
       case None => throw new SQLException("No _id field in current row")
