@@ -109,9 +109,10 @@ object LuceneQueryConverter extends LazyLogging {
     val required    = maps(Occur.MUST, Occur.FILTER).filter(_.nonEmpty)
     val excluded    = maps(Occur.MUST_NOT)
     val optional    = maps(Occur.SHOULD)
-    // optional clauses only count without required ones, then at least one of them has to match
+    // optional clauses only count without required ones (or with minimumShouldMatch 1), then at least one of them has to match
+    val shouldRequired = !hasRequired || booleanQuery.getMinimumNumberShouldMatch == 1
     val optionalPart: List[Map[String, Any]] =
-      if (hasRequired || optional.isEmpty || optional.exists(_.isEmpty)) Nil
+      if (!shouldRequired || optional.isEmpty || optional.exists(_.isEmpty)) Nil
       else if (optional.size == 1) optional
       else List(Map[String, Any]("$or" -> optional))
 

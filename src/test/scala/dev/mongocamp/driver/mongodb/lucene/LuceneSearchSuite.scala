@@ -31,23 +31,21 @@ class LuceneSearchSuite extends BasePersonSuite {
   }
 
   test("search with extended query") {
-    val luceneQuery = LuceneQueryConverter.parse("(favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile*", "id")
+    val luceneQuery = LuceneQueryConverter.parse("((favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile*) AND -isActive:false", "id")
     // #region lucene-parser-with-explicit
     val search = PersonDAO.find(LuceneQueryConverter.toDocument(luceneQuery), sortByBalance).resultList()
     // #endregion lucene-parser-with-explicit
-    assertEquals(search.size, 4)
-    assertEquals(search.map(_.name).toSet, Set("Cheryl Hoffman", "Bowen Leon", "Cecile Rogers", "Terra Salinas"))
+    assertEquals(search.map(_.name), List("Cheryl Hoffman", "Bowen Leon"))
   }
 
   test("search with extended query use implicit") {
     // #region lucene-parser
-    val luceneQuery = LuceneQueryConverter.parse("(favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile*", "id")
+    val luceneQuery = LuceneQueryConverter.parse("((favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile*) AND -isActive:false", "id")
     // #endregion lucene-parser
     // #region lucene-parser-with-implicit
     val search = PersonDAO.find(luceneQuery, sortByBalance).resultList()
     // #endregion lucene-parser-with-implicit
-    assertEquals(search.size, 4)
-    assertEquals(search.map(_.name).toSet, Set("Cheryl Hoffman", "Bowen Leon", "Cecile Rogers", "Terra Salinas"))
+    assertEquals(search.map(_.name), List("Cheryl Hoffman", "Bowen Leon"))
   }
 
   test("between filter for number value") {
