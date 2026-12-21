@@ -30,10 +30,11 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   // collide with a provider of another JVM or with the provider it was serialized from
   @transient private[mongodb] lazy val relationId: String = java.util.UUID.randomUUID().toString
 
-  private val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
+  // client, databases and daos are not serializable: they are not written and are rebuilt lazily after deserialization
+  @transient private lazy val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
   // bounded, built lazily so that withDaoCacheSize takes effect before the first dao(), not serialized with the provider
   @transient @volatile private var cachedMongoDAOMap: Cache[String, MongoDAO[Document]] = null
-  @volatile private var cachedClient: Option[MongoClient] = None
+  @transient @volatile private var cachedClient: MongoClient = null
 
   // incremented whenever the client and the caches derived from it are dropped
   @volatile private var clientGenerationCounter: Long = 0L
@@ -86,9 +87,12 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   protected def createClient(): MongoClient = MongoClient(config.clientSettings)
 
   def client: MongoClient = {
-    cachedClient.getOrElse {
+    val existing = cachedClient
+    if (existing != null) existing
+    else
       synchronized {
-        cachedClient.getOrElse {
+        if (cachedClient != null) cachedClient
+        else {
           if (closedForever) {
             throw new IllegalStateException("The provider was closed, it does not create a new client")
           }
@@ -96,14 +100,13 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
           clearDaoCache()
           clientGenerationCounter += 1
           val created = createClient()
-          cachedClient = Some(created)
+          cachedClient = created
           created
         }
       }
-    }
   }
 
-  def isClosed: Boolean = cachedClient.isEmpty
+  def isClosed: Boolean = cachedClient == null
 
   // set by the close of a JDBC connection: a statement that races with the close must not create a client that nobody closes
   @volatile private var closedForever = false
@@ -114,8 +117,9 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   }
 
   def closeClient(): Unit = synchronized {
-    cachedClient.foreach(_.close())
-    cachedClient = None
+    val current = cachedClient
+    if (current != null) current.close()
+    cachedClient = null
     cachedDatabaseMap.clear()
     clearDaoCache()
     clientGenerationCounter += 1
