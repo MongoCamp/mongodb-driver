@@ -3,7 +3,19 @@ package dev.mongocamp.driver.mongodb.schema
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import org.mongodb.scala.documentToUntypedDocument
+import com.mongodb.event.CommandFailedEvent
+import com.mongodb.event.CommandListener
+import com.mongodb.event.CommandStartedEvent
+import com.mongodb.event.CommandSucceededEvent
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import java.util.concurrent.ConcurrentLinkedQueue
 import org.bson.BsonArray
+import org.bson.BsonDocument
+import org.bson.BsonDouble
+import org.bson.BsonInt32
+import org.bson.BsonString
+import org.bson.BsonValue
+import scala.jdk.CollectionConverters._
 import org.mongodb.scala.Document
 
 class SchemaSampleSuite extends munit.FunSuite {
@@ -62,22 +74,40 @@ class SchemaSampleSuite extends munit.FunSuite {
     finally dao.drop().result()
   }
 
-  test("analyzeFields samples without a count query, analyzeSchema runs none (estimated count)") {
-    val dao = newDao("fields5000")
+  test("analyzeSchema sends one aggregate and no count aggregation, analyzeFields sends no count at all") {
+    val commands = new ConcurrentLinkedQueue[(String, BsonDocument)]()
+    val listener = new CommandListener {
+      override def commandStarted(event: CommandStartedEvent): Unit = commands.add(event.getCommandName -> event.getCommand.clone())
+      override def commandSucceeded(event: CommandSucceededEvent): Unit = {}
+      override def commandFailed(event: CommandFailedEvent): Unit       = {}
+    }
+    val listenedProvider = DatabaseProvider(TestDatabase.provider.config.copy(commandListener = List(listener)))
+    val name             = s"schema_sample_listened_$suffix"
+    val dao              = new MongoDAO[Document](listenedProvider, name) {}
     try {
       fill(dao, 5000)
       val explorer = new SchemaExplorer()
 
-      val beforeSchema = SchemaExplorer.countQueries.get()
-      val analysis     = explorer.analyzeSchema(dao, sample = Some(100))
-      assertEquals(SchemaExplorer.countQueries.get() - beforeSchema, 0L, "analyzeSchema uses the estimated document count, no count query")
-      assertEquals(analysis.count, 5000L, "the estimated count of an untouched collection is 5000")
+      def aggregates(): List[BsonDocument] = commands.asScala.filter(_._1 == "aggregate").map(_._2).toList
+      def isCountAggregation(command: BsonDocument): Boolean =
+        command.getArray("pipeline").asScala.exists(_.asDocument().containsKey("$count"))
 
-      val beforeFields = SchemaExplorer.countQueries.get()
-      val (sampled, fields) = explorer.analyzeFields(dao, sample = Some(100))
-      assertEquals(sampled, 100L)
-      assertEquals(fields.map(_.name).toSet, Set("_id", "i", "name"))
-      assertEquals(SchemaExplorer.countQueries.get() - beforeFields, 0L, "analyzeFields must not run a count query")
+      commands.clear()
+      val analysis = explorer.analyzeSchema(dao, sample = Some(100))
+      assertEquals(analysis.sample, 100L)
+      assertEquals(analysis.count, 5000L)
+      assertEquals(aggregates().size, 1, commands.asScala.map(_._1).toString)
+      assert(!aggregates().exists(isCountAggregation))
+      // a filterless estimatedDocumentCount may be a count command, a count with a filter would not be an estimate
+      commands.asScala.filter(_._1 == "count").foreach(
+        c => assert(!c._2.containsKey("query") || c._2.getDocument("query").isEmpty, c._2.toString)
+      )
+
+      commands.clear()
+      explorer.analyzeFields(dao, sample = Some(100))
+      assertEquals(aggregates().size, 1)
+      assert(!commands.asScala.exists(_._1 == "count"), commands.asScala.map(_._1).toString)
+      assert(!aggregates().exists(isCountAggregation))
     }
     finally dao.drop().result()
   }
@@ -93,28 +123,101 @@ class SchemaSampleSuite extends munit.FunSuite {
 
   private def detect(dao: MongoDAO[Document], deepth: Int = 10): String = new SchemaExplorer().detectSchema(dao, deepth).toJson
 
-  test("empty array field: detectSchema returns without exception and has no items") {
-    val dao = newDao("emptyarray")
+  private def arr(values: BsonValue*): BsonArray = new BsonArray(values.asJava)
+  private def detectSchema(dao: MongoDAO[Document], deepth: Int = 10): JsonSchema = new SchemaExplorer().detectSchema(dao, deepth)
+  private def rootProperties(schema: JsonSchema): Map[String, Map[String, Any]] = schema.`$defs`(schema.`$ref`.stripPrefix("#/$defs/")).properties
+  private def withDocuments(name: String, documents: Seq[Document])(body: MongoDAO[Document] => Unit): Unit = {
+    val dao = newDao(name)
     try {
       dao.drop().result()
-      dao.insertMany((1 to 3).map(i => Document("i" -> i, "tags" -> new BsonArray()))).result()
-      val json = detect(dao)
-      assert(json.contains("\"tags\""), json)
-      assert(!json.contains("\"Error\""), json)
+      dao.insertMany(documents).result()
+      body(dao)
     }
     finally dao.drop().result()
   }
+  private def refNames(json: String): List[String] = "\"\\$ref\":\"#/\\$defs/([^\"]+)\"".r.findAllMatchIn(json).map(_.group(1)).toList
 
-  test("depth 0 with array: detectSchema returns without exception") {
-    val dao = newDao("depth0")
-    try {
-      dao.drop().result()
-      dao.insertMany((1 to 3).map(i => Document("i" -> i, "tags" -> Seq("a", "b")))).result()
-      val json = detect(dao, deepth = 0)
-      assert(json.nonEmpty)
-      assert(!json.contains("\"Error\""), json)
+  test("empty array field: detectSchema returns without exception and the array has no items") {
+    withDocuments("emptyarray", (1 to 3).map(i => Document("i" -> i, "tags" -> new BsonArray()))) {
+      dao =>
+        val tags = rootProperties(detectSchema(dao))("tags")
+        assertEquals(tags, Map[String, Any]("type" -> "array"))
     }
-    finally dao.drop().result()
+  }
+
+  test("depth 0 with array: detectSchema returns without exception and describes the array without items") {
+    withDocuments("depth0", (1 to 3).map(i => Document("i" -> i, "tags" -> Seq("a", "b")))) {
+      dao =>
+        val schema = detectSchema(dao, deepth = 0)
+        assert(schema.`$ref`.startsWith("#/$defs/"))
+        val properties = rootProperties(schema)
+        assertEquals(properties("i"), Map[String, Any]("type" -> "integer"))
+        assertEquals(properties("tags")("type"), "array")
+        assert(!schema.toJson.contains("\"Error\""))
+    }
+  }
+
+  test("mixed number element types give items oneOf over all types and no nested array type") {
+    withDocuments("mixednumbers", Seq(Document("x" -> arr(new BsonInt32(1), new BsonDouble(2.5))))) {
+      dao =>
+        val x = rootProperties(detectSchema(dao))("x")
+        assertEquals(x("type"), "array")
+        val oneOf = x("items").asInstanceOf[Map[String, Any]]("oneOf").asInstanceOf[List[Map[String, Any]]]
+        assertEquals(oneOf.map(_("type")).toSet, Set[Any]("integer", "number"))
+    }
+  }
+
+  test("mixed string and object element types give items oneOf with a $ref that resolves") {
+    withDocuments("mixedobject", Seq(Document("x" -> arr(new BsonDocument("k", new BsonInt32(1)), new BsonString("a"))))) {
+      dao =>
+        val schema = detectSchema(dao)
+        val oneOf  = rootProperties(schema)("x")("items").asInstanceOf[Map[String, Any]]("oneOf").asInstanceOf[List[Map[String, Any]]]
+        assertEquals(oneOf.size, 2)
+        assert(oneOf.exists(_.get("type").contains("string")), oneOf.toString)
+        assert(oneOf.exists(_.contains("$ref")), oneOf.toString)
+        refNames(schema.toJson).foreach(name => assert(schema.`$defs`.contains(name), name))
+    }
+  }
+
+  test("nested array of arrays describes the inner elements") {
+    withDocuments("nestedarray", Seq(Document("x" -> arr(arr(new BsonInt32(1), new BsonInt32(2)), arr(new BsonInt32(3)))))) {
+      dao =>
+        val items = rootProperties(detectSchema(dao))("x")("items").asInstanceOf[Map[String, Any]]
+        assertEquals(items("type"), "array")
+        assertEquals(items("items"), Map[String, Any]("type" -> "integer"))
+    }
+  }
+
+  test("a field that is an object and an array of objects gets a separate definition for the elements") {
+    withDocuments("objectandarray", Seq(Document("x" -> Document("a" -> 1)), Document("x" -> Seq(Document("b" -> "s"))))) {
+      dao =>
+        val schema = detectSchema(dao)
+        val oneOf  = rootProperties(schema)("x")("oneOf").asInstanceOf[List[Map[String, Any]]]
+        assertEquals(oneOf.size, 2)
+        val objectRef = oneOf.flatMap(_.get("$ref")).head.toString.stripPrefix("#/$defs/")
+        val itemsRef  = oneOf.flatMap(_.get("items")).head.asInstanceOf[Map[String, Any]]("$ref").toString.stripPrefix("#/$defs/")
+        assert(objectRef != itemsRef)
+        assertEquals(schema.`$defs`(objectRef).properties.keySet, Set("a"))
+        assertEquals(schema.`$defs`(itemsRef).properties.keySet, Set("b"))
+    }
+  }
+
+  test("every $defs reference in the JSON resolves to a definition") {
+    withDocuments("refs", Seq(Document("a" -> Document("b" -> Seq(Document("c" -> 1)))), Document("a" -> Document("b" -> Seq(Document("c" -> 2)))))) {
+      dao =>
+        val schema = detectSchema(dao)
+        val names  = refNames(schema.toJson)
+        assert(names.size >= 3, names.toString)
+        names.foreach(name => assert(schema.`$defs`.contains(name), name))
+    }
+  }
+
+  test("percentageOfAnalysed is between 0 and 1 and above 0 for a sampled analysis") {
+    withDocuments("percentage", (1 to 10).map(i => Document("i" -> i))) {
+      dao =>
+        val analysis = new SchemaExplorer().analyzeSchema(dao, sample = Some(5))
+        assert(analysis.percentageOfAnalysed > 0.0 && analysis.percentageOfAnalysed <= 1.0, analysis.percentageOfAnalysed.toString)
+    }
   }
 
   test("array of objects in oneOf has $ref and no type Error anywhere") {
