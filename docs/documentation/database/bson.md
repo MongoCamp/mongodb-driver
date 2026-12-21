@@ -70,7 +70,7 @@ Only the data fields of an object are converted. These fields are skipped:
 * lazy vals, including the helper fields the compiler adds for them (Scala 2.13 `bitmap$0`, `bitmap$trans$0`, Scala 3 `name$lzy1` and its handles), whether or not the lazy val has been evaluated,
 * the outer reference `$outer` of inner classes.
 
-The fields of superclasses (up to `Object`) are converted as well; a field of a subclass wins over a superclass field with the same name. A cyclic reference (an object that contains itself, directly or through other objects or collections) throws an `IllegalArgumentException`; the same object appearing twice in sibling positions is fine. An object of a class whose fields are not accessible by reflection (e.g. JDK classes of encapsulated modules without a converter) throws an `IllegalArgumentException` naming the class.
+The fields of superclasses (up to `Object`) are converted as well; a field of a subclass wins over a superclass field with the same name. A field that points directly to the object itself is skipped. A longer cyclic reference (A contains B contains A, also through collections) throws an `IllegalArgumentException`; the same object appearing twice in sibling positions is fine. An object of a class whose fields are not accessible by reflection (e.g. JDK classes of encapsulated modules without a converter) throws an `IllegalArgumentException` naming the class.
 
 Other names that contain a `$`, e.g. a field named `` `$date` ``, are normal fields and are converted. The exceptions are user fields whose name contains `bitmap$` or `$lzy` or is `$outer`: they are not stored.
 
