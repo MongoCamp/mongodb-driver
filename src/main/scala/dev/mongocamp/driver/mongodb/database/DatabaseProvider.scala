@@ -388,7 +388,10 @@ object DatabaseProvider {
     }
 
   private[database] def configuredCommitMaxWait: FiniteDuration =
-    try TransactionConfig.durationConfig(TransactionConfigPath, "commitMaxWait", DefaultCommitMaxWait)
+    try {
+      val wait = TransactionConfig.durationConfig(TransactionConfigPath, "commitMaxWait", DefaultCommitMaxWait)
+      if (wait <= Duration.Zero) DefaultCommitMaxWait else wait
+    }
     catch {
       case _: com.typesafe.config.ConfigException => DefaultCommitMaxWait
     }
@@ -396,7 +399,7 @@ object DatabaseProvider {
   private[database] def newDaoCache(size: Int): Cache[String, MongoDAO[Document]] =
     Caffeine.newBuilder().maximumSize(math.max(size, 0).toLong).build[String, MongoDAO[Document]]()
 
-  private[mongodb] def runTransaction[T](block: => T, commit: => Unit, abort: => Unit, commitRetries: Int = 3): T = {
+  private[mongodb] def runTransaction[T](block: => T, commit: => Unit, abort: => Unit, commitRetries: Int = DefaultCommitRetries): T = {
     val result =
       try block
       catch {
@@ -418,8 +421,10 @@ object DatabaseProvider {
         done = true
       }
       catch {
+        // MaxTimeMSExpired is not retried (MongoDB commit-retry guidance)
         case ex: com.mongodb.MongoException
-            if ex.hasErrorLabel(com.mongodb.MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL) && attempt < commitRetries =>
+            if !ex.isInstanceOf[com.mongodb.MongoExecutionTimeoutException] &&
+              ex.hasErrorLabel(com.mongodb.MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL) && attempt < commitRetries =>
           attempt += 1
       }
     }
