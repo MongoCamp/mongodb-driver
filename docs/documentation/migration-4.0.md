@@ -67,7 +67,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `BsonConverter.fromBson` and `BsonJson.toJson` convert a `BsonTimestamp` to the correct `Date` (unsigned seconds * 1000, the increment is ignored). 3.3.7 read the seconds as milliseconds, so a timestamp ended up in January 1970. Code that compensated for the old value has to be adjusted.
 
-* **Breaking:** the reflection fallback of `BsonConverter.toBson` also stores the fields of superclasses (3.3.7 stored only the fields declared in the class itself); a subclass field wins over a superclass field of the same name. A cyclic reference now throws `IllegalArgumentException` instead of a `StackOverflowError` (a field that points to the object itself was silently skipped before and is now a cycle). A class whose fields are not accessible by reflection (e.g. a JDK class without a converter) throws `IllegalArgumentException` instead of `InaccessibleObjectException`.
+* **Breaking:** the reflection fallback of `BsonConverter.toBson` also stores the fields of superclasses (3.3.7 stored only the fields declared in the class itself); a subclass field wins over a superclass field of the same name. A cyclic reference now throws `IllegalArgumentException` instead of a `StackOverflowError` for cycles over two or more objects (a field that points directly to the object itself is still skipped). A class whose fields are not accessible by reflection (e.g. a JDK class without a converter) throws `IllegalArgumentException` instead of `InaccessibleObjectException`.
 
 ### Decoding
 
