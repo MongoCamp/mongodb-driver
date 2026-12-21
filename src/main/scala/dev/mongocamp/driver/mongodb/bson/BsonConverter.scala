@@ -228,7 +228,7 @@ object BsonConverter {
       case bytes: BsonBinary                                                            => bytes.getData
       case r: BsonRegularExpression                                                     => r.getPattern
       case d: BsonDateTime                                                              => new Date(d.getValue)
-      case d: BsonTimestamp                                                             => new Date(d.getTime * 1000L)
+      case d: BsonTimestamp                                                             => new Date(Integer.toUnsignedLong(d.getTime) * 1000L)
       case oid: BsonObjectId                                                            => oid.getValue
       case i: BsonInt32                                                                 => i.getValue
       case l: BsonInt64                                                                 => l.getValue

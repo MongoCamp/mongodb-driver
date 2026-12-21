@@ -65,7 +65,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `BsonConverter.toBson` stores a `BigInt`/`BigInteger` outside the Long range as `Decimal128` (read back as `BigDecimal`) and throws `IllegalArgumentException` for a value that is not exactly representable as Decimal128 (more than 34 significant digits). 3.3.7 silently truncated it to a Long. Values within the Long range are still `Int64`.
 
-* **Breaking:** `BsonConverter.fromBson` and `BsonJson.toJson` convert a `BsonTimestamp` to the correct `Date` (seconds * 1000). 3.3.7 read the seconds as milliseconds, so a timestamp ended up in January 1970. Code that compensated for the old value has to be adjusted.
+* **Breaking:** `BsonConverter.fromBson` and `BsonJson.toJson` convert a `BsonTimestamp` to the correct `Date` (unsigned seconds * 1000, the increment is ignored). 3.3.7 read the seconds as milliseconds, so a timestamp ended up in January 1970. Code that compensated for the old value has to be adjusted.
 
 * **Breaking:** the reflection fallback of `BsonConverter.toBson` also stores the fields of superclasses (3.3.7 stored only the fields declared in the class itself); a subclass field wins over a superclass field of the same name. A cyclic reference now throws `IllegalArgumentException` instead of a `StackOverflowError` (a field that points to the object itself was silently skipped before and is now a cycle). A class whose fields are not accessible by reflection (e.g. a JDK class without a converter) throws `IllegalArgumentException` instead of `InaccessibleObjectException`.
 
