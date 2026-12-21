@@ -37,6 +37,11 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(BsonConverter.toBson('M'), BsonString("M"))
   }
 
+  test("BsonTimestamp becomes the right date") {
+    assertEquals(BsonConverter.fromBson(new BsonTimestamp(1700000000, 1)), new Date(1700000000000L))
+    assertEquals(BsonConverter.fromBson(new BsonTimestamp(0, 1)), new Date(0L))
+  }
+
   test("convert byte, short and UUID to BSON") {
     assertEquals(BsonConverter.toBson(3.toByte), BsonInt32(3))
     assertEquals(BsonConverter.toBson(3.toShort), BsonInt32(3))
