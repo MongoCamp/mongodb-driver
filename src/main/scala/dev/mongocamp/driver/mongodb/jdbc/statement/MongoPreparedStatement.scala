@@ -493,6 +493,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       case f: java.lang.Float if f.isNaN || f.isInfinite =>
         putParameter(parameterIndex, f.toString)
         structuredParameters.put(parameterIndex, new org.bson.BsonDouble(f.doubleValue()))
+      case oid: org.bson.types.ObjectId =>
+        putParameter(parameterIndex, oid.toHexString)
+        structuredParameters.put(parameterIndex, new org.bson.BsonObjectId(oid))
       case d: org.bson.types.Decimal128 =>
         putParameter(parameterIndex, d.toString)
         structuredParameters.put(parameterIndex, new org.bson.BsonDecimal128(d))
