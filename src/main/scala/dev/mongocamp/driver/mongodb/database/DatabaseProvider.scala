@@ -74,7 +74,11 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   def connectionString: String = {
     val hostUrl = config.fullServerAddressList
       .map(
-        server => s"${server.getHost}:${server.getPort}"
+        server => {
+          // an IPv6 literal must be written in brackets, otherwise the colons are read as the port separator
+          val host = if (server.getHost.contains(":")) s"[${server.getHost}]" else server.getHost
+          s"$host:${server.getPort}"
+        }
       )
       .mkString(",")
     s"mongodb://${hostUrl}/${config.database}"
