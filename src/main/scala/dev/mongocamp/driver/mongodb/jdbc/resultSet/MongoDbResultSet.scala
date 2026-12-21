@@ -858,8 +858,9 @@ class MongoDbResultSet private[jdbc] (
     }
     val value = BsonConverter.toBson(x)
     currentRow = currentRow.updated(columnLabel, value)
-    // the row of the select as stored: a label that is not the field itself (alias, nested path) is no top-level field of it
-    if (path == columnLabel) rawRow = rawRow.updated(columnLabel, value)
+    // getDocument is the row as selected, keyed by the labels: a top-level label (also an alias) keeps its value, the resolved value of a
+    // nested path label is no key of it (the value is written to the nested field by updateRow)
+    if (!columnLabel.contains('.')) rawRow = rawRow.updated(columnLabel, value)
     changedColumns.put(path, value)
   }
 
