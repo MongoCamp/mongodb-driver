@@ -143,11 +143,11 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
   }
 
   // characterization: the streaming result must give the same positions as the materialised one
-  test("characterization: isLast, isAfterLast and getRow are equal for streaming and materialised results (0, 1, 5 rows)") {
-    def table(fetchSize: Int, n: Int): List[(Boolean, Boolean, Boolean, Int)] = {
+  test("characterization: isBeforeFirst, isFirst, isLast, isAfterLast and getRow are equal for streaming and materialised results (0, 1, 5 rows)") {
+    def table(fetchSize: Int, n: Int): List[(Boolean, Boolean, Boolean, Boolean, Boolean, Int)] = {
       val rs    = statement(fetchSize).executeQuery(s"select i from $rows where i <= $n order by i")
-      val steps = ArrayBuffer[(Boolean, Boolean, Boolean, Int)]()
-      def record(next: Boolean): Unit = steps += ((next, rs.isLast, rs.isAfterLast, rs.getRow))
+      val steps = ArrayBuffer[(Boolean, Boolean, Boolean, Boolean, Boolean, Int)]()
+      def record(next: Boolean): Unit = steps += ((next, rs.isBeforeFirst, rs.isFirst, rs.isLast, rs.isAfterLast, rs.getRow))
       record(next = false)
       (0 to n).foreach(_ => record(rs.next()))
       rs.close()
