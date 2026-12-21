@@ -437,6 +437,11 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(doc.getInt32("childField").getValue, 1)
   }
 
+  test("reflection fallback stops the superclass walk at JDK classes") {
+    val doc = BsonConverter.toBson(new ReflTask).asDocument()
+    assertEquals(doc.getString("name").getValue, "x")
+  }
+
   test("reflection fallback throws on cyclic references") {
     val a = new CycA
     val b = new CycB
@@ -454,6 +459,11 @@ class BsonConverterSuite extends munit.FunSuite {
 }
 
 private object BsonConverterSuite {
+  class ReflTask extends java.util.TimerTask {
+    val name = "x"
+    def run(): Unit = ()
+  }
+
   class ReflBase {
     val baseField = "b"
   }
