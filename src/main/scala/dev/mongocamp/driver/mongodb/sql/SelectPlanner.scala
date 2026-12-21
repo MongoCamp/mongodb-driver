@@ -187,20 +187,39 @@ private[sql] trait SelectPlanner {
             }
           }
         )
-        // updatable by ResultSet.updateRow/deleteRow: one collection, no JOIN, GROUP BY, aggregate or DISTINCT and no other column labelled `_id`
-        val aliasesId = selectItems.exists(
+        // updatable by ResultSet.updateRow/deleteRow: one collection, no JOIN, GROUP BY, HAVING, aggregate or DISTINCT and no other column labelled `_id`.
+        // Every plain column maps its label to the field it reads (the qualifier of the table or alias is dropped); expressions have no source field.
+        updatePaths.clear()
+        expressionLabels.clear()
+        val fromQualifier = Option(plainSelect.getFromItem.getAlias).map(a => unquoteName(a.getName)).orElse(
+          plainSelect.getFromItem match {
+            case t: Table => Some(unquoteName(t.getName))
+            case _        => None
+          }
+        )
+        def sourcePathOf(c: Column): String = {
+          val full = unquoteParts(c.toString)
+          fromQualifier.map(_ + ".").filter(full.startsWith).map(full.substring(_)).getOrElse(full)
+        }
+        var aliasesId = false
+        selectItems.foreach(
           sI => {
             val item  = unwrapSingle(sI.getExpression.asInstanceOf[Expression])
-            val label = Option(sI.getAlias).map(a => unquoteName(a.getName)).getOrElse(if (item.isInstanceOf[Column]) unquoteParts(item.toString) else item.toString)
-            val isId  = item match {
-              case c: Column => unquoteName(c.getColumnName) == "_id"
-              case _         => false
+            val text  = item.toString
+            val label = Option(sI.getAlias).map(a => unquoteName(a.getName)).getOrElse(if (item.isInstanceOf[Column]) unquoteParts(text) else text)
+            item match {
+              case c: Column =>
+                val path = sourcePathOf(c)
+                if (Option(sI.getAlias).isEmpty) updatePaths.put(path, path) else updatePaths.put(label, path)
+                if (label.equalsIgnoreCase("_id") && path != "_id") aliasesId = true
+              case _         =>
+                expressionLabels += label
+                if (label.equalsIgnoreCase("_id")) aliasesId = true
             }
-            label.equalsIgnoreCase("_id") && !isId
           }
         )
         updatableSource = plainSelect.getFromItem.isInstanceOf[Table] && Option(plainSelect.getJoins).forall(_.isEmpty) && plainSelect.getGroupBy == null &&
-          maybeDistinct.isEmpty && !selectItems.exists(
+          plainSelect.getHaving == null && maybeDistinct.isEmpty && !selectItems.exists(
             sI => aggregatesIn(unwrapSingle(sI.getExpression.asInstanceOf[Expression])).nonEmpty
           ) && !aliasesId
         val aliasList = ArrayBuffer[String]()
