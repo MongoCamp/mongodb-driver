@@ -9,11 +9,11 @@ object ClassUtil {
   private[bson] val reflectionLookups = new AtomicLong(0)
 
   private val fieldCache = new ClassValue[Array[Field]] {
-    override protected def computeValue(clazz: Class[_]): Array[Field] = {
+    override protected def computeValue(clazz: Class[?]): Array[Field] = {
       reflectionLookups.incrementAndGet()
       // the fields of the class first, then those of the superclasses up to Object; a field of a subclass wins over a superclass field with the same name
       val fields = scala.collection.mutable.LinkedHashMap.empty[String, Field]
-      var current: Class[_] = clazz
+      var current: Class[?] = clazz
       // the walk stops at the first platform class (JDK classes of encapsulated modules cannot be reflected), the class itself is always reflected
       while (current != null && current != classOf[Object] && ((current eq clazz) || !isPlatformClass(current))) {
         declaredDataFields(current).foreach(field => fields.getOrElseUpdate(field.getName, field))
@@ -29,12 +29,12 @@ object ClassUtil {
     }
   }
 
-  private def isPlatformClass(clazz: Class[_]): Boolean = {
+  private def isPlatformClass(clazz: Class[?]): Boolean = {
     val loader = clazz.getClassLoader
     loader == null || loader == ClassLoader.getPlatformClassLoader
   }
 
-  private def declaredDataFields(clazz: Class[_]): Array[Field] = {
+  private def declaredDataFields(clazz: Class[?]): Array[Field] = {
     val declared = clazz.getDeclaredFields
     // a Scala object keeps its vals in static fields, so statics are only skipped for classes that are no Scala module
     val isModule = declared.exists(field => field.getName == "MODULE$" && Modifier.isStatic(field.getModifiers) && field.getType == clazz)
@@ -57,7 +57,7 @@ object ClassUtil {
   }
 
   /** The declared data fields of the class (no synthetic or lazy val fields, no statics except the vals of Scala objects) in declaration order, reflected once per class. The returned array is shared and must not be modified. */
-  private[bson] def cachedFields(clazz: Class[_]): Array[Field] = fieldCache.get(clazz)
+  private[bson] def cachedFields(clazz: Class[?]): Array[Field] = fieldCache.get(clazz)
 
   /** Names and values of the declared fields in declaration order. */
   private[bson] def members(v: AnyRef): Array[(String, Any)] = {
