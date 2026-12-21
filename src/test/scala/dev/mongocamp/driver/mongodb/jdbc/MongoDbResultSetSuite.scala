@@ -639,6 +639,21 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(bd(0.1), new java.math.BigDecimal("0.1"))
   }
 
+  test("getObject as BigDecimal of a double is the same value as getBigDecimal") {
+    def read(d: Double): (java.math.BigDecimal, java.math.BigDecimal) = {
+      val r = new MongoDbResultSet(null, List(Document("v" -> d)), 0)
+      assert(r.next())
+      (r.getObject("v", classOf[java.math.BigDecimal]), r.getBigDecimal("v"))
+    }
+    List(1e7, 10.0, 0.1, -2.5).foreach {
+      d =>
+        val (viaObject, viaGetter) = read(d)
+        assertEquals(viaObject, viaGetter)
+        assertEquals(viaObject.scale, viaGetter.scale)
+    }
+    assertEquals(read(1e7)._1.toPlainString, "10000000")
+  }
+
   test("text readers throw for an unknown column and read the value of a known one") {
     val resultSet = initializeResultSet()
     assert(resultSet.next())

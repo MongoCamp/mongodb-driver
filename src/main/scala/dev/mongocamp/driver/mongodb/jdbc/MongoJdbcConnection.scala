@@ -26,6 +26,7 @@ import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.MongoClientSettings
 import org.mongodb.scala.ServerAddress
 import scala.jdk.CollectionConverters._
+import scala.util.control.NonFatal
 
 class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection with MongoJdbcCloseable {
   @volatile private var _isReadOnly = false
@@ -411,10 +412,10 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
         })
       }
       catch {
-        case e: java.util.concurrent.RejectedExecutionException =>
+        case NonFatal(e) =>
           // a later close() is a no-op, so the client is released here
           databaseProvider.closeForever()
-          throw new SQLException("the executor rejected the abort, the connection was closed by the calling thread", e)
+          throw new SQLException("the executor did not accept the abort, the connection was closed by the calling thread", e)
       }
     }
   }
