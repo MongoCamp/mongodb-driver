@@ -13,6 +13,7 @@ import org.mongodb.scala.bson.ObjectId
 import scala.collection.mutable.ArrayBuffer
 
 class BsonConverterSuite extends munit.FunSuite {
+  import BsonConverterSuite._
 
   test("BsonConverter convert values to BSON") {
     assertEquals(BsonConverter.toBson(3), BsonInt32(3))
@@ -426,5 +427,44 @@ class BsonConverterSuite extends munit.FunSuite {
       val decimal = result.asDecimal128().getValue.bigDecimalValue()
       assertEquals(decimal.compareTo(new java.math.BigDecimal(java.math.BigInteger.TEN.pow(6144))), 0)
     }
+  }
+
+  test("reflection fallback stores superclass fields") {
+    val doc = BsonConverter.toBson(new ReflChild).asDocument()
+    assertEquals(doc.getString("baseField").getValue, "b")
+    assertEquals(doc.getInt32("childField").getValue, 1)
+  }
+
+  test("reflection fallback throws on cyclic references") {
+    val a = new CycA
+    val b = new CycB
+    a.b = b
+    b.a = a
+    val e = intercept[IllegalArgumentException](BsonConverter.toBson(a))
+    assert(e.getMessage.toLowerCase.contains("cyclic"), e.getMessage)
+  }
+
+  test("reflection fallback throws IllegalArgumentException for an inaccessible JDK class") {
+    // ReentrantLock has no converter, so it reaches objectToBson; its private fields are in the encapsulated java.base module
+    val e = intercept[IllegalArgumentException](BsonConverter.toBson(new java.util.concurrent.locks.ReentrantLock()))
+    assert(e.getMessage.contains("java.util.concurrent.locks.ReentrantLock"), e.getMessage)
+  }
+}
+
+private object BsonConverterSuite {
+  class ReflBase {
+    val baseField = "b"
+  }
+
+  class ReflChild extends ReflBase {
+    val childField = 1
+  }
+
+  class CycA {
+    var b: CycB = _
+  }
+
+  class CycB {
+    var a: CycA = _
   }
 }
