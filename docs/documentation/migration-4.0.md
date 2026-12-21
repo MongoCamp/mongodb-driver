@@ -63,7 +63,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `BsonConverter.toBson` converts an `org.bson.types.Decimal128` to a BSON decimal (3.3.7 stored a document with `high` and `low`); `Binary`, `BSONTimestamp`, `MinKey`, `MaxKey`, `Symbol`, `Code` and `CodeWithScope` are converted to their BSON types instead of a document of their fields.
 
-* **Breaking:** `BsonConverter.toBson` stores a `BigInt`/`BigInteger` outside the Long range as `Decimal128` (read back as `BigDecimal`) and throws `IllegalArgumentException` for more than 34 digits. 3.3.7 silently truncated it to a Long. Values within the Long range are still `Int64`.
+* **Breaking:** `BsonConverter.toBson` stores a `BigInt`/`BigInteger` outside the Long range as `Decimal128` (read back as `BigDecimal`) and throws `IllegalArgumentException` for a value that is not exactly representable as Decimal128 (more than 34 significant digits). 3.3.7 silently truncated it to a Long. Values within the Long range are still `Int64`.
 
 ### Decoding
 
