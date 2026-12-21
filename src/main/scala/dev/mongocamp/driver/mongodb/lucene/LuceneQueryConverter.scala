@@ -115,7 +115,7 @@ object LuceneQueryConverter extends LazyLogging {
       else if (optional.size == 1) optional
       else List(Map[String, Any]("$or" -> optional))
 
-    val parts    = required ++ excluded ++ optionalPart
+    val parts    = required ++ optionalPart ++ excluded
     val combined = if (parts.size == 1) parts.head else if (parts.isEmpty) Map[String, Any]() else Map[String, Any]("$and" -> parts)
     if (negate) {
       searchMapResponse.put("$nor", List(combined))
