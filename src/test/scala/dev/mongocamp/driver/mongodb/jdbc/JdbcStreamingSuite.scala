@@ -530,4 +530,20 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  // RED (Task 16): cancel() throws today
+  test("cancel closes streaming result set") {
+    val stmt = statement(fetchBatch)
+    val rs   = stmt.executeQuery(s"select i from $rows")
+    assert(rs.next())
+    stmt.cancel()
+    assert(rs.isClosed)
+    intercept[SQLException](rs.next())
+  }
+
+  test("cancel without result is a no-op") {
+    val stmt = statement(fetchBatch)
+    stmt.cancel()
+    stmt.close()
+  }
+
 }

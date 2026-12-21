@@ -106,7 +106,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   private var _lastIsQuery: Boolean     = false
   private var _maxRows: Int             = 0
   private var _fetchSize: Int           = 0
-  private var _streamingResultSet: MongoDbResultSet = null
+  @volatile private var _streamingResultSet: MongoDbResultSet = null
   private lazy val parameters           = mutable.Map[Int, String]()
   // documents and arrays are not rendered into the SQL text: the SQL keeps a named placeholder and the BSON value is handed to the query holder
   private lazy val structuredParameters = mutable.Map[Int, org.bson.BsonValue]()
@@ -226,8 +226,11 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   private def closeStreamingResultSet(): Unit = {
-    val open = _streamingResultSet
-    _streamingResultSet = null
+    val open = synchronized {
+      val current = _streamingResultSet
+      _streamingResultSet = null
+      current
+    }
     if (open != null) open.close()
   }
 
@@ -817,7 +820,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   override def cancel(): Unit = {
-    sqlFeatureNotSupported("cancel not supported at MongoDb Driver")
+    // closes the streaming result set (and its cursor); a statement without a streaming result has nothing to cancel
+    closeStreamingResultSet()
   }
 
   override def getWarnings: SQLWarning = {

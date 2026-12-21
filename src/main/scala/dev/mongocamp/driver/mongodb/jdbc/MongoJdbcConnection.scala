@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.GenericObservable
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import java.sql
 import java.sql.Blob
@@ -270,7 +271,25 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     throw sqlFeatureNotSupported()
   }
 
-  override def isValid(timeout: Int): Boolean = !isClosed
+  /** Pings the server (`ping` command), `timeout` seconds (`0` = default client wait); any failure or timeout returns `false`. */
+  override def isValid(timeout: Int): Boolean = {
+    if (timeout < 0) {
+      throw new SQLException("timeout must not be negative")
+    }
+    if (isClosed) {
+      false
+    }
+    else {
+      try {
+        val command = databaseProvider.runCommand(Document("ping" -> 1))
+        val result  = if (timeout == 0) command.result() else command.result(timeout)
+        result != null
+      }
+      catch {
+        case _: Exception => false
+      }
+    }
+  }
 
   private val extraClientInfo = new java.util.concurrent.ConcurrentHashMap[String, String]()
 
@@ -370,7 +389,17 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   }
 
   override def abort(executor: Executor): Unit = {
-    checkClosed()
+    if (!isClosed) {
+      if (executor == null) {
+        throw new SQLException("executor must not be null")
+      }
+      // marked closed at once, the client is released on the executor
+      super.close()
+      cancelStreams()
+      executor.execute(new Runnable {
+        override def run(): Unit = databaseProvider.closeForever()
+      })
+    }
   }
 
   override def setNetworkTimeout(executor: Executor, milliseconds: Int): Unit = {
