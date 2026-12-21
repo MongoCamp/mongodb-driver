@@ -31,7 +31,7 @@ class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support count") {
-    val count: Long = PersonDAO.count()
+    val count: Long = PersonDAO.count().result()
     assertEquals(count, 200L)
   }
 
@@ -48,17 +48,17 @@ class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support results") {
-    val seq: Seq[Person] = PersonDAO.find()
+    val seq: Seq[Person] = PersonDAO.find().resultList()
     assertEquals(seq.size, 200)
   }
 
   test("support resultList") {
-    val list: List[Person] = PersonDAO.find()
+    val list: List[Person] = PersonDAO.find().resultList()
     assertEquals(list.size, 200)
   }
 
   test("support resultList with id") {
-    val option: Option[Person] = PersonDAO.find("id", 42)
+    val option: Option[Person] = PersonDAO.find("id", 42).resultOption()
     assert(option.isDefined)
   }
 

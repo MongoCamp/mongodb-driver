@@ -28,15 +28,15 @@ class StudentDAOSuite extends FunSuite with MongoImplicits {
   }
 
   test("StudentDAO should support count of students and grades") {
-    val students: Long = StudentDAO.count()
+    val students: Long = StudentDAO.count().result()
     assertEquals(students, 200L)
 
-    val grades: Long = GradeDAO.count()
+    val grades: Long = GradeDAO.count().result()
     assertEquals(grades, 280L)
   }
 
   test("StudentDAO should support finding a student by name") {
-    val student: Option[Student] = StudentDAO.find("name", "Aurelia Menendez")
+    val student: Option[Student] = StudentDAO.find("name", "Aurelia Menendez").resultOption()
     assert(student.isDefined)
     assertEquals(student.get.scores.size, 3)
   }
