@@ -229,4 +229,19 @@ class DatabaseProviderSuite extends BasePersonSuite {
     assertEquals(blocks, 1)
   }
 
+  test("used provider survives serialization") {
+    val used = DatabaseProvider.fromPath(configPath = "unit.test.mongo")
+    try {
+      val expected = used.dao("people").count().result()
+      val bytes    = new java.io.ByteArrayOutputStream()
+      val out      = new java.io.ObjectOutputStream(bytes)
+      out.writeObject(used)
+      out.close()
+      val copy = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray)).readObject().asInstanceOf[DatabaseProvider]
+      try assertEquals(copy.dao("people").count().result(), expected)
+      finally copy.closeClient()
+    }
+    finally used.closeClient()
+  }
+
 }
