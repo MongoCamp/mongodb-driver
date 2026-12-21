@@ -65,7 +65,7 @@ class JsonConversionSuite extends munit.FunSuite {
       jsonConverter.toObjectRaw[List[String]](""),
       Left(value = ParsingFailure(message = "exhausted input", underlying = IncompleteParseException(msg = "exhausted input")))
     )
-    assertEquals(jsonConverter.toObjectRaw[List[String]]("{}").left.get.getMessage, "DecodingFailure at : Got value '{}' with wrong type, expecting array")
+    assertEquals(jsonConverter.toObjectRaw[List[String]]("{}").swap.getOrElse(fail("expected a Left")).getMessage, "DecodingFailure at : Got value '{}' with wrong type, expecting array")
   }
 
   test("Convert Json to Case Class") {
