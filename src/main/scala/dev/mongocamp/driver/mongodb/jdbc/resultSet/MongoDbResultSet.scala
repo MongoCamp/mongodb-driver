@@ -58,8 +58,9 @@ class MongoDbResultSet private[jdbc] (
 )
     extends ResultSet
     with MongoJdbcCloseable {
-  def this(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String] = List.empty) =
-    this(collectionDao, new ListRowSource(if (data == null) Vector.empty[Document] else data.toVector), queryTimeOut, keySet)
+  def this(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String]) =
+    this(collectionDao, new ListRowSource(if (data == null) Vector.empty[Document] else data.toVector), queryTimeOut, keySet, false)
+  def this(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int) = this(collectionDao, data, queryTimeOut, List.empty[String])
 
   /** Set by the statement that created the result set: a result set of a closed connection is closed as well. */
   @volatile private[jdbc] var connectionClosed: () => Boolean = () => false
