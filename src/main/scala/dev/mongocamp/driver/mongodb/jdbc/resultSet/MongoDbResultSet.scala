@@ -1184,7 +1184,10 @@ class MongoDbResultSet private[jdbc] (
   override def updateRowId(columnIndex: Int, x: RowId): Unit    = sqlFeatureNotSupported()
   override def updateRowId(columnLabel: String, x: RowId): Unit = sqlFeatureNotSupported()
 
-  override def getHoldability: Int = sqlFeatureNotSupported()
+  override def getHoldability: Int = {
+    checkClosed()
+    ResultSet.HOLD_CURSORS_OVER_COMMIT
+  }
 
   override def updateNString(columnIndex: Int, nString: String): Unit    = sqlFeatureNotSupported()
   override def updateNString(columnLabel: String, nString: String): Unit = sqlFeatureNotSupported()
