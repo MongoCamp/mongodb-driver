@@ -21,8 +21,6 @@ case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syn
   implicit private lazy val ExceptionFormat: io.circe.Decoder[Exception] =
     (c: HCursor) => Right(readException(c))
 
-  // todo: check if this is correct
-//  private val registry     = fromProviders(classOf[MongoSyncResult])
   private val operationMap = new java.util.concurrent.ConcurrentHashMap[String, MongoSyncOperation]().asScala
 
   val source: DatabaseProvider = DatabaseProvider(sourceConfig)

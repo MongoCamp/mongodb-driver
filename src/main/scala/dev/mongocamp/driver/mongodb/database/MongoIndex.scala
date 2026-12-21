@@ -137,7 +137,11 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
         MongoIndex(
           indexOptions("name").toString,
           indexFields(indexOptions),
-          indexOptions.getOrElse("unique", indexOptions("name").toString.equalsIgnoreCase("_id_")).asInstanceOf[Boolean],
+          indexOptions.getOrElse("unique", indexOptions("name").toString.equalsIgnoreCase("_id_")) match {
+            case b: Boolean => b
+            case n: Number  => n.doubleValue() != 0
+            case _          => false
+          },
           indexOptions.getOrElse("v", -1).asInstanceOf[Int],
           indexOptions.getOrElse("ns", "").toString,
           indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, _]],
