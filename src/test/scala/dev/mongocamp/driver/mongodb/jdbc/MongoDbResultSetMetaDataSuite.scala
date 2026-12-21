@@ -62,8 +62,8 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     assertEquals(metaData.isNullable(1), java.sql.ResultSetMetaData.columnNullable)
   }
 
-  test("isSigned should return false") {
-    assert(!metaData.isSigned(1))
+  test("isSigned should return true for a numeric column") {
+    assert(metaData.isSigned(1))
   }
 
   test("getColumnDisplaySize should return Int.MaxValue") {

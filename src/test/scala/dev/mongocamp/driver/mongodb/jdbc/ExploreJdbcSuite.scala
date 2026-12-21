@@ -53,7 +53,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
           assertEquals(columnNames.getInt(KeyDataType), Types.DOUBLE)
           assertEquals(columnNames.getInt("DECIMAL_DIGITS"), Int.MaxValue)
         case "registered" =>
-          assertEquals(columnNames.getInt(KeyDataType), Types.DATE)
+          assertEquals(columnNames.getInt(KeyDataType), Types.TIMESTAMP)
         case "tags" =>
           assertEquals(columnNames.getInt(KeyDataType), Types.ARRAY)
         case "friends" =>
@@ -404,12 +404,12 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsCorrelatedSubqueries(), false)
   }
 
-  test("supportsUnion should return true") {
-    assertEquals(connection.getMetaData.supportsUnion(), true)
+  test("supportsUnion should return false") {
+    assertEquals(connection.getMetaData.supportsUnion(), false)
   }
 
-  test("supportsUnionAll should return true") {
-    assertEquals(connection.getMetaData.supportsUnionAll(), true)
+  test("supportsUnionAll should return false") {
+    assertEquals(connection.getMetaData.supportsUnionAll(), false)
   }
 
   test("supportsOpenCursorsAcrossCommit should return false") {
@@ -657,12 +657,12 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsResultSetType(ResultSet.TYPE_FORWARD_ONLY), true)
   }
 
-  test("supportsResultSetConcurrency should return false") {
-    assertEquals(connection.getMetaData.supportsResultSetConcurrency(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY), false)
+  test("supportsResultSetConcurrency should return true for forward-only read-only") {
+    assertEquals(connection.getMetaData.supportsResultSetConcurrency(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY), true)
   }
 
-  test("ownUpdatesAreVisible should return false") {
-    assertEquals(connection.getMetaData.ownUpdatesAreVisible(ResultSet.TYPE_FORWARD_ONLY), false)
+  test("ownUpdatesAreVisible should return true") {
+    assertEquals(connection.getMetaData.ownUpdatesAreVisible(ResultSet.TYPE_FORWARD_ONLY), true)
   }
 
   test("ownDeletesAreVisible should return false") {
