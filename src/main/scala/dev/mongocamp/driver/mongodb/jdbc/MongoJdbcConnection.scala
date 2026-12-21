@@ -108,10 +108,15 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
 
   override def close(): Unit = {
     if (!isClosed) {
-      super.close()
-      cancelStreams()
+      markClosed()
       databaseProvider.closeForever()
     }
+  }
+
+  // the closed flag is set and the open streams are cancelled at once, the client is released by the caller
+  private def markClosed(): Unit = {
+    super.close()
+    cancelStreams()
   }
 
   override def getMetaData: DatabaseMetaData = {
@@ -286,6 +291,9 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
         result != null
       }
       catch {
+        case _: InterruptedException =>
+          Thread.currentThread().interrupt()
+          false
         case _: Exception => false
       }
     }
@@ -394,11 +402,18 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
         throw new SQLException("executor must not be null")
       }
       // marked closed at once, the client is released on the executor
-      super.close()
-      cancelStreams()
-      executor.execute(new Runnable {
-        override def run(): Unit = databaseProvider.closeForever()
-      })
+      markClosed()
+      try {
+        executor.execute(new Runnable {
+          override def run(): Unit = databaseProvider.closeForever()
+        })
+      }
+      catch {
+        case e: java.util.concurrent.RejectedExecutionException =>
+          // a later close() is a no-op, so the client is released here
+          databaseProvider.closeForever()
+          throw new SQLException("the executor rejected the abort, the connection was closed by the calling thread", e)
+      }
     }
   }
 
