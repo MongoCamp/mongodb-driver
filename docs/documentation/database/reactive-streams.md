@@ -41,6 +41,11 @@ take longer than the default 10 seconds, so raise this value (and `MongoConfig`'
 `TimeoutException`/`MongoTimeoutException` around your `.result()`/`.resultList()` calls, since
 this library does not retry or swallow them.
 
+When the wait times out (`TimeoutException`) or the waiting thread is interrupted
+(`InterruptedException`), the subscription is cancelled, so the server stops reading. A write that
+timed out may still complete on the server. `result()` returns `null` for an empty observable; use
+`resultOption()` to get an `Option`.
+
 ### Extension methods
 
 Import the mongocamp mongodb base package object to get the extension methods
