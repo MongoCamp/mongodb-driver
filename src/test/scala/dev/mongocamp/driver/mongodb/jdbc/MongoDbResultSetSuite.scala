@@ -387,6 +387,22 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getObject("id"), 1.asInstanceOf[AnyRef])
   }
 
+  test("updating a nested path label below a scalar or an array throws SQLException and keeps the value") {
+    // a projection drops scalars below a nested path, so only a row with the whole field (select *) can hold a scalar or an array there
+    def resultSet(address: org.bson.BsonValue): MongoDbResultSet = {
+      val data = List(Document("id" -> 1, "address" -> address))
+      val rs   = new MongoDbResultSet(null, new dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource(data.toVector), 0, List("id", "address.city"), true)
+      assert(rs.next())
+      rs
+    }
+    val scalar = resultSet(new org.bson.BsonString("unknown"))
+    assert(intercept[SQLException](scalar.updateString("address.city", "Graz")).getMessage.contains("is not a document"))
+    assertEquals(scalar.getDocument("address").asString().getValue, "unknown")
+    val array = resultSet(new org.bson.BsonArray(java.util.List.of(new org.bson.BsonInt32(1), new org.bson.BsonInt32(2))))
+    assert(intercept[SQLException](array.updateString("address.city", "Graz")).getMessage.contains("is not a document"))
+    assert(array.getDocument("address").isArray)
+  }
+
   test("updateString() should update the value") {
     val resultSet = initializeResultSet()
     resultSet.next()
