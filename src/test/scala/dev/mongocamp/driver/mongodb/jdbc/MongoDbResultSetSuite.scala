@@ -1193,4 +1193,68 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
+  private def reselectString(): String = {
+    val check = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+    assert(check.next())
+    check.getString("name")
+  }
+
+  test("updateBlob with an empty Blob stores no bytes") {
+    withUpdateDocs {
+      val resultSet = selectUpdatable()
+      resultSet.updateBlob("name", new javax.sql.rowset.serial.SerialBlob(scala.Array.emptyByteArray))
+      resultSet.updateRow()
+      assertEquals(reselectBytes().length, 0)
+    }
+  }
+
+  test("updateClob and updateNClob with a reader honour the length by label and by index") {
+    withUpdateDocs {
+      val byLabel = selectUpdatable()
+      byLabel.updateClob("name", new java.io.StringReader("abcdef"), 3L)
+      byLabel.updateRow()
+      val labelValue = reselectString()
+      val byIndex = selectUpdatable()
+      byIndex.updateClob(2, new java.io.StringReader("abcdef"), 3L)
+      byIndex.updateRow()
+      assertEquals(labelValue, "abc")
+      assertEquals(reselectString(), labelValue)
+      val nClob = selectUpdatable()
+      nClob.updateNClob("name", new java.io.StringReader("uvwxyz"), 2L)
+      nClob.updateRow()
+      assertEquals(reselectString(), "uv")
+    }
+  }
+
+  test("an invalid stream length is a SQLException") {
+    withUpdateDocs {
+      val resultSet = selectUpdatable()
+      intercept[SQLException](resultSet.updateBinaryStream("name", new java.io.ByteArrayInputStream(scala.Array[Byte](1)), Int.MaxValue.toLong + 1))
+      intercept[SQLException](resultSet.updateBinaryStream("name", new java.io.ByteArrayInputStream(scala.Array[Byte](1)), -5L))
+    }
+  }
+
+  test("a null stream or reader sets NULL") {
+    withUpdateDocs {
+      val resultSet = selectUpdatable()
+      resultSet.updateBinaryStream("name", null.asInstanceOf[java.io.InputStream], 4L)
+      assertEquals(resultSet.getString("name"), null)
+      resultSet.updateCharacterStream("name", null.asInstanceOf[java.io.Reader])
+      assertEquals(resultSet.getString("name"), null)
+    }
+  }
+
+  test("a rejected stream update leaves the stream unread") {
+    withUpdateDocs {
+      val readOnly = connection.createStatement().executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      assert(readOnly.next())
+      val stream = new java.io.ByteArrayInputStream(scala.Array[Byte](1, 2, 3))
+      intercept[SQLException](readOnly.updateBinaryStream("name", stream, 3L))
+      assertEquals(stream.available(), 3)
+      val resultSet = selectUpdatable()
+      intercept[SQLException](resultSet.updateBlob("does_not_exist", stream))
+      assertEquals(stream.available(), 3)
+    }
+  }
+
 }
