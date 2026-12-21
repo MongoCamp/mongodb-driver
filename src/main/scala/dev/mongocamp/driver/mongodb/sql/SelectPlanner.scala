@@ -15,6 +15,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import java.util.Date
+import java.util.Locale
 import net.sf.jsqlparser.expression.operators.arithmetic.Addition
 import net.sf.jsqlparser.expression.operators.arithmetic.Concat
 import net.sf.jsqlparser.expression.operators.arithmetic.Division
@@ -104,6 +105,7 @@ private[sql] trait SelectPlanner {
 
   private[sql] def selectLabel(expression: String, qualifiers: List[String]): String =
     qualifiers
+      .sortBy(q => -q.length)
       .find(
         q => expression.length > q.length + 1 && expression.regionMatches(true, 0, q + ".", 0, q.length + 1)
       )
@@ -190,6 +192,7 @@ private[sql] trait SelectPlanner {
       ).flatten
       val message =
         if (join.isWindowJoin) "JOIN ... WITHIN is not supported"
+        else if (join.isFetch) "JOIN FETCH is not supported"
         else if (join.isStraight) s"${(words :+ "STRAIGHT_JOIN").mkString(" ")} is not supported"
         else if (join.isApply) s"${(words :+ "APPLY").mkString(" ")} is not supported"
         else if (words.nonEmpty) s"${(words :+ "JOIN").mkString(" ")} is not supported"
@@ -288,7 +291,12 @@ private[sql] trait SelectPlanner {
         )
         def sourcePathOf(c: Column): String = {
           val full = unquoteParts(c.toString)
-          fromQualifier.map(_ + ".").filter(prefix => full.startsWith(prefix)).map(prefix => full.substring(prefix.length)).getOrElse(full)
+          // the alias is dropped case-insensitively like in resolveColumn (a dotted alias by its parts, unquoted)
+          fromQualifier.map {
+            q =>
+              if (full.length > q.length + 1 && full.regionMatches(true, 0, q + ".", 0, q.length + 1)) full.substring(q.length + 1)
+              else full
+          }.getOrElse(full)
         }
         var aliasesId = false
         selectItems.foreach(
@@ -323,6 +331,47 @@ private[sql] trait SelectPlanner {
           ) && !aliasesId
         val aliasList = ArrayBuffer[String]()
         sqlCommandType = SQLCommandType.Select
+        // An alias with a dot ("a.b") cannot be a field name of the pipeline (it would be the nested path a -> b): it is mapped to an internal name
+        // without a dot, deterministic and different from every other alias and table name of the query. The result rows keep the alias as written.
+        // The parse tree is not changed: the column names are mapped when they are resolved (dottedHead).
+        val fromItems     = plainSelect.getFromItem :: Option(plainSelect.getJoins).map(_.asScala.toList.map(_.getFromItem)).getOrElse(List.empty)
+        val declaredNames = fromItems.flatMap(
+          item => Option(item.getAlias).map(a => unquoteName(a.getName)).toList ++ (item match {
+            case t: Table => List(unquoteName(t.getName.trim))
+            case _        => List.empty
+          })
+        )
+        val dottedAliases: Map[String, String] = {
+          val taken = mutable.Set[String]() ++ declaredNames.map(_.toLowerCase(Locale.ROOT))
+          fromItems.flatMap(item => Option(item.getAlias).map(a => unquoteName(a.getName))).filter(_.contains('.')).distinct.map {
+            name =>
+              var candidate = name.replace('.', '\u2024')
+              while (taken.contains(candidate.toLowerCase(Locale.ROOT))) candidate += "\u2024"
+              taken += candidate.toLowerCase(Locale.ROOT)
+              name -> candidate
+          }.toMap
+        }
+        def safeAlias(name: String): String =
+          dottedAliases.getOrElse(name, dottedAliases.find(_._1.equalsIgnoreCase(name)).map(_._2).getOrElse(name))
+        // jsqlparser splits a quoted name with a dot into its parts ("a.b".name arrives as "a"."b".name), so a column that starts with the parts of a declared
+        // dotted alias (compared unquoted and ignoring case, the longest alias first) belongs to that alias: the parts are then the internal name and the rest.
+        // While such an alias is declared, a.b.name and "a.b".name are the same column and a nested path a.b.name of the document is not reachable.
+        def dottedHead(name: String): Option[(String, List[String])] =
+          if (dottedAliases.isEmpty) None
+          else {
+            val text = unquoteParts(name)
+            dottedAliases.toList
+              .sortBy(-_._1.length)
+              .find(entry => text.length > entry._1.length + 1 && text.regionMatches(true, 0, entry._1 + ".", 0, entry._1.length + 1))
+              .map(entry => (entry._2, text.substring(entry._1.length + 1).split("\\.", -1).toList))
+          }
+        // the qualifier of `"a.b".*` (it arrives as "a"."b") is a dotted alias when its parts are the alias text
+        def qualifierAlias(qualifier: String): String = {
+          val text = unquoteParts(qualifier)
+          dottedAliases.find(_._1.equalsIgnoreCase(text)).map(_._2).getOrElse(unquoteName(qualifier))
+        }
+        // the internal name of a dotted alias is renamed back to the alias in the result rows (see the end of the pipeline)
+        val aliasOfInternal: Map[String, String] = dottedAliases.map(_.swap)
         def convertFromItemToTable(fromItem: FromItem): Table = fromItem match {
           // keep the parsed table: new Table(String) re-quotes `a`.`b` wrongly; the fully qualified name has no alias
           case t: Table => t
@@ -339,11 +388,10 @@ private[sql] trait SelectPlanner {
         }
         sqlTable = convertFromItemToTable(plainSelect.getFromItem)
         // a single table with an alias reads the document itself: `p.age` is `age` and there is no alias stage, so a leading $match can use an index
-        // (an alias with a dot cannot be a field name of $replaceWith, it keeps the alias stage: a nested path)
-        val flatAlias = plainSelect.getFromItem.getAlias != null && !plainSelect.getFromItem.getAlias.getName.contains('.') && Option(plainSelect.getJoins).forall(_.isEmpty)
+        val flatAlias = plainSelect.getFromItem.getAlias != null && Option(plainSelect.getJoins).forall(_.isEmpty)
         alias = Option(plainSelect.getFromItem.getAlias).map(
           alias => {
-            val aliasName = unquoteName(alias.getName)
+            val aliasName = safeAlias(unquoteName(alias.getName))
             if (!flatAlias) {
               aliasList += aliasName
               aggregatePipeline += Map("$project" -> Map("_id" -> 0, aliasName -> "$$ROOT"))
@@ -386,7 +434,7 @@ private[sql] trait SelectPlanner {
           }
         def resolveColumn(name: String, tables: Seq[String]): (String, Boolean) = {
           // every part is unquoted ("people".name, "address"."city"); only the first part is compared with a table or alias
-          val parts     = stripBaseSchema(splitName(name).map(unquoteName))
+          val parts     = dottedHead(name).map(h => h._1 :: h._2).getOrElse(stripBaseSchema(splitName(name).map(unquoteName)))
           rejectInvalidParts(parts)
           val dot       = parts.size > 1
           val qualifier = if (dot) parts.head else ""
@@ -434,7 +482,7 @@ private[sql] trait SelectPlanner {
                   lookupMap += "as"   -> joinCollection
                 case _ =>
                   lookupMap += "from" -> joinCollection
-                  lookupMap += "as"   -> unquoteName(join.getFromItem.getAlias.getName)
+                  lookupMap += "as"   -> safeAlias(unquoteName(join.getFromItem.getAlias.getName))
                   aliasedTableNames += (join.getFromItem match {
                     case t: Table => unquoteName(t.getName.trim)
                     case _        => unquoteName(lookupMap("from").toString.trim)
@@ -445,7 +493,7 @@ private[sql] trait SelectPlanner {
               joinNames += joinName
               // the field of a column qualified by a table (quotes removed, qualifier matched ignoring case): "j""k".pid is pid for the table j"k
               def fieldOf(c: Column, table: String): Option[String] = {
-                val fieldParts = stripBaseSchema(splitName(c.getFullyQualifiedName).map(unquoteName))
+                val fieldParts = dottedHead(c.getFullyQualifiedName).map(h => h._1 :: h._2).getOrElse(stripBaseSchema(splitName(c.getFullyQualifiedName).map(unquoteName)))
                 rejectInvalidParts(fieldParts)
                 val text = fieldParts.mkString(".")
                 if (text.length > table.length + 1 && text.regionMatches(true, 0, table + ".", 0, table.length + 1)) Some(text.substring(table.length + 1))
@@ -552,7 +600,7 @@ private[sql] trait SelectPlanner {
                       rejectExpressionInWhere(unwrapped)
                       unwrapped match {
                         case c: Column =>
-                          val parts = stripBaseSchema(splitName(c.toString).map(unquoteName))
+                          val parts = dottedHead(c.toString).map(h => h._1 :: h._2).getOrElse(stripBaseSchema(splitName(c.toString).map(unquoteName)))
                           if (parts.size > 1 && parts.head.equalsIgnoreCase(alias.get) && !parts.exists(part => part.isEmpty || part.startsWith("$"))) parts.tail.mkString(".")
                           else {
                             foreign = true
@@ -615,16 +663,17 @@ private[sql] trait SelectPlanner {
           }
         }
         def labelOf(expression: Expression): String =
-          if (expression.isInstanceOf[Column]) selectLabel(unquoteParts(expression.toString), qualifiers) else expression.toString
+          if (expression.isInstanceOf[Column]) dottedHead(expression.toString).map(_._2.mkString(".")).getOrElse(selectLabel(unquoteParts(expression.toString), qualifiers))
+          else expression.toString
         def labelOfItem(se: SelectItem[?]): String = Option(se.getAlias).map(a => unquoteName(a.getName)).getOrElse(labelOf(itemExpression(se)))
         // `t.*` expands to the fields of t only: the nested document of the base alias or the joined collection
         def expandTable(qualifier: String): Any = {
-          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(unquoteName(qualifier)))
+          val joined = (alias.toList ++ joinNames).find(_.equalsIgnoreCase(qualifierAlias(qualifier)))
           joined match {
             case Some(_) if flatAlias => "$$CURRENT"
             case Some(name) => "$" + name
             case None =>
-              if (unquoteName(qualifier).equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
+              if (qualifierAlias(qualifier).equalsIgnoreCase(baseTableName) && alias.isEmpty) "$$ROOT"
               else throw new IllegalArgumentException(s"unknown table or alias $qualifier in select list")
           }
         }
@@ -678,11 +727,11 @@ private[sql] trait SelectPlanner {
           }
         // ORDER BY and HAVING: a select alias names its item (the output column wins over a source column of the same name)
         val selectAliases: Map[String, Expression] =
-          selectItems.toList.flatMap(se => Option(se.getAlias).map(a => unquoteName(a.getName).toLowerCase -> itemExpression(se))).toMap
+          selectItems.toList.flatMap(se => Option(se.getAlias).map(a => unquoteName(a.getName).toLowerCase(Locale.ROOT) -> itemExpression(se))).toMap
         def aliasTarget(expression: Expression): Expression =
           unwrapSingle(expression) match {
             // the parser splits a dot inside quotes ("p.q" is the qualified column p.q), so a column with a dot is never an alias
-            case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(unquoteName(c.toString).toLowerCase, c)
+            case c: Column if !c.toString.contains(".") => selectAliases.getOrElse(unquoteName(c.toString).toLowerCase(Locale.ROOT), c)
             case other                                  => other
           }
         // The functions and the arithmetic of the select list are computed in one $addFields stage (after $group): every distinct
@@ -916,10 +965,10 @@ private[sql] trait SelectPlanner {
                 case c: Column => columnPath(c)
                 case other     => expressionKey(other)
               }
-              seenLabels.get(label.toLowerCase).filterNot(_ == source).foreach {
+              seenLabels.get(label.toLowerCase(Locale.ROOT)).filterNot(_ == source).foreach {
                 _ => throw new IllegalArgumentException(s"ambiguous column '$label', use an alias")
               }
-              seenLabels += label.toLowerCase -> source
+              seenLabels += label.toLowerCase(Locale.ROOT) -> source
               itemExpression(se) match {
                 case f: net.sf.jsqlparser.expression.Function if f.getName.equalsIgnoreCase("count") => countLabels += label
                 case _                                                                          =>
@@ -999,11 +1048,14 @@ private[sql] trait SelectPlanner {
                 .toList
             )
           )
+          // the sub-document of a dotted alias is stored under its internal name: it is renamed to the alias as written (a missing field stays missing)
+          val internalAliases = aliasList.toList.distinct.filter(aliasOfInternal.contains)
+          if (internalAliases.nonEmpty) aggregatePipeline += renameStage(internalAliases.map(internal => internal -> aliasOfInternal(internal)))
         }
         // the internal field of a label with a dot is renamed to the label inside the pipeline (MongoDB 4.4 compatible, a missing field stays missing)
         if (flatLabels.nonEmpty) {
           // a case variant of the same aggregate or expression shares the internal field and label: only the first is kept
-          aggregatePipeline += renameStage(flatLabels.map(se => outputPath(se) -> labelOfItem(se)).distinctBy(pair => (pair._1, pair._2.toLowerCase)))
+          aggregatePipeline += renameStage(flatLabels.map(se => outputPath(se) -> labelOfItem(se)).distinctBy(pair => (pair._1, pair._2.toLowerCase(Locale.ROOT))))
         }
         if (usesMergedRow) {
           aggregatePipeline.insert(
