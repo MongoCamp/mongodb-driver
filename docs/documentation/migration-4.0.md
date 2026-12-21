@@ -111,6 +111,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Config and TLS
 
+* `MongoConfig.extractServerAddressFromString` (used for `additionalServerAddresses` and JDBC URL hosts) parses IPv6 hosts such as `[::1]:27017` and `[::1]`. Before, they failed with an `IllegalArgumentException`.
+* `MongoConfig.fromPath` throws an `IllegalArgumentException` naming `<path>.database` when the database is missing. Before, it threw `NoSuchElementException: None.get`.
 * `MongoConfig` gained two fields (`tls`, `tlsAllowInvalidHostnames`). `apply`, `copy` and `unapply` changed (binary incompatible, recompile; fixed-arity pattern matches need two more patterns). Named and positional construction stays source compatible. `tls=false` never disables TLS that the connection string requests.
 * `MongoConfig.toString` masks the password. `MongoDAO.toString` no longer prints the config.
 * **Breaking:** `MongoConfig.password` is an `Option[Secret]` (`dev.mongocamp.driver.mongodb.database.Secret`) instead of an `Option[String]`. Wrap the clear text with `Secret("…")` and read it with `.value`. `Secret.toString` is `***`, and `BsonConverter.toBson` and `CirceConverter.encodeAnyToJson` render it as `***`. The `password` key read by `MongoConfig.fromPath` is wrapped automatically.
@@ -307,6 +309,7 @@ The column rule itself (which table an unqualified or qualified name belongs to,
 
 ### Connection and statements
 
+* The `appName` entry of `Driver.getPropertyInfo` shows `mongocampdb-app` (`MongoConfig.DefaultApplicationName`) as default instead of `mongodb-driver`. That is what a connection without `appName` really sends to the server (visible in server logs and the profiler); the constant `MongodbJdbcDriverPropertyInfoHelper.DefaultAppName` is deprecated.
 * The URL options and credentials of the JDBC URL are applied (`tls`, `authSource`, `replicaSet`, credentials, `mongodb+srv`). A URL that worked before can now fail, for example with `tls=true` and no TLS server. Remove options you do not want applied.
 * `execute` and `executeQuery` throw `SQLException` for null SQL, parse errors and unsupported statements (for example `CREATE VIEW`, also through Liquibase) instead of returning `false` or an empty `ResultSet`.
 * After `Connection.close()`: `createStatement()` and `prepareStatement(sql)` throw `SQLException` at creation, executing an existing statement throws `SQLException` (3.3.7: `IllegalStateException`), `getMetaData()` throws, statements and result sets report `isClosed() == true`, and `DatabaseMetaData` methods and `ResultSet.insertRow/updateRow/deleteRow/refreshRow` throw `SQLException`. No new MongoDB client is created after close. `isValid()` returns `false` (3.3.7: threw). `close()` is idempotent.

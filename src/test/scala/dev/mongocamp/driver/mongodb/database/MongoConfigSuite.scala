@@ -146,4 +146,21 @@ class MongoConfigSuite extends FunSuite {
     val config = MongoConfig("config_test", customClientSettings = Some(custom))
     assertEquals(config.clientSettings.getApplicationName, MongoConfig.DefaultApplicationName)
   }
+
+  test("extractServerAddressFromString parses IPv6 addresses") {
+    val withPort = MongoConfig.extractServerAddressFromString("[::1]:27017")
+    assertEquals(withPort.getHost, "::1")
+    assertEquals(withPort.getPort, 27017)
+    val withoutPort = MongoConfig.extractServerAddressFromString("[::1]")
+    assertEquals(withoutPort.getHost, "::1")
+    assertEquals(withoutPort.getPort, 27017)
+    val plain = MongoConfig.extractServerAddressFromString("localhost:27018")
+    assertEquals(plain.getHost, "localhost")
+    assertEquals(plain.getPort, 27018)
+  }
+
+  test("fromPath without database reports the missing key") {
+    val error = intercept[IllegalArgumentException](MongoConfig.fromPath("config.test.nodb"))
+    assert(error.getMessage.contains("config.test.nodb.database"), error.getMessage)
+  }
 }

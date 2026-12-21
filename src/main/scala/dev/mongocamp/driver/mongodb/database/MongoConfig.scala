@@ -194,7 +194,9 @@ object MongoConfig extends ConfigHelper {
     }
 
     val host            = stringConfig(configPath, "host", DefaultHost).get
-    val database        = stringConfig(configPath, "database").get
+    val database = stringConfig(configPath, "database").getOrElse(
+      throw new IllegalArgumentException("Missing required config value '%s.database'".format(configPath))
+    )
     val userName        = stringConfig(configPath, "userName")
     val password        = stringConfig(configPath, "password").map(Secret(_))
     val authDatabase    = stringConfig(configPath, "authDatabase", DefaultAuthenticationDatabaseName).get
@@ -241,13 +243,8 @@ object MongoConfig extends ConfigHelper {
   }
 
   def extractServerAddressFromString(serverString: String): ServerAddress = {
-    val hostParts = serverString.split(":")
-    if (hostParts.length == 2) {
-      ServerAddress(hostParts(0), hostParts(1).toInt)
-    }
-    else {
-      new ServerAddress(hostParts(0))
-    }
+    // ServerAddress parses "host", "host:port" and "[ipv6]:port"
+    new ServerAddress(serverString)
   }
 
 }

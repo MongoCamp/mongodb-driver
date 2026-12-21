@@ -1,4 +1,5 @@
 package dev.mongocamp.driver.mongodb.jdbc
+import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.jdbc.MongodbJdbcDriverPropertyInfoHelper._
 
 object MongodbJdbcDriverPropertyInfoHelper {
@@ -9,6 +10,7 @@ object MongodbJdbcDriverPropertyInfoHelper {
   val AuthPassword   = "password"
   val AuthDatabase   = "auth_database"
   val DefaultAuthDB  = "admin"
+  @deprecated("Use MongoConfig.DefaultApplicationName", "4.0.0")
   val DefaultAppName = "mongodb-driver"
 }
 
@@ -19,7 +21,7 @@ case class MongodbJdbcDriverPropertyInfoHelper() {
       createPropertyInfo(AuthUser, null, Some("The username to authenticate")),
       createPropertyInfo(AuthPassword, null, Some("The password to authenticate")),
       createPropertyInfo(AuthDatabase, DefaultAuthDB, Some("The database where user info is stored. (most cases 'admin')")),
-      createPropertyInfo(ApplicationName, DefaultAppName, Some("The application name which is visible in the MongoDB logs.")),
+      createPropertyInfo(ApplicationName, MongoConfig.DefaultApplicationName, Some("The application name which is visible in the MongoDB logs.")),
       createPropertyInfo(Database, null, Some("The default database to connect to for the driver"))
     )
   }
