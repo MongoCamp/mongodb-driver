@@ -5,11 +5,13 @@ import java.sql.ResultSetMetaData
 import java.sql.SQLException
 import org.mongodb.scala.bson.BsonBoolean
 import org.mongodb.scala.bson.BsonDateTime
+import org.mongodb.scala.bson.BsonDecimal128
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonInt64
 import org.mongodb.scala.bson.BsonNumber
 import org.mongodb.scala.bson.BsonObjectId
 import org.mongodb.scala.bson.BsonString
+import org.mongodb.scala.bson.BsonTimestamp
 import org.mongodb.scala.Document
 
 class MongoDbResultSetMetaData extends ResultSetMetaData {
@@ -130,7 +132,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
   override def isNullable(column: Int): Int = ResultSetMetaData.columnNullable
 
   override def isSigned(column: Int): Boolean = getColumnType(column) match {
-    case java.sql.Types.INTEGER | java.sql.Types.BIGINT | java.sql.Types.DOUBLE => true
+    case java.sql.Types.INTEGER | java.sql.Types.BIGINT | java.sql.Types.DOUBLE | java.sql.Types.DECIMAL => true
     case _                                                                      => false
   }
 
@@ -150,10 +152,12 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
     document.get(getColumnLabel(column)).orNull match {
       case _: BsonInt32   => java.sql.Types.INTEGER
       case _: BsonInt64   => java.sql.Types.BIGINT
+      case _: BsonDecimal128 => java.sql.Types.DECIMAL
       case _: BsonNumber  => java.sql.Types.DOUBLE
       case _: BsonString  => java.sql.Types.VARCHAR
       case _: BsonBoolean  => java.sql.Types.BOOLEAN
       case _: BsonDateTime => java.sql.Types.TIMESTAMP
+      case _: BsonTimestamp => java.sql.Types.TIMESTAMP
       case _: BsonObjectId => java.sql.Types.VARCHAR
       case _ => java.sql.Types.NULL
     }
@@ -167,6 +171,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
       case java.sql.Types.VARCHAR => "VARCHAR"
       case java.sql.Types.BOOLEAN => "BOOLEAN"
       case java.sql.Types.TIMESTAMP => "TIMESTAMP"
+      case java.sql.Types.DECIMAL => "DECIMAL"
       case java.sql.Types.STRUCT  => "STRUCT"
       case _                      => "NULL"
     }
@@ -179,6 +184,8 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
   override def isDefinitelyWritable(column: Int): Boolean = true
 
   override def getColumnClassName(column: Int): String = {
+    // an ObjectId column is a VARCHAR, but getObject returns the ObjectId
+    if (document.get(getColumnLabel(column)).orNull.isInstanceOf[BsonObjectId]) return classOf[org.bson.types.ObjectId].getName
     getColumnType(column) match {
       case java.sql.Types.INTEGER => classOf[java.lang.Integer].getName
       case java.sql.Types.BIGINT  => classOf[java.lang.Long].getName
@@ -186,6 +193,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
       case java.sql.Types.VARCHAR => classOf[java.lang.String].getName
       case java.sql.Types.BOOLEAN => classOf[java.lang.Boolean].getName
       case java.sql.Types.TIMESTAMP => classOf[java.sql.Timestamp].getName
+      case java.sql.Types.DECIMAL => classOf[java.math.BigDecimal].getName
       case java.sql.Types.STRUCT  => classOf[java.lang.Object].getName
       case _                      => classOf[java.lang.String].getName
     }

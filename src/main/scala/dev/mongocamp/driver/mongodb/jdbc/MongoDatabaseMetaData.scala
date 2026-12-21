@@ -458,6 +458,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                   case "long" =>
                     decimalDigits = Some(0)
                     Types.BIGINT
+                  case "decimal" =>
+                    decimalDigits = Some(Int.MaxValue)
+                    Types.DECIMAL
                   case "number" =>
                     decimalDigits = Some(Int.MaxValue)
                     Types.DOUBLE
@@ -592,6 +595,46 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
         "LOCAL_TYPE_NAME"    -> objectIdValue,
         "MINIMUM_SCALE"      -> 0,
         "MAXIMUM_SCALE"      -> 0,
+        "SQL_DATA_TYPE"      -> null,
+        "SQL_DATETIME_SUB"   -> null,
+        "NUM_PREC_RADIX"     -> 10
+      ),
+      ListMap[String, Any](
+        "TYPE_NAME"          -> "DATE",
+        "DATA_TYPE"          -> Types.TIMESTAMP,
+        "PRECISION"          -> 23,
+        "LITERAL_PREFIX"     -> "'",
+        "LITERAL_SUFFIX"     -> "'",
+        "CREATE_PARAMS"      -> null,
+        "NULLABLE"           -> DatabaseMetaData.typeNullable,
+        "CASE_SENSITIVE"     -> false,
+        "SEARCHABLE"         -> DatabaseMetaData.typeSearchable,
+        "UNSIGNED_ATTRIBUTE" -> false,
+        "FIXED_PREC_SCALE"   -> false,
+        "AUTO_INCREMENT"     -> false,
+        "LOCAL_TYPE_NAME"    -> "DATE",
+        "MINIMUM_SCALE"      -> 0,
+        "MAXIMUM_SCALE"      -> 3,
+        "SQL_DATA_TYPE"      -> null,
+        "SQL_DATETIME_SUB"   -> null,
+        "NUM_PREC_RADIX"     -> 10
+      ),
+      ListMap[String, Any](
+        "TYPE_NAME"          -> "DECIMAL",
+        "DATA_TYPE"          -> Types.DECIMAL,
+        "PRECISION"          -> 34,
+        "LITERAL_PREFIX"     -> null,
+        "LITERAL_SUFFIX"     -> null,
+        "CREATE_PARAMS"      -> null,
+        "NULLABLE"           -> DatabaseMetaData.typeNullable,
+        "CASE_SENSITIVE"     -> false,
+        "SEARCHABLE"         -> DatabaseMetaData.typePredBasic,
+        "UNSIGNED_ATTRIBUTE" -> false,
+        "FIXED_PREC_SCALE"   -> false,
+        "AUTO_INCREMENT"     -> false,
+        "LOCAL_TYPE_NAME"    -> "DECIMAL",
+        "MINIMUM_SCALE"      -> 0,
+        "MAXIMUM_SCALE"      -> 6176,
         "SQL_DATA_TYPE"      -> null,
         "SQL_DATETIME_SUB"   -> null,
         "NUM_PREC_RADIX"     -> 10
