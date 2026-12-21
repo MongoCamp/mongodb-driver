@@ -1148,6 +1148,42 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
+  test("updateRow through a quoted dotted alias writes the field of the document") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select \"a.b\"._id, \"a.b\".name as x from $updateCollection \"a.b\" where \"a.b\"._id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("x", "b")
+      resultSet.updateRow()
+      assertEquals(updateDao().find("_id", 1).result()("name").asString().getValue, "b")
+      assertEquals(updateDao().find("_id", 2).result()("name").asString().getValue, "a")
+    }
+  }
+
+  test("updateRow of an unquoted a.b.name with the alias a.b writes the field name, the same it reads") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, a.b.name as x from $updateCollection \"a.b\" where _id = 1")
+      assert(resultSet.next())
+      assertEquals(resultSet.getString("x"), "a")
+      resultSet.updateString("x", "v")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored("name").asString().getValue, "v")
+      assert(!stored.keys.exists(_ == "a"))
+    }
+  }
+
+  test("updateRow strips an alias written in another case") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, P.name from $updateCollection p where _id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("name", "b")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored("name").asString().getValue, "b")
+      assert(!stored.keys.exists(_ == "P"))
+    }
+  }
+
   test("an update of _id is rejected and the row stays addressed by its original _id") {
     withUpdateDocs {
       val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")

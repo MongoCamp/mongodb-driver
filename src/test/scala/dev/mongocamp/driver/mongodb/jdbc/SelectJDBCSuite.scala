@@ -1044,4 +1044,42 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("a quoted alias with a dot returns the columns by label through JDBC") {
+    val rs = connection.createStatement().executeQuery("select \"a.b\".name, \"a.b\".age from people \"a.b\" where \"a.b\".id = 1")
+    assertEquals((1 to 2).map(rs.getMetaData.getColumnLabel).toList, List("name", "age"))
+    assert(rs.next())
+    assertEquals(rs.getString("name"), "Bowen Leon")
+    assertEquals(rs.getString("age"), "25")
+    assert(!rs.next())
+  }
+
+  test("an unquoted a.b.name with the alias a.b is the column of the alias") {
+    val plain = connection.createStatement().executeQuery("select p.name from people p where p.id = 1")
+    assert(plain.next())
+    val expected = plain.getString(1)
+    List("select a.b.name from people \"a.b\" where \"a.b\".id = 1", "select \"a.b\".name from people \"a.b\" where a.b.id = 1").foreach {
+      sql =>
+        val rs = connection.createStatement().executeQuery(sql)
+        assertEquals(rs.getMetaData.getColumnLabel(1), "name")
+        assert(rs.next(), sql)
+        assertEquals(rs.getString(1), expected)
+        assert(!rs.next(), sql)
+    }
+  }
+
+  test("a quoted alias with a dot on a joined table returns the columns by label through JDBC") {
+    val dao = TestDatabase.provider.dao("t28_jdbc_orders")
+    dao.drop().result()
+    dao.insertOne(Document("pid" -> 1, "total" -> 10)).result()
+    try {
+      val rs = connection.createStatement().executeQuery("select \"a.b\".name, \"o.x\".total from people \"a.b\" join t28_jdbc_orders \"o.x\" on \"a.b\".id = \"o.x\".pid where \"a.b\".id = 1")
+      assert(rs.next())
+      assertEquals(rs.getString("name"), "Bowen Leon")
+      assertEquals(rs.getString("total"), "10")
+      assertEquals((1 to 2).map(rs.getMetaData.getColumnLabel).toList, List("name", "total"))
+      assert(!rs.next())
+    }
+    finally dao.drop().result()
+  }
+
 }
