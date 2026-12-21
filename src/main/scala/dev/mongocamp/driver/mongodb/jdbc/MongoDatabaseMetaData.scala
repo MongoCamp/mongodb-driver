@@ -107,7 +107,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getUserName: String = connection.getDatabaseProvider.config.userName.getOrElse("not set")
 
-  override def isReadOnly: Boolean = false
+  override def isReadOnly: Boolean = connection.isReadOnly
 
   override def nullsAreSortedHigh(): Boolean = false
 

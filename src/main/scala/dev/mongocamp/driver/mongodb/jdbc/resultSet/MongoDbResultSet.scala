@@ -895,12 +895,16 @@ class MongoDbResultSet private[jdbc] (
   // the columns changed by update* since the cursor moved to the row (only these are written by updateRow)
   private val changedColumns = scala.collection.mutable.LinkedHashMap[String, BsonValue]()
 
+  /** Set by the statement: rejects a write of a read-only connection (SQLState 25006). */
+  @volatile private[jdbc] var checkWritable: () => Unit = () => ()
+
   // update*, updateRow, insertRow, deleteRow and refreshRow work only on a result set of one collection that maps its rows to documents
   private def requireUpdatable(): Unit = {
     checkClosed()
     if (!updatable) {
       throw new SQLException("The result set is read-only: only a plain SELECT of one collection (no JOIN, GROUP BY, aggregate, DISTINCT or aliased _id) is updatable")
     }
+    checkWritable()
   }
 
   // set by the statement when setQueryTimeout was called: then the query timeout (seconds, 0 is no limit) is also the server operation timeout
