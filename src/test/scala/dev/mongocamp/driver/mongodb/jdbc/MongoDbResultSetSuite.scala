@@ -302,7 +302,6 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assert(resultSet.isLast)
   }
 
-  // Task 19 (RED): forward-only navigation per JDBC spec
   test("isAfterLast only after the end") {
     val resultSet = initializeResultSet()
     assert(resultSet.next())
@@ -313,8 +312,9 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assert(resultSet.isAfterLast)
   }
 
-  test("scroll methods throw") {
+  test("scroll methods throw, before the first row, on a row and after the end") {
     val resultSet = initializeResultSet()
+    intercept[SQLException](resultSet.absolute(1))
     resultSet.next()
     intercept[SQLException](resultSet.first())
     intercept[SQLException](resultSet.last())
@@ -363,13 +363,6 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     val resultSet = initializeResultSet()
     resultSet.next()
     assertEquals(resultSet.getRow, 1)
-  }
-
-  test("absolute(), relative() and previous() throw on a forward-only result set") {
-    val resultSet = initializeResultSet()
-    intercept[SQLException](resultSet.absolute(1))
-    intercept[SQLException](resultSet.relative(1))
-    intercept[SQLException](resultSet.previous())
   }
 
   test("getFetchDirection() should return FETCH_FORWARD") {
@@ -592,8 +585,55 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream(1))
     intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream("id"))
     // getBinaryStream follows getBytes: the text "test_name" is no byte list, a missing value is null
-    intercept[NumberFormatException](resultSet.getBytes("name"))
-    intercept[NumberFormatException](resultSet.getBinaryStream("name"))
+    intercept[SQLException](resultSet.getBytes("name"))
+    intercept[SQLException](resultSet.getBinaryStream("name"))
+    // a byte outside the range is no byte either
+    val outOfRange = new MongoDbResultSet(null, List(Document("v" -> "[300]")), 0)
+    assert(outOfRange.next())
+    val e = intercept[SQLException](outOfRange.getBytes("v"))
+    assert(e.getCause.isInstanceOf[NumberFormatException])
+    intercept[SQLException](outOfRange.getBinaryStream("v"))
+  }
+
+  test("getByte and getShort saturate every numeric type, by index and label, and read null as 0") {
+    import org.bson.{BsonDecimal128, BsonDocument, BsonDouble, BsonInt32, BsonInt64, BsonNull, BsonString, BsonValue}
+    def rs(v: BsonValue): MongoDbResultSet = {
+      val bson = new BsonDocument()
+      bson.put("v", v)
+      val r = new MongoDbResultSet(null, List(Document(bson)), 0)
+      assert(r.next())
+      r
+    }
+    val big = new BsonInt64(5000000000L)
+    assertEquals(rs(big).getByte("v"), 127.toByte)
+    assertEquals(rs(big).getShort(1), 32767.toShort)
+    assertEquals(rs(new BsonInt64(-5000000000L)).getByte(1), (-128).toByte)
+    assertEquals(rs(new BsonInt64(-5000000000L)).getShort("v"), (-32768).toShort)
+    assertEquals(rs(new BsonDouble(1e10)).getByte("v"), 127.toByte)
+    assertEquals(rs(new BsonDouble(-1e10)).getShort("v"), (-32768).toShort)
+    val dec = new BsonDecimal128(org.bson.types.Decimal128.parse("99999999999999999999"))
+    assertEquals(rs(dec).getByte("v"), 127.toByte)
+    assertEquals(rs(dec).getShort(1), 32767.toShort)
+    assertEquals(rs(new BsonString("70000")).getShort("v"), 32767.toShort)
+    assertEquals(rs(new BsonString("-300")).getByte("v"), (-128).toByte)
+    assertEquals(rs(new BsonInt32(12)).getShort(1), 12.toShort)
+    val nullRs = rs(BsonNull.VALUE)
+    assertEquals(nullRs.getByte("v"), 0.toByte)
+    assert(nullRs.wasNull())
+    assertEquals(nullRs.getShort(1), 0.toShort)
+    assert(nullRs.wasNull())
+  }
+
+  test("getBigDecimal of a double has scale 0 for integral values and the shortest form otherwise") {
+    def bd(d: Double): java.math.BigDecimal = {
+      val r = new MongoDbResultSet(null, List(Document("v" -> d)), 0)
+      assert(r.next())
+      r.getBigDecimal("v")
+    }
+    assertEquals(bd(10.0), new java.math.BigDecimal("10.0"))
+    assertEquals(bd(1e7).toPlainString, "10000000")
+    assertEquals(bd(1e7).scale, 0)
+    assertEquals(bd(0.1), new java.math.BigDecimal("0.1"))
   }
 
   test("text readers throw for an unknown column and read the value of a known one") {
