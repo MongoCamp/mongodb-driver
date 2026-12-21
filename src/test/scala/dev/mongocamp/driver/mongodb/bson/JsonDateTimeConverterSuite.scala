@@ -71,7 +71,8 @@ class JsonDateTimeConverterSuite extends munit.FunSuite {
       override def parse(source: String, pos: ParsePosition): Date                                          = null
     }
     val ms       = Instant.parse("2025-12-20T10:15:30.123Z").toEpochMilli
-    val settings = JsonWriterSettings.builder.dateTimeConverter(new JsonDateTimeConverter(failing)).outputMode(JsonMode.RELAXED).build()
+    // the constructor taking a DateFormat is deprecated, the test pins its behaviour until removal
+    @annotation.nowarn("cat=deprecation") val settings = JsonWriterSettings.builder.dateTimeConverter(new JsonDateTimeConverter(failing)).outputMode(JsonMode.RELAXED).build()
     val json     = Document("d" -> new Date(ms)).toJson(settings)
     val parsed   = parse(json).fold(e => fail(s"invalid json: $json ($e)"), identity)
     assertEquals(parsed.hcursor.get[Long]("d").toOption, Some(ms))

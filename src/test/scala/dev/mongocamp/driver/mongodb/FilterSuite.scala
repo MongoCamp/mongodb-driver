@@ -54,12 +54,13 @@ class FilterSuite extends munit.FunSuite {
   }
 
   test("fieldComparisonFilterJs rejects injection in operator and field names") {
-    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a", "b", "; sleep(1000);"))
-    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a || true //", "b", "=="))
-    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a", "b..c", "=="))
-    List("a\n", "a.\n", "a\r\n", "a ").foreach(n => intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs(n, "b", "==")))
-    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a", "b", "eq"))
-    assert(Filter.fieldComparisonFilterJs("a", "b", "<=").toBsonDocument.containsKey("$where"))
+    // fieldComparisonFilterJs is deprecated, the test pins its injection checks until removal
+    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a", "b", "; sleep(1000);")): @annotation.nowarn("cat=deprecation")
+    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a || true //", "b", "==")): @annotation.nowarn("cat=deprecation")
+    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a", "b..c", "==")): @annotation.nowarn("cat=deprecation")
+    List("a\n", "a.\n", "a\r\n", "a ").foreach(n => intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs(n, "b", "=="))): @annotation.nowarn("cat=deprecation")
+    intercept[IllegalArgumentException](Filter.fieldComparisonFilterJs("a", "b", "eq")): @annotation.nowarn("cat=deprecation")
+    assert(Filter.fieldComparisonFilterJs("a", "b", "<=").toBsonDocument.containsKey("$where")): @annotation.nowarn("cat=deprecation")
   }
 
   test("fieldComparisonFilter works against the database") {
