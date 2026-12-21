@@ -64,17 +64,24 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   private def extractDocumentFromDataList(data: Iterable[Document], nested: Array[(String, Array[String])] = Array.empty): Document = {
     if (data.isEmpty) throw new SQLException("No data in ResultSet")
-    // one pass: the first present value of a key decides, the order is the order of first appearance
+    // one pass: the first non-null value of a key decides (a null stays only for a key without any value), the order is the order of first appearance;
+    // only the rows the result set holds are read
     val union = scala.collection.mutable.LinkedHashMap.empty[String, org.mongodb.scala.bson.BsonValue]
     data.foreach(
-      doc => doc.iterator.foreach { case (key, value) => if (!union.contains(key)) union.put(key, value) }
+      doc =>
+        doc.iterator.foreach {
+          case (key, value) => if (!union.get(key).exists(!_.isNull)) union.put(key, value)
+        }
     )
     val bson = new org.bson.BsonDocument()
     union.foreach { case (key, value) => bson.put(key, value) }
     // a nested path label takes the first hit in row order (the literal key or the nested value), written directly into the union
     nested.foreach {
       case (label, path) =>
-        data.iterator.map(doc => doc.get(label).orElse(NestedPath.resolve(doc, path))).collectFirst { case Some(v) => v }.foreach(v => bson.put(label, v))
+        val values = data.iterator.map(doc => doc.get(label).orElse(NestedPath.resolve(doc, path))).collect { case Some(v) => v }
+        // the first non-null value, else the first value
+        val first  = if (values.hasNext) Some(values.next()) else None
+        first.foreach(f => bson.put(label, if (!f.isNull) f else values.find(!_.isNull).getOrElse(f)))
     }
     Document(bson)
   }

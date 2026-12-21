@@ -144,19 +144,16 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
   }
 
   private def referenceUnion(data: List[Document]): Document = {
-    var row          = data.headOption.getOrElse(throw new java.sql.SQLException("No data in ResultSet")).copy()
-    val distinctKeys = data.flatMap(_.keys).distinct
-    val missingKeys  = distinctKeys.diff(row.keys.toSeq)
-    missingKeys.foreach(
+    // the first non-null value of a key, null only for a key without any value
+    if (data.isEmpty) throw new java.sql.SQLException("No data in ResultSet")
+    val bson = new org.bson.BsonDocument()
+    data.flatMap(_.keys).distinct.foreach(
       key => {
-        data
-          .find(_.get(key).nonEmpty)
-          .map(
-            doc => row = row.updated(key, doc.get(key).get)
-          )
+        val values = data.flatMap(_.get(key))
+        bson.put(key, values.find(!_.isNull).getOrElse(values.head))
       }
     )
-    row
+    Document(bson)
   }
 
   private def referenceType(value: Option[BsonValue]): Int = value.orNull match {
