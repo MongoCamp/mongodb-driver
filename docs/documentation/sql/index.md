@@ -79,7 +79,7 @@ One rule finds the column of a name in every clause: the select list, `ON`, the 
 
 ## Performance: filters and indexes
 
-A `WHERE` on a single table with an alias (`FROM people p WHERE p.age > 30`) reads the fields of the document directly, so the first stage is a `$match` on `age` and an index on `age` is used. In a join with `ON`, the `AND` conditions that only read columns of the base table (`p.age > 30`) are a `$match` on the original paths in front of the alias and `$lookup` stages; the other conditions (columns of the joined tables, unqualified columns, `OR` across tables) stay after the join. A comma join (cross join or `WHERE` join conditions) keeps all conditions after the join. The result rows do not change.
+A `WHERE` on a single table with an alias (`FROM people p WHERE p.age > 30`) reads the fields of the document directly, so the first stage is a `$match` on `age` and an index on `age` is used. In a join with `ON`, the `AND` conditions that only read columns of the base table (`p.age > 30`) are a `$match` on the original paths in front of the alias and `$lookup` stages; the other conditions (columns of the joined tables, unqualified columns, `OR` across tables) stay after the join. A comma join (cross join or `WHERE` join conditions) keeps all conditions after the join. The result rows, their labels and their nested fields are identical to the rows before this change; the select list is still built on the row document of the alias.
 
 ## INSERT and UPDATE
 
