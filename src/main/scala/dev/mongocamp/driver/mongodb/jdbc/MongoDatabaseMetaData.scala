@@ -158,7 +158,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def usesLocalFilePerTable(): Boolean = false
 
-  override def supportsMixedCaseIdentifiers(): Boolean = false
+  override def supportsMixedCaseIdentifiers(): Boolean = true
 
   override def storesUpperCaseIdentifiers(): Boolean = false
 
@@ -174,7 +174,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def storesMixedCaseQuotedIdentifiers(): Boolean = false
 
-  override def getIdentifierQuoteString: String = null
+  override def getIdentifierQuoteString: String = "\""
 
   override def getSQLKeywords: String = ""
 
@@ -202,7 +202,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsConvert(fromType: Int, toType: Int): Boolean = false
 
-  override def supportsTableCorrelationNames(): Boolean = false
+  override def supportsTableCorrelationNames(): Boolean = true
 
   override def supportsDifferentTableCorrelationNames(): Boolean = false
 
@@ -773,7 +773,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getAttributes(catalog: String, schemaPattern: String, typeNamePattern: String, attributeNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.AttributesColumns)
 
-  override def supportsResultSetHoldability(holdability: Int): Boolean = false
+  override def supportsResultSetHoldability(holdability: Int): Boolean = holdability == ResultSet.HOLD_CURSORS_OVER_COMMIT
 
   override def getResultSetHoldability: Int = ResultSet.HOLD_CURSORS_OVER_COMMIT
 
@@ -793,7 +793,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsStatementPooling(): Boolean = false
 
-  override def getRowIdLifetime: RowIdLifetime = null
+  override def getRowIdLifetime: RowIdLifetime = RowIdLifetime.ROWID_UNSUPPORTED
 
   override def getSchemas(catalog: String, schemaPattern: String): ResultSet = sqlErrors {
     val documents = connection.getDatabaseProvider.databaseNames
@@ -818,9 +818,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def generatedKeyAlwaysReturned(): Boolean = false
 
-  override def unwrap[T](iface: Class[T]): T = null.asInstanceOf[T]
+  override def unwrap[T](iface: Class[T]): T = {
+    if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new java.sql.SQLException("not a wrapper for " + iface)
+  }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = false
+  override def isWrapperFor(iface: Class[_]): Boolean = iface != null && iface.isInstance(this)
 }
 
 object MongoDatabaseMetaData {

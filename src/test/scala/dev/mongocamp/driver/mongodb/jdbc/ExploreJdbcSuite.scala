@@ -136,8 +136,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.usesLocalFilePerTable(), false)
   }
 
-  test("supportsMixedCaseIdentifiers should return false") {
-    assertEquals(connection.getMetaData.supportsMixedCaseIdentifiers(), false)
+  test("supportsMixedCaseIdentifiers should return true") {
+    assertEquals(connection.getMetaData.supportsMixedCaseIdentifiers(), true)
   }
 
   test("storesUpperCaseIdentifiers should return false") {
@@ -168,8 +168,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.storesMixedCaseQuotedIdentifiers(), false)
   }
 
-  test("getIdentifierQuoteString should return null") {
-    assertEquals(connection.getMetaData.getIdentifierQuoteString, null)
+  test("getIdentifierQuoteString should return a double quote") {
+    assertEquals(connection.getMetaData.getIdentifierQuoteString, "\"")
   }
 
   test("getSQLKeywords should return empty string") {
@@ -224,8 +224,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsConvert(0, 0), false)
   }
 
-  test("supportsTableCorrelationNames should return false") {
-    assertEquals(connection.getMetaData.supportsTableCorrelationNames(), false)
+  test("supportsTableCorrelationNames should return true") {
+    assertEquals(connection.getMetaData.supportsTableCorrelationNames(), true)
   }
 
   test("supportsDifferentTableCorrelationNames should return false") {
@@ -745,8 +745,9 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(resultSet.next(), false)
   }
 
-  test("supportsResultSetHoldability should return false") {
-    assertEquals(connection.getMetaData.supportsResultSetHoldability(ResultSet.HOLD_CURSORS_OVER_COMMIT), false)
+  test("supportsResultSetHoldability should return true for HOLD_CURSORS_OVER_COMMIT only") {
+    assertEquals(connection.getMetaData.supportsResultSetHoldability(ResultSet.HOLD_CURSORS_OVER_COMMIT), true)
+    assertEquals(connection.getMetaData.supportsResultSetHoldability(ResultSet.CLOSE_CURSORS_AT_COMMIT), false)
   }
 
   test("getResultSetHoldability should return HOLD_CURSORS_OVER_COMMIT") {
@@ -837,7 +838,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsStatementPooling(), false)
   }
 
-  test("getRowIdLifetime should return null") {
-    assertEquals(connection.getMetaData.getRowIdLifetime, null)
+  test("getRowIdLifetime should return ROWID_UNSUPPORTED") {
+    assertEquals(connection.getMetaData.getRowIdLifetime, java.sql.RowIdLifetime.ROWID_UNSUPPORTED)
   }
 }
