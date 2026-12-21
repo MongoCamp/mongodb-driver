@@ -27,11 +27,16 @@ object BsonConverter {
   private def bigIntegerToBson(v: BigInteger): BsonValue =
     if (v.bitLength < 64) BsonInt64(v.longValue())
     else {
-      try new org.bson.BsonDecimal128(new org.bson.types.Decimal128(new java.math.BigDecimal(v)))
-      catch {
-        case e: NumberFormatException =>
-          throw new IllegalArgumentException(s"BigInteger with ${v.abs.toString.length} digits cannot be stored exactly as BSON Decimal128 (at most 34 significant digits)", e)
+      val decimal = new java.math.BigDecimal(v)
+      val exact   = decimal.round(java.math.MathContext.DECIMAL128).compareTo(decimal) == 0
+      // after removing trailing zeros the coefficient has at most 34 digits; the value has to fit below 10^6145 (exponent at most 6111 after padding the coefficient)
+      val stripped = decimal.stripTrailingZeros()
+      if (!exact || stripped.precision - stripped.scale > 6145) {
+        throw new IllegalArgumentException(
+          s"BigInt/BigInteger value cannot be stored exactly as BSON Decimal128 (at most 34 significant digits, exponent at most 6111), it has ${v.abs.toString.length} digits"
+        )
       }
+      new org.bson.BsonDecimal128(new org.bson.types.Decimal128(decimal))
     }
 
   // bigDecimalValue throws an ArithmeticException for NaN, the infinities and every negative zero (a java.math.BigDecimal has no sign for zero).
