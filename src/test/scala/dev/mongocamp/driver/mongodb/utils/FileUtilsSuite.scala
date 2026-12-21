@@ -40,7 +40,7 @@ class FileUtilsSuite extends munit.FunSuite {
       }
       finally jarOut.close()
 
-      val jarUrl   = new java.net.URL(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json")
+      val jarUrl   = java.net.URI.create(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json").toURL
       val resolved = FileUtils.getFile(jarUrl)
       assertEquals(resolved.contentAsString, jsonLine)
     }
@@ -61,7 +61,7 @@ class FileUtilsSuite extends munit.FunSuite {
     server.start()
     try {
       val port     = server.getAddress.getPort
-      val resolved = FileUtils.getFile(new java.net.URL(s"http://localhost:$port/data.json"))
+      val resolved = FileUtils.getFile(java.net.URI.create(s"http://localhost:$port/data.json").toURL)
       try assertEquals(resolved.contentAsString.trim, jsonLine)
       finally resolved.delete(swallowIOExceptions = true)
     }
@@ -79,7 +79,7 @@ class FileUtilsSuite extends munit.FunSuite {
       }
       finally jarOut.close()
 
-      val jarUrl = new java.net.URL(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json")
+      val jarUrl = java.net.URI.create(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json").toURL
       val result = FileUtils.getFile(jarUrl)
       assertEquals(result.contentAsString, jsonLine)
       intercept[java.nio.file.FileSystemNotFoundException](java.nio.file.FileSystems.getFileSystem(jarUrl.toURI))
@@ -100,7 +100,7 @@ class FileUtilsSuite extends munit.FunSuite {
     try {
       val before = ImportTempFiles.snapshot()
       val port   = server.getAddress.getPort
-      intercept[java.io.IOException](FileUtils.getFile(new java.net.URL(s"http://localhost:$port/missing.json")))
+      intercept[java.io.IOException](FileUtils.getFile(java.net.URI.create(s"http://localhost:$port/missing.json").toURL))
       // a failed open leaves an empty temp file behind (if at all)
       assertEquals(ImportTempFiles.leaked(before)(_.isEmpty), Set.empty[String])
     }
@@ -118,7 +118,7 @@ class FileUtilsSuite extends munit.FunSuite {
       }
       finally jarOut.close()
 
-      val jarUrl = new java.net.URL(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json")
+      val jarUrl = java.net.URI.create(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json").toURL
       val fs     = java.nio.file.FileSystems.newFileSystem(jarUrl.toURI, java.util.Collections.emptyMap[String, Any]())
       try {
         val result = FileUtils.getFile(jarUrl)

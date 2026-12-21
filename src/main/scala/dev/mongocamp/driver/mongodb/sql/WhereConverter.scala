@@ -335,13 +335,13 @@ private[sql] trait WhereConverter {
           }
         case e: AndExpression =>
           queryMap.put("$and", flattenChain(e, _.isInstanceOf[AndExpression], statementToIgnore).map(parseOperand(_, statementToIgnore, path)))
-        case e: ParenthesedExpressionList[Expression] =>
-          e.asScala.foreach(
+        case e: ParenthesedExpressionList[?] =>
+          e.asInstanceOf[java.util.List[Expression]].asScala.foreach(
             ex => parseWhere(ex, queryMap, statementToIgnore, path)
           )
         case e: InExpression =>
           val value = e.getRightExpression match {
-            case l: ParenthesedExpressionList[Expression] => l.asScala.map(convertFilterValue)
+            case l: ParenthesedExpressionList[?] => l.asInstanceOf[java.util.List[Expression]].asScala.map(convertFilterValue)
             case i: Any                                   => throw new IllegalArgumentException(s"${i.getClass.getSimpleName} not supported")
           }
           val functionName = if (e.isNot) "$nin" else "$in"
