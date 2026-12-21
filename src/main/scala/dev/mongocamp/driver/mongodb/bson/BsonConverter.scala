@@ -30,7 +30,7 @@ object BsonConverter {
       try new org.bson.BsonDecimal128(new org.bson.types.Decimal128(new java.math.BigDecimal(v)))
       catch {
         case e: NumberFormatException =>
-          throw new IllegalArgumentException(s"BigInteger with ${v.abs.toString.length} digits is too large for BSON (Decimal128 holds at most 34 digits)", e)
+          throw new IllegalArgumentException(s"BigInteger with ${v.abs.toString.length} digits cannot be stored exactly as BSON Decimal128 (at most 34 significant digits)", e)
       }
     }
 
