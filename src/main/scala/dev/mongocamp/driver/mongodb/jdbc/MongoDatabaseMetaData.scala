@@ -600,7 +600,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
         "NUM_PREC_RADIX"     -> 10
       ),
       ListMap[String, Any](
-        "TYPE_NAME"          -> "DATE",
+        "TYPE_NAME"          -> "TIMESTAMP",
         "DATA_TYPE"          -> Types.TIMESTAMP,
         "PRECISION"          -> 23,
         "LITERAL_PREFIX"     -> "'",
@@ -612,7 +612,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
         "UNSIGNED_ATTRIBUTE" -> false,
         "FIXED_PREC_SCALE"   -> false,
         "AUTO_INCREMENT"     -> false,
-        "LOCAL_TYPE_NAME"    -> "DATE",
+        "LOCAL_TYPE_NAME"    -> "TIMESTAMP",
         "MINIMUM_SCALE"      -> 0,
         "MAXIMUM_SCALE"      -> 3,
         "SQL_DATA_TYPE"      -> null,
