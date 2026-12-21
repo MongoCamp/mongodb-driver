@@ -1,0 +1,1022 @@
+package dev.mongocamp.driver.mongodb.jdbc
+
+import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
+import java.sql._
+import java.time.ZoneId
+import java.util.Calendar
+import java.util.TimeZone
+import org.joda.time.DateTime
+import org.mongodb.scala.bson.collection.immutable.Document
+import org.mongodb.scala.model.Updates
+
+class MongoDbResultSetSuite extends BaseJdbcSuite {
+
+  def initializeResultSet(): ResultSet = {
+    val data = List(
+      Document("id" -> 1, "name" -> "test_name", "active"    -> true, "date" -> new DateTime("2021-01-01T00:00:00Z").toDate),
+      Document("id" -> 2, "name" -> "another_name", "active" -> false)
+    )
+    val resultSet = new MongoDbResultSet(null, data, 0)
+    resultSet
+  }
+
+  test("next() should move to the next row") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.next())
+    assertEquals(resultSet.getInt("id"), 1)
+    assert(resultSet.next())
+    assertEquals(resultSet.getInt("id"), 2)
+    assert(!resultSet.next())
+  }
+
+  test("wasNull() should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.wasNull())
+  }
+
+  test("getString() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getString("name"), "test_name")
+  }
+
+  test("getString() throws SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    intercept[SQLException](resultSet.getString("does_not_exist"))
+  }
+
+  test("label based getters throw SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val label = "does_not_exist"
+    intercept[SQLException](resultSet.getBoolean(label))
+    intercept[SQLException](resultSet.getByte(label))
+    intercept[SQLException](resultSet.getShort(label))
+    intercept[SQLException](resultSet.getInt(label))
+    intercept[SQLException](resultSet.getLong(label))
+    intercept[SQLException](resultSet.getFloat(label))
+    intercept[SQLException](resultSet.getDouble(label))
+    intercept[SQLException](resultSet.getObject(label))
+    intercept[SQLException](resultSet.getTimestamp(label))
+    intercept[SQLException](resultSet.getDate(label))
+    intercept[SQLException](resultSet.getTime(label))
+    intercept[SQLException](resultSet.getBytes(label))
+  }
+
+  test("getString() returns null for a known column missing in the current row") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getString("date"), null)
+  }
+
+  private val nullAwareGetters: List[(String, String, ResultSet => String => Any, Any)] = List(
+    ("getString", "name", rs => rs.getString, null),
+    ("getBoolean", "active", rs => rs.getBoolean, false),
+    ("getByte", "id", rs => rs.getByte, 0.toByte),
+    ("getShort", "id", rs => rs.getShort, 0.toShort),
+    ("getInt", "id", rs => rs.getInt, 0),
+    ("getLong", "id", rs => rs.getLong, 0L),
+    ("getFloat", "id", rs => rs.getFloat, 0f),
+    ("getDouble", "id", rs => rs.getDouble, 0d),
+    ("getBigDecimal", "id", rs => rs.getBigDecimal, null),
+    ("getDate", "date", rs => rs.getDate, null),
+    ("getTime", "date", rs => rs.getTime, null),
+    ("getTimestamp", "date", rs => rs.getTimestamp, null),
+    ("getBytes", "id", rs => rs.getBytes, null)
+  )
+
+  nullAwareGetters.foreach {
+    case (name, presentColumn, getter, missingDefault) =>
+      test(s"$name by label: unknown label throws, missing value sets wasNull, present value clears it") {
+        val resultSet = initializeResultSet()
+        resultSet.next()
+        intercept[SQLException](getter(resultSet)("does_not_exist"))
+        getter(resultSet)(presentColumn)
+        assert(!resultSet.wasNull(), "wasNull after a present value")
+        resultSet.next()
+        // the second document has no `date`, and `name`/`active`/`id` are present in it
+        val missingColumn = "date"
+        val value         = getter(resultSet)(missingColumn)
+        assert(resultSet.wasNull(), "wasNull after a missing value")
+        assertEquals(value, missingDefault)
+        getter(resultSet)(presentColumn match {
+          case "date" => "id"
+          case other  => other
+        })
+        if (presentColumn != "date") assert(!resultSet.wasNull(), "wasNull is reset by the next getter")
+      }
+  }
+
+  test("getBlob, getURL and typed getObject return null for a missing value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getBlob("date"), null)
+    assertEquals(resultSet.getURL("date"), null)
+    assertEquals(resultSet.getObject("date", classOf[java.util.Date]), null)
+    assertEquals(resultSet.getBlob(4), null)
+    assertEquals(resultSet.getURL(4), null)
+    assertEquals(resultSet.getObject(4, classOf[java.util.Date]), null)
+    assert(resultSet.wasNull())
+  }
+
+  test("getBoolean() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assert(resultSet.getBoolean("active"))
+  }
+
+  test("getInt() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getInt("id"), 1)
+  }
+
+  test("getByte() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getByte("id"), 1.toByte)
+  }
+
+  test("getBytes() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getByte("id"), 1.toByte)
+  }
+
+  test("getShort() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getShort("id"), 1.toShort)
+  }
+
+  test("getFloat() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getFloat("id"), 1.toFloat)
+  }
+
+  test("getDouble() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getDouble("id"), 1.0)
+  }
+
+  test("getBigDecimal() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getBigDecimal("id"), new java.math.BigDecimal(1))
+    assertEquals(resultSet.getBigDecimal("id", 1), new java.math.BigDecimal(1).setScale(1))
+  }
+
+  private val storedInstant = java.time.Instant.parse("2021-01-01T00:00:00Z")
+
+  private def withDefaultTimeZone(zoneId: String)(f: => Unit): Unit = {
+    val defaultTimeZone = TimeZone.getDefault
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
+      f
+    }
+    finally TimeZone.setDefault(defaultTimeZone)
+  }
+
+  private def calendar(zoneId: String): Calendar = Calendar.getInstance(TimeZone.getTimeZone(zoneId))
+
+  test("getDate() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getDate("date").toString, storedInstant.atZone(ZoneId.systemDefault()).toLocalDate.toString)
+    assertEquals(resultSet.getDate(4), resultSet.getDate("date"))
+  }
+
+  test("getDate() should return the date normalized to midnight") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val expected = storedInstant.atZone(ZoneId.systemDefault()).toLocalDate
+    assertEquals(resultSet.getDate("date").getTime, expected.atStartOfDay(ZoneId.systemDefault()).toInstant.toEpochMilli)
+  }
+
+  test("getDate() should use the default time zone") {
+    withDefaultTimeZone("America/New_York") {
+      val resultSet = initializeResultSet()
+      resultSet.next()
+      assertEquals(resultSet.getDate("date").toString, "2020-12-31")
+    }
+    withDefaultTimeZone("Asia/Tokyo") {
+      val resultSet = initializeResultSet()
+      resultSet.next()
+      assertEquals(resultSet.getDate("date").toString, "2021-01-01")
+    }
+  }
+
+  test("getDate() with calendar should use the time zone of the calendar") {
+    withDefaultTimeZone("America/New_York") {
+      val resultSet = initializeResultSet()
+      resultSet.next()
+      assertEquals(resultSet.getDate("date", calendar("UTC")).toString, "2021-01-01")
+      assertEquals(resultSet.getDate(4, calendar("UTC")).toString, "2021-01-01")
+      assertEquals(resultSet.getDate("date", calendar("America/Los_Angeles")).toString, "2020-12-31")
+      assertEquals(resultSet.getDate("date", null).toString, "2020-12-31")
+    }
+  }
+
+  test("getTime() with calendar should use the time zone of the calendar") {
+    withDefaultTimeZone("America/New_York") {
+      val resultSet = initializeResultSet()
+      resultSet.next()
+      assertEquals(resultSet.getTime("date", calendar("UTC")), Time.valueOf("00:00:00"))
+      assertEquals(resultSet.getTime(4, calendar("Asia/Tokyo")), Time.valueOf("09:00:00"))
+      assertEquals(resultSet.getTime("date", null), Time.valueOf("19:00:00"))
+    }
+  }
+
+  test("getTimestamp() with calendar should return the stored instant") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getTimestamp("date", calendar("America/New_York")).toInstant, storedInstant)
+    assertEquals(resultSet.getTimestamp(4, calendar("UTC")).toInstant, storedInstant)
+  }
+
+  test("date getters should return null for missing values") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getDate("date"), null)
+    assertEquals(resultSet.getDate("date", calendar("UTC")), null)
+    assertEquals(resultSet.getTime("date"), null)
+    assertEquals(resultSet.getTime("date", calendar("UTC")), null)
+    assertEquals(resultSet.getTimestamp("date"), null)
+    assertEquals(resultSet.getTimestamp("date", calendar("UTC")), null)
+  }
+
+  test("getTime() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getTime("date").toLocalTime, storedInstant.atZone(ZoneId.systemDefault()).toLocalTime)
+    assertEquals(resultSet.getTime(4), resultSet.getTime("date"))
+  }
+
+  test("getTime() should return the time on 1970-01-01 in the default time zone") {
+    withDefaultTimeZone("America/New_York") {
+      val resultSet = initializeResultSet()
+      resultSet.next()
+      assertEquals(resultSet.getTime("date"), Time.valueOf("19:00:00"))
+      assertEquals(resultSet.getTime("date").toString, "19:00:00")
+    }
+    withDefaultTimeZone("Asia/Tokyo") {
+      val resultSet = initializeResultSet()
+      resultSet.next()
+      assertEquals(resultSet.getTime("date"), Time.valueOf("09:00:00"))
+    }
+  }
+
+  test("getTimestamp() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getTimestamp("date").toInstant.toString, "2021-01-01T00:00:00Z")
+  }
+
+  test("isBeforeFirst() should return true initially") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.isBeforeFirst)
+  }
+
+  test("isAfterLast() should return false initially") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.isAfterLast)
+  }
+
+  test("isFirst() should return true after first next()") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assert(resultSet.isFirst)
+  }
+
+  test("isLast() should return true after last next()") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assert(resultSet.isLast)
+  }
+
+  test("getRow() should return the correct row number") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getRow, 1)
+  }
+
+  test("absolute() should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.absolute(1))
+  }
+
+  test("relative() should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.relative(1))
+  }
+
+  test("previous() should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.previous())
+  }
+
+  test("getFetchDirection() should return FETCH_FORWARD") {
+    val resultSet = initializeResultSet()
+    assertEquals(resultSet.getFetchDirection, ResultSet.FETCH_FORWARD)
+  }
+
+  test("getFetchSize() should return 1") {
+    val resultSet = initializeResultSet()
+    assertEquals(resultSet.getFetchSize, 1)
+  }
+
+  test("getType() should return TYPE_FORWARD_ONLY") {
+    val resultSet = initializeResultSet()
+    assertEquals(resultSet.getType, ResultSet.TYPE_FORWARD_ONLY)
+  }
+
+  test("getObject() should return the correct value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    assertEquals(resultSet.getObject("id"), 1.asInstanceOf[AnyRef])
+  }
+
+  test("updateString() should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateString("name", "updated_name")
+    assertEquals(resultSet.getString("name"), "updated_name")
+  }
+
+  test("insertRow() should insert a new row") {
+    intercept[SQLFeatureNotSupportedException] {
+      val resultSet = initializeResultSet()
+      resultSet.moveToInsertRow()
+      resultSet.updateInt("id", 3)
+      resultSet.updateString("name", "new_name")
+      resultSet.updateBoolean("active", true)
+      resultSet.insertRow()
+    }
+  }
+
+  test("updateRow() should update the current row") {
+    val resultSet = connection.createStatement().executeQuery("select _id, id, name, age from people where age < 30 order by id asc")
+    resultSet.next()
+    resultSet.updateString("name", "updated_name")
+    resultSet.updateRow()
+    assertEquals(resultSet.getString("name"), "updated_name")
+    resultSet.refreshRow()
+    val document = connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("people").find("id", resultSet.getLong("id")).result()
+    assertEquals(document, resultSet.asInstanceOf[MongoDbResultSet].getDocument)
+  }
+
+  test("deleteRow() should delete the current row") {
+    val resultSet = connection.createStatement().executeQuery("select _id, id, name, age from people where id = 10")
+    resultSet.next()
+    resultSet.deleteRow()
+    assert(!resultSet.next())
+    val document = connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("people").find("id", 10).resultOption()
+    assert(document.isEmpty)
+  }
+
+  test("refreshRow() should refresh the current row") {
+    val resultSet = connection.createStatement().executeQuery("select _id, id, name, age from people where id = 42")
+    resultSet.next()
+    assertEquals(resultSet.getString("name"), "Aisha Buckner")
+    connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("people").updateOne(Map("id" -> 42), Updates.set("name", "updated_name")).result()
+    resultSet.refreshRow()
+    assertEquals(resultSet.getString("name"), "updated_name")
+  }
+
+  test("getMetaData() should return the correct metadata") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.getMetaData != null)
+  }
+
+  test("findColumn() should return the correct column index") {
+    val resultSet = initializeResultSet()
+    assertEquals(resultSet.findColumn("id"), 1)
+  }
+
+  test("findColumn() throws SQLException for an unknown column") {
+    val resultSet = initializeResultSet()
+    intercept[SQLException](resultSet.findColumn("does_not_exist"))
+  }
+
+  test("getWarnings() should return null") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.getWarnings == null)
+  }
+
+  test("clearWarnings() should not throw an exception") {
+    val resultSet = initializeResultSet()
+    resultSet.clearWarnings()
+  }
+
+  test("getCursorName() should return null") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.getCursorName == null)
+  }
+
+  test("getStatement() should return null") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.getStatement == null)
+  }
+
+  test("unwrap() should return null") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.unwrap(classOf[MongoDbResultSet]) == null)
+  }
+
+  test("isWrapperFor() should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.isWrapperFor(classOf[MongoDbResultSet]))
+  }
+
+  test("updateNull should update the value to null") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateNull(1)
+    assert(resultSet.getObject(1) == null)
+  }
+
+  test("updateBoolean should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateBoolean(3, false)
+    assert(!resultSet.getBoolean(3))
+  }
+
+  test("updateInt should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateInt(1, 42)
+    assertEquals(resultSet.getInt(1), 42)
+  }
+
+  test("updateFloat should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateFloat(1, 42.toFloat)
+    assertEquals(resultSet.getFloat(1), 42.toFloat)
+  }
+
+  test("updateBigDecimal should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateBigDecimal(1, new java.math.BigDecimal(42))
+    assertEquals(resultSet.getBigDecimal(1), new java.math.BigDecimal(42))
+  }
+
+  test("updateString should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateString(2, "updated_name")
+    assertEquals(resultSet.getString(2), "updated_name")
+  }
+
+  test("updateDate should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val newDate = Date.valueOf("2021-06-01")
+    resultSet.updateDate(4, newDate)
+    assertEquals(resultSet.getDate(4), newDate)
+  }
+
+  test("updateTime should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val newTime = Time.valueOf("10:15:30")
+    resultSet.updateTime(4, newTime)
+    assertEquals(resultSet.getTime(4), newTime)
+  }
+
+  test("updateTimestamp should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val newTimestamp = new Timestamp(1622505600000L)
+    resultSet.updateTimestamp(4, newTimestamp)
+    assertEquals(resultSet.getTimestamp(4), newTimestamp)
+  }
+
+  test("updateObject should update the value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.updateObject(1, 99)
+    assertEquals(resultSet.getObject(1).asInstanceOf[Int], 99)
+  }
+
+  test("rowUpdated should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.rowUpdated())
+  }
+
+  test("rowInserted should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.rowInserted())
+  }
+
+  test("rowDeleted should return false") {
+    val resultSet = initializeResultSet()
+    assert(!resultSet.rowDeleted())
+  }
+
+  test("getConcurrency should throw SQLFeatureNotSupportedException") {
+    val resultSet = initializeResultSet()
+    intercept[SQLFeatureNotSupportedException](resultSet.getConcurrency)
+    intercept[SQLFeatureNotSupportedException](resultSet.updateAsciiStream(99, null, 1))
+    intercept[SQLFeatureNotSupportedException](resultSet.updateAsciiStream("updateAsciiStream", null, 1))
+    intercept[SQLFeatureNotSupportedException](resultSet.updateBinaryStream(99, null, 1))
+    intercept[SQLFeatureNotSupportedException](resultSet.updateBinaryStream("updateBinaryStream", null, 1))
+    intercept[SQLFeatureNotSupportedException](resultSet.updateCharacterStream(99, null, 1))
+    intercept[SQLFeatureNotSupportedException](resultSet.updateCharacterStream("updateCharacterStream", null, 1))
+
+  }
+
+  test("null values for not implemented get methods") {
+    val resultSet = initializeResultSet()
+    assertEquals(resultSet.getUnicodeStream(1), null)
+    assertEquals(resultSet.getBinaryStream(1), null)
+    assertEquals(resultSet.getUnicodeStream("id"), null)
+    assertEquals(resultSet.getBinaryStream("id"), null)
+  }
+
+  test("text readers throw for an unknown column and read the value of a known one") {
+    val resultSet = initializeResultSet()
+    assert(resultSet.next())
+    intercept[SQLException](resultSet.getCharacterStream("does_not_exist"))
+    intercept[SQLException](resultSet.getAsciiStream("does_not_exist"))
+    intercept[SQLException](resultSet.getNString("does_not_exist"))
+    intercept[SQLException](resultSet.getClob("does_not_exist"))
+    assertEquals(scala.io.Source.fromString("").mkString + { val r = resultSet.getCharacterStream("name"); val sb = new StringBuilder; var c = r.read(); while (c != -1) { sb.append(c.toChar); c = r.read() }; sb.toString }, "test_name")
+    assertEquals(new String(resultSet.getAsciiStream("name").readAllBytes()), "test_name")
+    assertEquals(resultSet.getNString("name"), "test_name")
+    assertEquals(resultSet.getNString(2), "test_name")
+    assertEquals(resultSet.getClob("name").getSubString(1, 9), "test_name")
+    assertEquals(resultSet.getClob(2).length(), 9L)
+  }
+
+  test("text readers return null for a null value") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    resultSet.next()
+    assertEquals(resultSet.getCharacterStream("date"), null)
+    assertEquals(resultSet.getAsciiStream("date"), null)
+    assertEquals(resultSet.getNString("date"), null)
+    assertEquals(resultSet.getClob("date"), null)
+  }
+
+  test("closing a result set twice is a no-op") {
+    val resultSet = initializeResultSet()
+    resultSet.close()
+    resultSet.close()
+    assert(resultSet.isClosed)
+  }
+
+  private def positions(resultSet: ResultSet): List[Any] =
+    List(resultSet.isBeforeFirst, resultSet.isFirst, resultSet.isLast, resultSet.isAfterLast, resultSet.getRow)
+
+  private def rowsOf(count: Int): MongoDbResultSet =
+    new MongoDbResultSet(null, (1 to count).map(i => Document("id" -> i)).toList, 0)
+
+  test("characterization: positions for 0 rows") {
+    val rs = rowsOf(0)
+    assertEquals(positions(rs), List(true, false, true, true, 0))
+    assert(!rs.next())
+    assertEquals(positions(rs), List(true, false, true, true, 0))
+  }
+
+  test("characterization: positions for 1 row") {
+    val rs = rowsOf(1)
+    assertEquals(positions(rs), List(true, false, false, false, 0))
+    assert(rs.next())
+    assertEquals(positions(rs), List(false, true, true, true, 1))
+    assert(!rs.next())
+    assertEquals(positions(rs), List(false, true, true, true, 0))
+  }
+
+  test("characterization: positions for 2 rows") {
+    val rs = rowsOf(2)
+    assertEquals(positions(rs), List(true, false, false, false, 0))
+    assert(rs.next())
+    assertEquals(positions(rs), List(false, true, false, false, 1))
+    assert(rs.next())
+    assertEquals(positions(rs), List(false, false, true, true, 2))
+    assert(!rs.next())
+    assertEquals(positions(rs), List(false, false, true, true, 0))
+  }
+
+  test("characterization: metadata of heterogeneous rows is the union of keys, the first present value decides the type") {
+    val data = List(Document("a" -> 1), Document("b" -> "x", "a" -> "late"), Document("c" -> true, "b" -> 2))
+    val md   = new MongoDbResultSet(null, data, 0).getMetaData
+    assertEquals(md.getColumnCount, 3)
+    assertEquals((1 to 3).map(md.getColumnLabel).toList, List("a", "b", "c"))
+    assertEquals((1 to 3).map(md.getColumnType).toList, List(Types.INTEGER, Types.VARCHAR, Types.BOOLEAN))
+  }
+
+  private def nestedResultSet(): MongoDbResultSet = {
+    val data = List(Document("id" -> 1, "address" -> Document("city" -> "Berlin", "zip" -> 12345)))
+    new MongoDbResultSet(null, data, 0, List("id", "address.city", "address.zip"))
+  }
+
+  test("a path into a field of the row resolves in a fully loaded result, an unknown path throws") {
+    val data = List(Document("id" -> 1, "address" -> Document("city" -> "Berlin", "zip" -> 12345)))
+    val rs   = new MongoDbResultSet(null, data, 0, List("id", "address"))
+    assert(rs.next())
+    assertEquals(rs.getLong("address.zip"), 12345L)
+    assertEquals(rs.getString("address.city"), "Berlin")
+    intercept[SQLException](rs.getString("address.nope"))
+    intercept[SQLException](rs.getString("other.zip"))
+  }
+
+  test("characterization: nested path labels are readable by label and not part of the written row") {
+    val rs = nestedResultSet()
+    assert(rs.next())
+    assertEquals(rs.getString("address.city"), "Berlin")
+    assertEquals(rs.getInt("address.zip"), 12345)
+    assert(!rs.getDocument.contains("address.city"))
+    assert(!rs.getDocument.contains("address.zip"))
+  }
+
+  test("characterization: getColumnType and getColumnClassName of a nested path label come from the resolved value") {
+    val md = nestedResultSet().getMetaData
+    assertEquals(md.getColumnLabel(2), "address.city")
+    assertEquals(md.getColumnType(2), Types.VARCHAR)
+    assertEquals(md.getColumnClassName(2), classOf[java.lang.String].getName)
+    assertEquals(md.getColumnType(3), Types.INTEGER)
+    assertEquals(md.getColumnClassName(3), classOf[java.lang.Integer].getName)
+  }
+
+  test("next() and getInt over 200000 in-memory rows read through an index free source") {
+    val rs  = rowsOf(200000)
+    var sum = 0L
+    while (rs.next()) sum += rs.getInt("id")
+    assertEquals(sum, 200000L * 200001L / 2)
+  }
+
+  test("getMetaData returns the same instance on every call") {
+    val rs = initializeResultSet()
+    assert(rs.getMetaData eq rs.getMetaData)
+  }
+
+  test("nested path labels copy each row once, not once per label") {
+    val data = (1 to 1000).map(i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> 2, "z" -> 3))).toList
+    val rs   = new MongoDbResultSet(null, data, 0, List("a.x", "a.y", "a.z"))
+    while (rs.next()) {
+      assertEquals(rs.getInt("a.z"), 3)
+    }
+    assertEquals(rs.nestedRowCopies, 1000)
+  }
+
+  test("updateObject on the last row does not throw") {
+    val rs = initializeResultSet()
+    assert(rs.next())
+    assert(rs.next())
+    rs.updateObject("name", "x")
+    assertEquals(rs.getString("name"), "x")
+  }
+
+  test("fetched counts the rows loaded by the source, not the rows read") {
+    val rs = rowsOf(3)
+    assertEquals(rs.fetched, 3)
+    rs.next()
+    assertEquals(rs.fetched, 3)
+  }
+
+  test("the metadata takes a nested label from the first row in order, also if a later row holds it as a literal dotted key") {
+    val data = List(Document("a" -> Document("x" -> "first")), Document("a.x" -> 5))
+    val md   = new MongoDbResultSet(null, data, 0, List("a.x")).getMetaData
+    assertEquals(md.getColumnType(1), Types.VARCHAR)
+    val reverse = List(Document("a.x" -> 5), Document("a" -> Document("x" -> "later")))
+    assertEquals(new MongoDbResultSet(null, reverse, 0, List("a.x")).getMetaData.getColumnType(1), Types.INTEGER)
+  }
+
+  test("the metadata resolves a nested label from the first row that has it") {
+    val data = List(Document("id" -> 1), Document("id" -> 2, "a" -> Document("x" -> "late")), Document("id" -> 3, "a" -> Document("x" -> 5)))
+    val md   = new MongoDbResultSet(null, data, 0, List("id", "a.x")).getMetaData
+    assertEquals(md.getColumnType(2), Types.VARCHAR)
+  }
+
+  private def countingSource(onClose: () => Unit): resultSet.RowSource = new resultSet.RowSource {
+    override def hasNext: Boolean                 = false
+    override def next(): Document                 = throw new NoSuchElementException
+    override def close(): Unit                    = onClose()
+    override def fetched: Int                     = 0
+    override def metadataRows: Iterable[Document] = Vector(Document("a" -> 1))
+  }
+
+  test("close() closes the row source once, also when called twice") {
+    var closed = 0
+    val rs     = new MongoDbResultSet(null, countingSource(() => closed += 1), 0, List.empty)
+    rs.close()
+    rs.close()
+    assertEquals(closed, 1)
+    assert(rs.isClosed)
+  }
+
+  test("close() closes the result set although the source throws") {
+    var closed = 0
+    val rs = new MongoDbResultSet(null, countingSource(() => { closed += 1; throw new IllegalStateException("source") }), 0, List.empty)
+    intercept[IllegalStateException](rs.close())
+    assert(rs.isClosed)
+    rs.close()
+    assertEquals(closed, 1)
+  }
+
+  test("close() called concurrently closes the row source once") {
+    val closed = new java.util.concurrent.atomic.AtomicInteger(0)
+    val rs     = new MongoDbResultSet(null, countingSource(() => { Thread.sleep(20); closed.incrementAndGet() }), 0, List.empty)
+    val pool   = java.util.concurrent.Executors.newFixedThreadPool(8)
+    try {
+      val tasks = (1 to 8).map(_ => pool.submit(new Runnable { override def run(): Unit = rs.close() }))
+      tasks.foreach(_.get())
+    }
+    finally pool.shutdown()
+    assertEquals(closed.get(), 1)
+  }
+
+  test("SELECT * and t.* list the columns and the values in document order (more than four fields)") {
+    val statement = connection.createStatement()
+    try {
+      statement.executeUpdate("drop table orderColumnsTest")
+      statement.executeUpdate("insert into orderColumnsTest (f1, f2, f3, f4, f5, f6, f7) values (1, 2, 3, 4, 5, 6, 7)")
+      statement.executeUpdate("insert into orderColumnsTest (f1, f2, f3, f4, f5, f6, f7, late) values (1, 2, 3, 4, 5, 6, 7, 8)")
+      List("select * from orderColumnsTest", "select t.* from orderColumnsTest t").foreach(
+        sql => {
+          val rs = statement.executeQuery(sql).asInstanceOf[MongoDbResultSet]
+          try {
+            assert(rs.next(), sql)
+            val md       = rs.getMetaData
+            val inOrder  = rs.getDocument.iterator.map(_._1).toList
+            // the metadata is the union of all rows, also after partial iteration
+            assertEquals((1 to md.getColumnCount).map(md.getColumnLabel).toList, inOrder :+ "late", sql)
+            inOrder.zipWithIndex.foreach {
+              case (label, position) =>
+                assertEquals(rs.getObject(position + 1), rs.getObject(label), s"$sql $label")
+            }
+            assertEquals(rs.getInt(inOrder.indexOf("f7") + 1), 7)
+          }
+          finally rs.close()
+        }
+      )
+    }
+    finally {
+      statement.executeUpdate("drop table orderColumnsTest")
+      statement.close()
+    }
+  }
+
+  private def typesDao = connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("jdbc_regression_types")
+
+  private def typesResultSet(): ResultSet = {
+    val dao = typesDao
+    dao.drop().result()
+    dao.insertOne(Document("i" -> 5, "l" -> 7L, "s" -> "abc", "d" -> new DateTime("2021-01-01T00:00:00Z").toDate)).result()
+    val rs = connection.createStatement().executeQuery("SELECT i, l, s, d FROM jdbc_regression_types")
+    assert(rs.next())
+    rs
+  }
+
+  test("getObject with a class converts numbers, strings and dates") {
+    try {
+      val rs = typesResultSet()
+      assertEquals(rs.getObject(1, classOf[java.lang.Long]), java.lang.Long.valueOf(5L))
+      assertEquals(rs.getObject(2, classOf[java.lang.Integer]), java.lang.Integer.valueOf(7))
+      assertEquals(rs.getObject(1, classOf[String]), "5")
+      assert(rs.getObject(4, classOf[java.time.LocalDateTime]).isInstanceOf[java.time.LocalDateTime])
+      assert(rs.getObject(4, classOf[java.time.Instant]).isInstanceOf[java.time.Instant])
+      assert(rs.getObject(4, classOf[java.sql.Timestamp]).isInstanceOf[java.sql.Timestamp])
+    }
+    finally typesDao.drop().result()
+  }
+
+  test("getObject by label with a class converts numbers, strings and dates") {
+    try {
+      val rs = typesResultSet()
+      assertEquals(rs.getObject("i", classOf[java.lang.Long]), java.lang.Long.valueOf(5L))
+      assertEquals(rs.getObject("l", classOf[java.lang.Integer]), java.lang.Integer.valueOf(7))
+      assertEquals(rs.getObject("i", classOf[String]), "5")
+      assert(rs.getObject("d", classOf[java.time.LocalDateTime]).isInstanceOf[java.time.LocalDateTime])
+      assert(rs.getObject("d", classOf[java.time.Instant]).isInstanceOf[java.time.Instant])
+      assert(rs.getObject("d", classOf[java.sql.Timestamp]).isInstanceOf[java.sql.Timestamp])
+    }
+    finally typesDao.drop().result()
+  }
+
+  test("getObject with an impossible conversion throws a SQLException") {
+    try {
+      val rs = typesResultSet()
+      intercept[SQLException](rs.getObject(3, classOf[java.lang.Long]))
+      intercept[SQLException](rs.getObject("s", classOf[java.lang.Long]))
+    }
+    finally typesDao.drop().result()
+  }
+
+  test("insertRow with a duplicate _id throws a SQLException") {
+    val rs = connection.createStatement().executeQuery("select _id, id, name, age from people order by id asc")
+    assert(rs.next())
+    intercept[SQLException](rs.insertRow())
+  }
+
+  test("metadata of an empty SELECT * result does not throw") {
+    val rs = connection.createStatement().executeQuery("SELECT * FROM people WHERE id = -999999")
+    assert(!rs.next())
+    assert(rs.getMetaData.getColumnCount >= 0)
+  }
+
+  test("metadata of an empty result with an explicit column list has those columns") {
+    val rs = connection.createStatement().executeQuery("SELECT id, name FROM people WHERE id = -999999")
+    val md = rs.getMetaData
+    assertEquals(md.getColumnCount, 2)
+    assertEquals(md.getColumnLabel(1), "id")
+    assertEquals(md.getColumnLabel(2), "name")
+  }
+
+  test("metadata of empty DatabaseMetaData result sets is usable") {
+    val dbmd   = connection.getMetaData
+    val tables = dbmd.getTables(null, null, "no_such_table_xyz%", null)
+    assert(!tables.next())
+    assertEquals(tables.getMetaData.getColumnCount, 10)
+    val columns = dbmd.getColumns(null, null, "no_such_table_xyz", "%")
+    assert(!columns.next())
+    // the 24 columns of the javadoc and the legacy SCOPE_CATLOG
+    assertEquals(columns.getMetaData.getColumnCount, 25)
+  }
+
+  test("getObject accepts primitive classes and converts a document column to JSON text") {
+    val dao = typesDao
+    try {
+      dao.drop().result()
+      dao.insertOne(Document("i" -> 5, "doc" -> Document("a" -> 1))).result()
+      val rs = connection.createStatement().executeQuery("SELECT i, doc FROM jdbc_regression_types")
+      assert(rs.next())
+      assertEquals[Any, Any](rs.getObject(1, classOf[Long]), java.lang.Long.valueOf(5L))
+      assertEquals[Any, Any](rs.getObject("i", classOf[Int]), java.lang.Integer.valueOf(5))
+      val text = rs.getObject("doc", classOf[String])
+      assert(text.contains("\"a\""), text)
+    }
+    finally dao.drop().result()
+  }
+
+  private def ownConnection(): Connection =
+    java.sql.DriverManager.getConnection(dev.mongocamp.driver.mongodb.test.TestServer.jdbcUrl, new java.util.Properties())
+
+  test("getters before next() and after the last row throw a SQLException") {
+    val own = ownConnection()
+    try {
+      val rs = own.createStatement().executeQuery("SELECT name FROM people WHERE id = 1")
+      intercept[SQLException](rs.getString(1))
+      intercept[SQLException](rs.getObject("name"))
+      assert(rs.next())
+      assert(rs.getString(1) != null)
+      assert(!rs.next())
+      intercept[SQLException](rs.getString(1))
+      intercept[SQLException](rs.getObject("name"))
+    }
+    finally own.close()
+  }
+
+  test("refreshRow without a current row throws a SQLException") {
+    val rs = initializeResultSet()
+    intercept[SQLException](rs.refreshRow())
+  }
+
+  test("getStatement returns the statement that produced the result set") {
+    val own = ownConnection()
+    try {
+      val st = own.createStatement()
+      val rs = st.executeQuery("SELECT * FROM people WHERE id = 1")
+      assert(rs.getStatement eq st)
+      val ps = own.prepareStatement("SELECT * FROM people WHERE id = ?")
+      ps.setInt(1, 1)
+      val prs = ps.executeQuery()
+      assert(prs.getStatement eq ps)
+    }
+    finally own.close()
+  }
+
+  private val updateCollection = "jdbc_rs_update"
+  private val otherCollection  = "jdbc_rs_update_other"
+
+  private def updateDao(name: String = updateCollection) = connection.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao(name)
+
+  private def withUpdateDocs(test: => Unit): Unit = {
+    updateDao().deleteMany(Document()).result()
+    updateDao(otherCollection).deleteMany(Document()).result()
+    updateDao().insertOne(Document("_id" -> 1, "name" -> "a", "age" -> 30, "city" -> "x")).result()
+    updateDao().insertOne(Document("_id" -> 2, "name" -> "a", "age" -> 40, "city" -> "y")).result()
+    updateDao(otherCollection).insertOne(Document("_id" -> 1, "title" -> "t")).result()
+    try test
+    finally {
+      updateDao().deleteMany(Document()).result()
+      updateDao(otherCollection).deleteMany(Document()).result()
+    }
+  }
+
+  test("updateRow keeps unselected fields") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.updateString("name", "b")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored.getString("name"), "b")
+      assertEquals(stored.getInteger("age").toInt, 30)
+      assertEquals(stored.getString("city"), "x")
+    }
+  }
+
+  test("updateRow only sets changed columns") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name, age from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      // concurrent change of the other selected column between select and updateRow
+      updateDao().updateOne(Map("_id" -> 1), Updates.set("age", 99)).result()
+      resultSet.updateString("name", "b")
+      resultSet.updateRow()
+      val stored = updateDao().find("_id", 1).result()
+      assertEquals(stored.getString("name"), "b")
+      assertEquals(stored.getInteger("age").toInt, 99)
+    }
+  }
+
+  test("GROUP BY row is not updatable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateString("name", "b"))
+      intercept[SQLException](resultSet.updateRow())
+      intercept[SQLException](resultSet.deleteRow())
+      assertEquals(updateDao().count().result(), 2L)
+    }
+  }
+
+  test("JOIN row is not updatable") {
+    withUpdateDocs {
+      val resultSet = connection
+        .createStatement()
+        .executeQuery(s"select a._id, a.name, b.title from $updateCollection a join $otherCollection b on a._id = b._id")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.updateString("name", "b"))
+      intercept[SQLException](resultSet.updateRow())
+      intercept[SQLException](resultSet.deleteRow())
+      assertEquals(updateDao().count().result(), 2L)
+    }
+  }
+
+  test("aggregate and DISTINCT results are not updatable") {
+    withUpdateDocs {
+      val aggregate = connection.createStatement().executeQuery(s"select count(*) as cnt from $updateCollection")
+      assertEquals(aggregate.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      val distinct = connection.createStatement().executeQuery(s"select distinct name from $updateCollection")
+      assertEquals(distinct.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(distinct.next())
+      intercept[SQLException](distinct.deleteRow())
+    }
+  }
+
+  test("aliased _id is not deletable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select name as _id from $updateCollection")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+      assert(resultSet.next())
+      intercept[SQLException](resultSet.deleteRow())
+      assertEquals(updateDao().count().result(), 2L)
+    }
+  }
+
+  test("update before next throws SQLException") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      intercept[SQLException](resultSet.updateString("name", "b"))
+      intercept[SQLException](resultSet.updateRow())
+    }
+  }
+
+  test("metadata result set is not updatable") {
+    val resultSet = connection.getMetaData.getTables(null, null, "%", null)
+    assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
+    resultSet.next()
+    intercept[SQLException](resultSet.updateRow())
+  }
+
+  test("updatable select reports CONCUR_UPDATABLE") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_UPDATABLE)
+    }
+  }
+
+  test("single table alias select stays updatable") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select p.name from $updateCollection p")
+      assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_UPDATABLE)
+    }
+  }
+
+}
