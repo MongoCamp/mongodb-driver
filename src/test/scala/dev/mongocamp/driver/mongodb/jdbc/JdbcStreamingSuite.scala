@@ -326,7 +326,7 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
   // ---- review findings ----
 
   // a reader on another thread that waits for the next batch, ended by close() from the test thread; the outcome of the reader
-  private def blockedReader(rs: ResultSet, interrupt: Boolean): (Option[Throwable], Boolean) = {
+  private def blockedReader(rs: ResultSet, interrupt: Boolean, stop: () => Unit = null): (Option[Throwable], Boolean) = {
     val ready       = new CountDownLatch(1)
     val outcome     = new AtomicReference[Option[Throwable]](None)
     val interrupted = new AtomicBoolean(false)
@@ -345,7 +345,7 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     reader.start()
     ready.await()
     awaitBlocked(reader)
-    if (interrupt) reader.interrupt() else rs.close()
+    if (interrupt) reader.interrupt() else if (stop != null) stop() else rs.close()
     // the join is only a guard against a hang
     reader.join(30000)
     if (reader.isAlive) {
@@ -538,6 +538,13 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     stmt.cancel()
     assert(rs.isClosed)
     intercept[SQLException](rs.next())
+  }
+
+  test("cancel from another thread ends a reader that waits for the next batch with SQLException") {
+    val stmt = stubbedStatement(fetchBatch, stalledBatch())
+    stmt.setQueryTimeout(0)
+    val (outcome, _) = blockedReader(stmt.executeQuery(s"select i from $rows"), interrupt = false, stop = () => stmt.cancel())
+    assert(outcome.exists(_.isInstanceOf[SQLException]), outcome.toString)
   }
 
   test("cancel without result is a no-op") {
