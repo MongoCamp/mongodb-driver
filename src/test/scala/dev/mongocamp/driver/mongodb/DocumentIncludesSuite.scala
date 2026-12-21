@@ -19,7 +19,7 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   }
 
   test("luceneQueryBson should convert Lucene Query to Bson") {
-    val query = new MatchAllDocsQuery()
+    val query = MatchAllDocsQuery.INSTANCE
     val bson  = luceneQueryBson(query)
     assert(bson.isInstanceOf[Document])
   }

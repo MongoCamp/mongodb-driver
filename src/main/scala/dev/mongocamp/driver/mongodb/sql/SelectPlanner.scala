@@ -146,7 +146,7 @@ private[sql] trait SelectPlanner {
   }
 
   private[sql] def convertSelectStatement(select: Select): Unit = {
-    select.getSelectBody match {
+    select match {
       case plainSelect: PlainSelect =>
         val selectItems   = Option(plainSelect.getSelectItems).map(_.asScala).getOrElse(List.empty)
         val maybeDistinct = Option(plainSelect.getDistinct)
@@ -170,7 +170,7 @@ private[sql] trait SelectPlanner {
               keepOneDocument = maybeDistinct.isEmpty
             }
             sI match {
-              case se: SelectItem[Expression] =>
+              case se: SelectItem[?] =>
                 val expressionName = se.getExpression.toString
                 Option(se.getAlias).map(a => unquoteName(a.getName)).filter(_.startsWith("$")).foreach {
                   _ => throw new InvalidStatementException("an output label must not start with $")
@@ -328,7 +328,7 @@ private[sql] trait SelectPlanner {
             join => {
               var lookupMap = Map[String, Any]()
               // the collection of the joined table from its parsed name (unquoted, no alias; a single quote is dropped like in getCollection)
-              val joinCollection = join.getRightItem match {
+              val joinCollection = join.getFromItem match {
                 case t: Table =>
                   if (t.getSchemaName != null) {
                     throw new InvalidStatementException("a JOIN on a collection of another database is not supported, $lookup reads collections of the same database")
@@ -338,13 +338,13 @@ private[sql] trait SelectPlanner {
                   throw new InvalidStatementException("a subquery in JOIN is not supported")
                 case other => unquoteParts(Option(other.getAlias).fold(other.toString)(a => other.toString.replace(a.toString, "")).trim)
               }
-              join.getRightItem.getAlias match {
+              join.getFromItem.getAlias match {
                 case null =>
                   lookupMap += "from" -> joinCollection
                   lookupMap += "as"   -> joinCollection
                 case _ =>
                   lookupMap += "from" -> joinCollection
-                  lookupMap += "as"   -> unquoteName(join.getRightItem.getAlias.getName)
+                  lookupMap += "as"   -> unquoteName(join.getFromItem.getAlias.getName)
                   aliasedTableNames += (join.getFromItem match {
                     case t: Table => unquoteName(t.getName.trim)
                     case _        => unquoteName(lookupMap("from").toString.trim)
@@ -538,13 +538,13 @@ private[sql] trait SelectPlanner {
         val selectedColumns = selectItems.toList.map(itemExpression).filterNot(isFunction).distinctBy(columnPath)
         maybeGroupByElement.foreach {
           groupBy =>
-            groupBy.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrapSingle(e)).foreach {
+            groupBy.getGroupByExpressionList.asScala.toList.map(e => unwrapSingle(e)).foreach {
               case _: Column => ()
               case e if isLiteralValue(e) => selectReject("positions and literals are not supported in GROUP BY, group by a column")
               case _ => selectReject("expressions in GROUP BY are not supported, group by a column")
             }
         }
-        val keyExpressions: List[Expression] = maybeGroupByElement.map(_.getGroupByExpressionList.getExpressions.asScala.toList.map(e => unwrapSingle(e))) match {
+        val keyExpressions: List[Expression] = maybeGroupByElement.map(_.getGroupByExpressionList.asScala.toList.map(e => unwrapSingle(e))) match {
           case Some(groupBy) if maybeDistinct.nonEmpty && !selectItems.exists(se => isFunction(itemExpression(se))) =>
             selectedColumns.foreach {
               c =>

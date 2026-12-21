@@ -15,7 +15,6 @@ import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.Filters.equal
 import java.io.InputStream
 import java.io.Reader
-import java.net.URL
 import java.sql.Date
 import java.sql.SQLException
 import java.sql.SQLFeatureNotSupportedException
@@ -441,7 +440,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("getURL should return the URL parameter") {
     preparedStatement.setString(1, "http://example.com")
-    assertEquals(stored(preparedStatement).getURL(1), new java.net.URL("http://example.com"))
+    assertEquals(stored(preparedStatement).getURL(1), java.net.URI.create("http://example.com").toURL)
   }
 
   test("setObject should return an string") {
@@ -460,8 +459,8 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("set URL should set the URL parameter") {
-    preparedStatement.setURL(1, new java.net.URL("http://example.com"))
-    assertEquals(stored(preparedStatement).getURL(1), new java.net.URL("http://example.com"))
+    preparedStatement.setURL(1, java.net.URI.create("http://example.com").toURL)
+    assertEquals(stored(preparedStatement).getURL(1), java.net.URI.create("http://example.com").toURL)
     assertEquals(stored(preparedStatement).getString(1), "http://example.com")
   }
 
@@ -566,7 +565,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     preparedStatement.setTime(1, new Time(0), Calendar.getInstance())
     preparedStatement.setTimestamp(1, new Timestamp(0), Calendar.getInstance())
     preparedStatement.setNull(1, 0, "typeName")
-    preparedStatement.setURL(1, new URL("http://example.com"))
+    preparedStatement.setURL(1, java.net.URI.create("http://example.com").toURL)
     preparedStatement.setNString(1, null)
     preparedStatement.setCharacterStream(1, null, 0)
     preparedStatement.setNCharacterStream(1, null, 0L)
