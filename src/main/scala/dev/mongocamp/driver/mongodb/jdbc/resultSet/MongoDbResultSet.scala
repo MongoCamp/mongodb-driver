@@ -1027,16 +1027,16 @@ class MongoDbResultSet private[jdbc] (
 
   override def getObject[T](columnIndex: Int, `type`: Class[T]): T = {
     checkClosed()
-    convertObject(getObject(columnIndex), `type`)
+    convertObject(getObject(columnIndex), `type`, metaData.getColumnName(columnIndex))
   }
 
   override def getObject[T](columnLabel: String, `type`: Class[T]): T = {
     checkClosed()
-    convertObject(getObject(columnLabel), `type`)
+    convertObject(getObject(columnLabel), `type`, columnLabel)
   }
 
   // explicit conversion by the requested class (an erased type test would accept everything); an impossible conversion is a SQLException
-  private def convertObject[T](value: Any, `type`: Class[T]): T = {
+  private def convertObject[T](value: Any, `type`: Class[T], columnLabel: String): T = {
     if (`type` == null) {
       throw new SQLException("type must not be null")
     }
@@ -1062,7 +1062,7 @@ class MongoDbResultSet private[jdbc] (
         case d: BigDecimal           => d.bigDecimal
         case d: org.bson.types.Decimal128 => d.bigDecimalValue()
         case d: java.math.BigInteger => new java.math.BigDecimal(d)
-        case d: java.lang.Double     => java.math.BigDecimal.valueOf(d)
+        case d: java.lang.Double     => doubleToBigDecimal(d.doubleValue(), columnLabel)
         case d: java.lang.Float      => new java.math.BigDecimal(d.toString)
         case n: Number               => java.math.BigDecimal.valueOf(n.longValue())
         case s: String               => new java.math.BigDecimal(s.trim)
