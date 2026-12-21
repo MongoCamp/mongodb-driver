@@ -18,6 +18,14 @@ class FilterSuite extends munit.FunSuite {
     assertEquals(Filter.valueFilter("date", localDate).toBsonDocument, BsonDocument.parse(s"""{"date": {"$$date": $millis}}"""))
   }
 
+  test("valueFilter null matches null") {
+    assertEquals(Filter.valueFilter("x", null).toBsonDocument, BsonDocument.parse("""{"x": null}"""))
+  }
+
+  test("valueFilter None equals null") {
+    assertEquals(Filter.valueFilter("x", None).toBsonDocument, BsonDocument.parse("""{"x": null}"""))
+  }
+
   test("valueFilter converts list values with BsonConverter") {
     assertEquals(Filter.valueFilter("uuid", List(uuid1, uuid2)).toBsonDocument, BsonDocument.parse(s"""{"uuid": {"$$in": ["$uuid1", "$uuid2"]}}"""))
   }

@@ -4,7 +4,7 @@ import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import java.util.Date
 import org.bson.conversions.Bson
 import org.mongodb.scala.bson.collection.immutable.Document
-import org.mongodb.scala.bson.BsonDocument
+import org.mongodb.scala.bson.{ BsonDocument, BsonNull }
 import org.mongodb.scala.model.Filters._
 
 object Filter extends Filter {
@@ -33,13 +33,13 @@ trait Filter {
 
   def valueFilter(key: String, value: Any): Bson =
     value match {
+      case null => equal(key, BsonNull())
       case list: List[_] =>
         in(key, list.map(BsonConverter.toBson): _*)
       case set: Set[_] =>
         in(key, set.toSeq.map(BsonConverter.toBson): _*)
       case _: Any =>
         equal(key, BsonConverter.toBson(value))
-      case _ => DefaultBson
     }
 
   /** Compares two fields of the same document with `$expr`. Field names must match `[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*`, operators
