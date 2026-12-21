@@ -19,7 +19,8 @@ class DivideProjectionSuite extends munit.FunSuite {
   }
 
   test("OutcomeDivisor still returns the dividend") {
-    assertEquals(condOutcome(ZeroDividendStrategy.OutcomeDivisor), new BsonString("$a"))
+    // OutcomeDivisor is the deprecated alias, the test pins that it still works
+    assertEquals(condOutcome(ZeroDividendStrategy.OutcomeDivisor), new BsonString("$a")): @annotation.nowarn("cat=deprecation")
   }
 
 }
