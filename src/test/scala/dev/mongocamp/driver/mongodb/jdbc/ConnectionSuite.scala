@@ -18,7 +18,7 @@ class ConnectionSuite extends BaseJdbcSuite {
     val connectionUrl =
       TestServer.jdbcUrl
     val propertiesInfo = driver.getPropertyInfo(connectionUrl, new Properties())
-    assertEquals(propertiesInfo.length, 5)
+    assertEquals(propertiesInfo.length, 6)
   }
 
   test("getDatabaseProvider should return the database provider") {
@@ -65,6 +65,95 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("rollback should not throw an exception") {
     connection.rollback()
+  }
+
+  test("setAutoCommit(false) is accepted by default, keeps autoCommit true and adds a SQLWarning") {
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    try {
+      c.setAutoCommit(false)
+      assert(c.getAutoCommit)
+      assert(c.getWarnings != null)
+      assert(c.getWarnings.getMessage.contains("Transactions are not supported"))
+      c.setAutoCommit(false)
+      assertEquals(c.getWarnings.getNextWarning, null)
+      c.clearWarnings()
+      assertEquals(c.getWarnings, null)
+    }
+    finally c.close()
+  }
+
+  test("setAutoCommit(false) throws SQLFeatureNotSupportedException with transactions=strict") {
+    val properties = new Properties()
+    properties.setProperty("transactions", "STRICT")
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, properties)
+    try {
+      intercept[SQLFeatureNotSupportedException](c.setAutoCommit(false))
+      assert(c.getAutoCommit)
+      assertEquals(c.getWarnings, null)
+      c.setAutoCommit(true)
+      c.commit()
+      c.rollback()
+    }
+    finally c.close()
+  }
+
+  test("transactions=strict as URL option throws on setAutoCommit(false)") {
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl + "&transactions=strict", new Properties())
+    try intercept[SQLFeatureNotSupportedException](c.setAutoCommit(false))
+    finally c.close()
+  }
+
+  test("the transactions URL option beats the property, a blank URL value does not") {
+    val properties = new Properties()
+    properties.setProperty("transactions", "lenient")
+    val strict = new MongoJdbcDriver().connect(TestServer.jdbcUrl + "&transactions=strict", properties)
+    try intercept[SQLFeatureNotSupportedException](strict.setAutoCommit(false))
+    finally strict.close()
+    properties.setProperty("transactions", "strict")
+    val blank = new MongoJdbcDriver().connect(TestServer.jdbcUrl + "&transactions=", properties)
+    try intercept[SQLFeatureNotSupportedException](blank.setAutoCommit(false))
+    finally blank.close()
+  }
+
+  test("an invalid transactions URL value fails to connect") {
+    intercept[java.sql.SQLException](new MongoJdbcDriver().connect(TestServer.jdbcUrl + "&transactions=bogus", new Properties()))
+  }
+
+  test("parseTransactions trims and ignores case, removeQueryOption keeps the other options") {
+    assertEquals(MongoJdbcDriver.parseTransactions(Some(" Lenient ")), false)
+    assertEquals(MongoJdbcDriver.parseTransactions(Some(" STRICT ")), true)
+    assertEquals(MongoJdbcDriver.parseTransactions(None), false)
+    assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?transactions=strict", "transactions"), "mongodb://h/db")
+    assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?transactions=strict&a=1&b=2", "transactions"), "mongodb://h/db?a=1&b=2")
+    assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?a=1&Transactions=strict&b=2", "transactions"), "mongodb://h/db?a=1&b=2")
+    assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?a=1&transactions=", "transactions"), "mongodb://h/db?a=1")
+    assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db", "transactions"), "mongodb://h/db")
+  }
+
+  test("an invalid transactions value fails to connect") {
+    val properties = new Properties()
+    properties.setProperty("transactions", "bogus")
+    val e = intercept[java.sql.SQLException](new MongoJdbcDriver().connect(TestServer.jdbcUrl, properties))
+    assert(e.getMessage.contains("lenient") && e.getMessage.contains("strict"))
+  }
+
+  test("setAutoCommit(true), commit and rollback should not throw") {
+    connection.setAutoCommit(true)
+    connection.commit()
+    connection.rollback()
+    assert(connection.getAutoCommit)
+  }
+
+  test("savepoints should throw SQLFeatureNotSupportedException") {
+    val dummySavepoint: Savepoint = new Savepoint {
+      override def getSavepointId: Int = 1
+
+      override def getSavepointName: String = "dummy"
+    }
+    intercept[SQLFeatureNotSupportedException](connection.setSavepoint())
+    intercept[SQLFeatureNotSupportedException](connection.setSavepoint("x"))
+    intercept[SQLFeatureNotSupportedException](connection.rollback(dummySavepoint))
+    intercept[SQLFeatureNotSupportedException](connection.releaseSavepoint(dummySavepoint))
   }
 
   test("getMetaData should return MongoDatabaseMetaData") {
@@ -120,22 +209,6 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("getHoldability should return 0") {
     assertEquals(connection.getHoldability, 0)
-  }
-
-  test("setSavepoint should return null") {
-    assertEquals(connection.setSavepoint(), null)
-  }
-
-  test("setSavepoint with name should return null") {
-    assertEquals(connection.setSavepoint("savepoint"), null)
-  }
-
-  test("rollback with savepoint should not throw an exception") {
-    connection.rollback(null.asInstanceOf[Savepoint])
-  }
-
-  test("releaseSavepoint should not throw an exception") {
-    connection.releaseSavepoint(null.asInstanceOf[Savepoint])
   }
 
   test("isValid should return true") {

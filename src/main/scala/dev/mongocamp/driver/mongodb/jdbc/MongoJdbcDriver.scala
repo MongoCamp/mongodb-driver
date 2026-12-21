@@ -34,7 +34,11 @@ class MongoJdbcDriver extends java.sql.Driver {
     val username      = Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser)).filter(_.trim.nonEmpty)
     val password      = Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword)).filter(_.trim.nonEmpty)
 
-    val connectionString = new ConnectionString(connectionUrl)
+    val strictTransactions = MongoJdbcDriver.parseTransactions(
+      MongoJdbcDriver.queryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.Transactions).filter(_.trim.nonEmpty).orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.Transactions)))
+    )
+
+    val connectionString = new ConnectionString(MongoJdbcDriver.removeQueryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.Transactions))
     val database = Option(connectionString.getDatabase).getOrElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.Database)).getOrElse("admin"))
     val authDb   = Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.AuthDatabase)).getOrElse("admin")
 
@@ -82,6 +86,7 @@ class MongoJdbcDriver extends java.sql.Driver {
     )
     val connection = new MongoJdbcConnection(provider)
     connection.sourceUrl = Some(connectionUrl)
+    connection.strictTransactions = strictTransactions
     connection
   }
 
@@ -102,6 +107,29 @@ class MongoJdbcDriver extends java.sql.Driver {
 }
 
 object MongoJdbcDriver {
+  /** `true` for `strict`, `false` for `lenient` or no value (case-insensitive), otherwise an `SQLException` naming the allowed values. */
+  private[jdbc] def parseTransactions(value: Option[String]): Boolean = {
+    value.map(_.trim).filter(_.nonEmpty) match {
+      case None => false
+      case Some(v) if v.equalsIgnoreCase(MongodbJdbcDriverPropertyInfoHelper.TransactionsLenient) => false
+      case Some(v) if v.equalsIgnoreCase(MongodbJdbcDriverPropertyInfoHelper.TransactionsStrict)  => true
+      case Some(v) =>
+        throw new java.sql.SQLException(
+          s"Invalid value '$v' for the connection property 'transactions', allowed values are '${MongodbJdbcDriverPropertyInfoHelper.TransactionsLenient}' and '${MongodbJdbcDriverPropertyInfoHelper.TransactionsStrict}'"
+        )
+    }
+  }
+
+  /** Removes the option from the URL query (driver-only options are unknown to the MongoDB connection string), other options keep their order. */
+  private[jdbc] def removeQueryOption(url: String, key: String): String = {
+    val idx = url.indexOf('?')
+    if (idx < 0) url
+    else {
+      val kept = url.substring(idx + 1).split('&').toList.filter(kv => kv.nonEmpty && !kv.split("=", 2)(0).equalsIgnoreCase(key))
+      if (kept.isEmpty) url.substring(0, idx) else url.substring(0, idx) + "?" + kept.mkString("&")
+    }
+  }
+
   private[jdbc] def queryOption(url: String, key: String): Option[String] = {
     val idx = url.indexOf('?')
     if (idx < 0) None
