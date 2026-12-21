@@ -26,7 +26,8 @@ class RelationCacheSuite extends munit.FunSuite {
   }
 
   test("deprecated DefaultRelationCache keeps its public cachedRelations map") {
-    val cache = new DefaultRelationCache()
+    // DefaultRelationCache is deprecated, the test pins its behaviour until removal
+    @annotation.nowarn("cat=deprecation") val cache = new DefaultRelationCache()
     cache.addCachedValue("k", "v")
     assert(cache.cachedRelations.contains("k"))
     assertEquals(cache.getCachedValue[String]("k"), "v")

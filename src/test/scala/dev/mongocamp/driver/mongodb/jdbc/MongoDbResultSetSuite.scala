@@ -169,7 +169,8 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     val resultSet = initializeResultSet()
     resultSet.next()
     assertEquals(resultSet.getBigDecimal("id"), new java.math.BigDecimal(1))
-    assertEquals(resultSet.getBigDecimal("id", 1), new java.math.BigDecimal(1).setScale(1))
+    // getBigDecimal(String, int) is deprecated in JDBC, the test covers the driver implementation
+    assertEquals(resultSet.getBigDecimal("id", 1), new java.math.BigDecimal(1).setScale(1)): @annotation.nowarn("cat=deprecation")
   }
 
   private val storedInstant = java.time.Instant.parse("2021-01-01T00:00:00Z")
@@ -583,8 +584,9 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
   test("getUnicodeStream is not supported and getBinaryStream follows getBytes") {
     val resultSet = initializeResultSet()
     resultSet.next()
-    intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream(1))
-    intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream("id"))
+    // getUnicodeStream is deprecated in JDBC, the test covers the driver implementation
+    intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream(1)): @annotation.nowarn("cat=deprecation")
+    intercept[SQLFeatureNotSupportedException](resultSet.getUnicodeStream("id")): @annotation.nowarn("cat=deprecation")
     // getBinaryStream follows getBytes: the text "test_name" is no byte list, a missing value is null
     intercept[SQLException](resultSet.getBytes("name"))
     intercept[SQLException](resultSet.getBinaryStream("name"))
