@@ -2215,6 +2215,206 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("JOIN USING with a qualified column is rejected") {
-    notSupported("select * from people p join t27_orders o using (p.id)")
+    val e = notSupported("select * from people p join t27_orders o using (p.id)")
+    assert(e.getMessage.contains("JOIN USING needs an unqualified column name"), e.getMessage)
+  }
+
+  test("chained JOIN USING compares the column names exactly: id and ID differ, id and \"id\" are the same") {
+    withUsingExtra {
+      val e = notSupported("select * from people p join t27_orders o using (id) join t27_extra e using (ID)")
+      assert(e.getMessage.contains("JOIN USING after another join is ambiguous without a schema"), e.getMessage)
+      val r = rows("select o.total as total from people p join t27_orders o using (id) join t27_extra e using (\"id\") where p.id = 1 order by o.total")
+      assertEquals(r.map(_.getInteger("total").toInt), List(10, 20))
+    }
+  }
+
+  // outer joins and null join keys: left rows a (k 1), b (k 2, no match), n (k null), m (k missing); right rows r1 (k 1), rn (k null), rm (k missing)
+  private def withKeyTables[T](body: => T): T = {
+    import org.mongodb.scala.bson.BsonNull
+    import org.mongodb.scala.bson.collection.immutable.Document
+    val left  = TestDatabase.provider.dao("t27b_left")
+    val right = TestDatabase.provider.dao("t27b_right")
+    left.drop().result()
+    right.drop().result()
+    left.insertOne(Document("name" -> "a", "k" -> 1)).result()
+    left.insertOne(Document("name" -> "b", "k" -> 2)).result()
+    left.insertOne(Document("name" -> "n", "k" -> BsonNull())).result()
+    left.insertOne(Document("name" -> "m")).result()
+    right.insertOne(Document("v" -> "r1", "k" -> 1)).result()
+    right.insertOne(Document("v" -> "rn", "k" -> BsonNull())).result()
+    right.insertOne(Document("v" -> "rm")).result()
+    try body
+    finally {
+      left.drop().result()
+      right.drop().result()
+    }
+  }
+
+  private def keyRows(sql: String): List[(String, Option[String])] =
+    rows(sql).map(d => (d.get("name").get.asString.getValue, d.get("v").filterNot(_.isNull).map(_.asString.getValue)))
+
+  private val keyOn = "select l.name as name, r.v as v from t27b_left l %s join t27b_right r %s %s order by name"
+
+  test("an inner join drops base rows with a null or missing key and matches no null or missing key of the joined collection") {
+    withKeyTables {
+      assertEquals(keyRows(keyOn.format("", "on l.k = r.k", "")), List(("a", Some("r1"))))
+      assertEquals(keyRows(keyOn.format("inner", "using (k)", "")), List(("a", Some("r1"))))
+    }
+  }
+
+  test("LEFT JOIN ON keeps the unmatched base rows with NULL joined columns, also those with a null or missing key") {
+    withKeyTables {
+      val expected = List(("a", Some("r1")), ("b", None), ("m", None), ("n", None))
+      assertEquals(keyRows(keyOn.format("left", "on l.k = r.k", "")), expected)
+      assertEquals(keyRows(keyOn.format("left outer", "on l.k = r.k", "")), expected)
+    }
+  }
+
+  test("LEFT JOIN USING keeps the unmatched base rows with NULL joined columns") {
+    withKeyTables {
+      assertEquals(keyRows(keyOn.format("left", "using (k)", "")), List(("a", Some("r1")), ("b", None), ("m", None), ("n", None)))
+    }
+  }
+
+  test("a WHERE on the joined column of a LEFT JOIN filters after the join: = drops unmatched rows, IS NULL keeps only them") {
+    withKeyTables {
+      assertEquals(keyRows("select l.name as name, r.v as v from t27b_left l left join t27b_right r on l.k = r.k where r.v = 'r1' order by name"), List(("a", Some("r1"))))
+      assertEquals(
+        keyRows("select l.name as name, r.v as v from t27b_left l left join t27b_right r on l.k = r.k where r.v is null order by name"),
+        List(("b", None), ("m", None), ("n", None))
+      )
+    }
+  }
+
+  test("RIGHT JOIN and FULL JOIN are rejected at construction") {
+    List("right", "right outer", "full", "full outer").foreach {
+      kind =>
+        val e = notSupported(s"select * from t27b_left l $kind join t27b_right r on l.k = r.k")
+        assert(e.getMessage.contains(s"${kind.split(" ").head.toUpperCase} JOIN is not supported"), e.getMessage)
+    }
+    notSupported("select * from t27b_left l right join t27b_right r using (k)")
+  }
+
+  test("a comma join never matches a null or missing key") {
+    withKeyTables {
+      assertEquals(keyRows("select l.name as name, r.v as v from t27b_left l, t27b_right r where l.k = r.k order by name"), List(("a", Some("r1"))))
+    }
+  }
+
+  test("join kinds outside the allow-list are rejected with their name") {
+    withKeyTables {
+      List(
+        "select * from t27b_left l right join t27b_right r using (k)"       -> "RIGHT JOIN is not supported",
+        "select * from t27b_left l full outer join t27b_right r on l.k = r.k" -> "FULL JOIN is not supported",
+        "select * from t27b_left l left semi join t27b_right r on l.k = r.k"  -> "LEFT SEMI JOIN is not supported",
+        "select * from t27b_left l cross apply t27b_right r"                 -> "CROSS APPLY is not supported",
+        "select * from t27b_left l outer apply t27b_right r"                 -> "OUTER APPLY is not supported"
+      ).foreach {
+        case (sql, message) => assert(notSupported(sql).getMessage.contains(message), sql)
+      }
+    }
+  }
+
+  test("a LEFT JOIN without ON or USING is rejected") {
+    val e = notSupported("select * from t27b_left l left join t27b_right r")
+    assert(e.getMessage.contains("LEFT JOIN needs ON or USING"), e.getMessage)
+  }
+
+  test("STRAIGHT_JOIN with ON runs as an inner join") {
+    withKeyTables {
+      assertEquals(keyRows("select l.name as name, r.v as v from t27b_left l straight_join t27b_right r on l.k = r.k order by name"), List(("a", Some("r1"))))
+    }
+  }
+
+  test("COUNT(*) counts the unmatched rows of a LEFT JOIN, COUNT(column) does not") {
+    withKeyTables {
+      val all     = rows("select count(*) as c from t27b_left l left join t27b_right r on l.k = r.k").head
+      val matched = rows("select count(r.v) as c from t27b_left l left join t27b_right r on l.k = r.k").head
+      assertEquals(all.get("c").get.asNumber().longValue(), 4L)
+      assertEquals(matched.get("c").get.asNumber().longValue(), 1L)
+    }
+  }
+
+  test("an inner join after a LEFT JOIN drops the unmatched rows, a LEFT JOIN after it keeps them") {
+    withKeyTables {
+      val inner = "select l.name as name, r2.v as v from t27b_left l left join t27b_right r on l.k = r.k join t27b_right r2 on r.k = r2.k order by name"
+      assertEquals(keyRows(inner), List(("a", Some("r1"))))
+      val outer = "select l.name as name, r2.v as v from t27b_left l left join t27b_right r on l.k = r.k left join t27b_right r2 on r.k = r2.k order by name"
+      assertEquals(keyRows(outer), List(("a", Some("r1")), ("b", None), ("m", None), ("n", None)))
+    }
+  }
+
+  test("an unqualified USING column of an unmatched LEFT JOIN row reads the base value") {
+    withKeyTables {
+      val byName = rows("select name, k from t27b_left l left join t27b_right r using (k) order by name").map(d => d.get("name").get.asString.getValue -> d.get("k")).toMap
+      assertEquals(byName("b").map(_.asNumber().intValue()), Some(2))
+    }
+  }
+
+  test("a WHERE on base columns only keeps the unmatched rows of a LEFT JOIN") {
+    withKeyTables {
+      assertEquals(
+        keyRows("select l.name as name, r.v as v from t27b_left l left join t27b_right r on l.k = r.k where l.name <> 'a' order by name"),
+        List(("b", None), ("m", None), ("n", None))
+      )
+    }
+  }
+
+  test("a LEFT JOIN on a nested key path keeps the row whose nested key is missing") {
+    import org.mongodb.scala.bson.collection.immutable.Document
+    val left  = TestDatabase.provider.dao("t27b_nleft")
+    val right = TestDatabase.provider.dao("t27b_nright")
+    left.drop().result()
+    right.drop().result()
+    left.insertOne(Document("name" -> "x", "n" -> Document("k" -> 1))).result()
+    left.insertOne(Document("name" -> "y")).result()
+    right.insertOne(Document("v" -> "r1", "n" -> Document("k" -> 1))).result()
+    right.insertOne(Document("v" -> "rm")).result()
+    try {
+      assertEquals(
+        keyRows("select l.name as name, r.v as v from t27b_nleft l left join t27b_nright r on l.n.k = r.n.k order by name"),
+        List(("x", Some("r1")), ("y", None))
+      )
+    }
+    finally {
+      left.drop().result()
+      right.drop().result()
+    }
+  }
+
+  test("more join kinds are rejected with a message that names them") {
+    withKeyTables {
+      List(
+        "select * from t27b_left l outer join t27b_right r on l.k = r.k"          -> "OUTER JOIN is not supported",
+        "select * from t27b_left l, outer t27b_right r"                           -> "OUTER JOIN is not supported",
+        "select * from t27b_left l asof join t27b_right r on l.k = r.k"           -> "ASOF JOIN is not supported",
+        "select * from t27b_left l any join t27b_right r on l.k = r.k"            -> "ANY JOIN is not supported",
+        "select * from t27b_left l array join t27b_right r on l.k = r.k"          -> "ARRAY JOIN is not supported",
+        "select * from t27b_left l left straight_join t27b_right r on l.k = r.k"  -> "LEFT STRAIGHT_JOIN is not supported"
+      ).foreach {
+        case (sql, message) => assert(notSupported(sql).getMessage.contains(message), sql)
+      }
+    }
+  }
+
+  test("comma, plain, INNER and CROSS joins without ON stay allowed") {
+    withKeyTables {
+      List(
+        "select * from t27b_left l, t27b_right r where l.k = r.k",
+        "select * from t27b_left l join t27b_right r where l.k = r.k",
+        "select * from t27b_left l inner join t27b_right r where l.k = r.k",
+        "select * from t27b_left l cross join t27b_right r"
+      ).foreach(sql => MongoSqlQueryHolder(sql))
+    }
+  }
+
+  test("a local key that is an empty array matches nothing in an inner join and keeps the row in a LEFT JOIN") {
+    import org.mongodb.scala.bson.collection.immutable.Document
+    withKeyTables {
+      val left = TestDatabase.provider.dao("t27b_left")
+      left.insertOne(Document("name" -> "e", "k" -> List.empty[Int])).result()
+      assertEquals(keyRows(keyOn.format("", "on l.k = r.k", "")), List(("a", Some("r1"))))
+      assertEquals(keyRows(keyOn.format("left", "on l.k = r.k", "")), List(("a", Some("r1")), ("b", None), ("e", None), ("m", None), ("n", None)))
+    }
   }
 }

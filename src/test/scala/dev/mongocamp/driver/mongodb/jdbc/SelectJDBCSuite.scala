@@ -1019,8 +1019,27 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     try {
       val rs = connection.createStatement().executeQuery("select o.total from people p join t27_jdbc_orders o using (id) where p.id = 1")
       assertEquals(countRows(rs), 1)
-      intercept[java.sql.SQLException](connection.createStatement().executeQuery("select * from people p natural join t27_jdbc_orders o"))
-      intercept[java.sql.SQLException](connection.createStatement().executeQuery("select * from people p join t27_jdbc_orders o using (id, name)"))
+      List("select * from people p natural join t27_jdbc_orders o", "select * from people p join t27_jdbc_orders o using (id, name)").foreach {
+        sql =>
+          val e = intercept[java.sql.SQLFeatureNotSupportedException](connection.createStatement().executeQuery(sql))
+          assert(e.getCause.isInstanceOf[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException], String.valueOf(e.getCause))
+      }
+    }
+    finally dao.drop().result()
+  }
+
+  test("LEFT JOIN keeps the base row without a match through executeQuery") {
+    val dao = TestDatabase.provider.dao("t27b_jdbc_orders")
+    dao.drop().result()
+    dao.insertOne(Document("id" -> 1, "total" -> 10)).result()
+    try {
+      val rs = connection.createStatement().executeQuery("select p.id, o.total from people p left join t27b_jdbc_orders o on p.id = o.id where p.id in (1, 2) order by p.id")
+      assert(rs.next())
+      assertEquals(rs.getInt("total"), 10)
+      assert(rs.next())
+      rs.getInt("total")
+      assert(rs.wasNull())
+      assert(!rs.next())
     }
     finally dao.drop().result()
   }
