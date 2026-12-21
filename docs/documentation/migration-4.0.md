@@ -136,6 +136,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 * **Breaking:** `JsonSchema.definitions` is renamed to `$defs` (JSON key `$defs`, accessor `` `$defs` ``). References point to `#/$defs/<name>` instead of `#/definitions/<name>`, including the root `$ref`. `definitions` stays as a deprecated accessor, but the JSON contains only `$defs`; consumers that read `definitions` or resolve `#/definitions/` references must switch.
 * **Breaking:** the `objectId` pattern is `^[a-fA-F0-9]{24}$` (3.3.7: `^([a-fA-F0-9]{2})+$`).
 * **Breaking:** `SchemaAnalysis.count` (and so `percentageOfAnalysed`) is estimated with `estimatedDocumentCount`, not counted exactly. It is fast but can be off on sharded clusters or after an unclean shutdown.
+* `percentageOfAnalysed` is clamped to `0.0` to `1.0` (the count is estimated) and is not `0` when documents were analysed.
+* `items` of an array describe all element types: one type gives its schema, mixed types give `oneOf` over all of them (3.3.7 used the first type only). A field that is an object in one document and an array of objects in another gets a separate `<Name>Item` definition for the elements.
 * `detectSchema` no longer fails on empty arrays or with `deepth = 0`: an array without analysed elements has no `items`. Arrays of objects inside `oneOf` get an `items` `$ref` to the object definition, and the `"Error"` type is gone (an unknown element type yields an array without `items`).
 
 ### JSON and BSON conversion

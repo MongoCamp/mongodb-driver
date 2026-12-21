@@ -3,11 +3,19 @@ package dev.mongocamp.driver.mongodb.jdbc
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
 import dev.mongocamp.driver.mongodb.test.TestDatabase
+import com.mongodb.event.CommandFailedEvent
+import com.mongodb.event.CommandListener
+import com.mongodb.event.CommandStartedEvent
+import com.mongodb.event.CommandSucceededEvent
+import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import java.sql.ResultSet
+import java.util.concurrent.ConcurrentLinkedQueue
+import org.bson.BsonDocument
 import org.bson.conversions.Bson
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.Document
 import scala.collection.mutable.ArrayBuffer
+import scala.jdk.CollectionConverters._
 
 class MongoDatabaseMetaDataColumnsSuite extends BaseJdbcSuite {
 
@@ -42,10 +50,28 @@ class MongoDatabaseMetaDataColumnsSuite extends BaseJdbcSuite {
   }
 
   test("getColumns with sample size 100 returns the common columns and runs no count query") {
-    val before = SchemaExplorer.countQueries.get()
-    val cols   = columns(metaData(Some(100)), table).map(_._1)
-    assert(Set("_id", "i", "name").subsetOf(cols.toSet))
-    assertEquals(SchemaExplorer.countQueries.get() - before, 0L)
+    val commands = new ConcurrentLinkedQueue[(String, BsonDocument)]()
+    val listener = new CommandListener {
+      override def commandStarted(event: CommandStartedEvent): Unit     = commands.add(event.getCommandName -> event.getCommand.clone())
+      override def commandSucceeded(event: CommandSucceededEvent): Unit = {}
+      override def commandFailed(event: CommandFailedEvent): Unit       = {}
+    }
+    val listenedConnection = new MongoJdbcConnection(DatabaseProvider(TestDatabase.provider.config.copy(commandListener = List(listener))))
+    try {
+      val md = new MongoDatabaseMetaData(listenedConnection) {
+        override private[jdbc] def schemaSampleSize: Option[Int] = Some(100)
+      }
+      commands.clear()
+      val cols = columns(md, table).map(_._1)
+      assert(Set("_id", "i", "name").subsetOf(cols.toSet))
+      assert(!commands.asScala.exists(_._1 == "count"), commands.asScala.map(_._1).toString)
+      assert(
+        !commands.asScala.exists(
+          c => c._1 == "aggregate" && c._2.getArray("pipeline").asScala.exists(_.asDocument().containsKey("$count"))
+        )
+      )
+    }
+    finally listenedConnection.close()
   }
 
   test("the pipeline of getColumns starts with a $sample stage of the configured size") {
