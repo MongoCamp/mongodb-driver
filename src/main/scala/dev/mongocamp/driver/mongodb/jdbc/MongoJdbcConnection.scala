@@ -414,8 +414,10 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
       catch {
         case NonFatal(e) =>
           // a later close() is a no-op, so the client is released here
-          databaseProvider.closeForever()
-          throw new SQLException("the executor did not accept the abort, the connection was closed by the calling thread", e)
+          val error = new SQLException(s"the executor failed: ${e.getMessage}, the connection was closed by the calling thread", e)
+          try databaseProvider.closeForever()
+          catch { case NonFatal(closeError) => error.addSuppressed(closeError) }
+          throw error
       }
     }
   }
