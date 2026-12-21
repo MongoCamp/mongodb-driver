@@ -120,12 +120,13 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     assertEquals(metaData.getColumnClassName(3), classOf[java.lang.String].getName)
   }
 
-  test("unwrap should return null") {
-    assertEquals(metaData.unwrap(classOf[Object]), null)
+  test("unwrap should return the meta data") {
+    assert(metaData.unwrap(classOf[java.sql.ResultSetMetaData]) eq metaData)
   }
 
-  test("isWrapperFor should return false") {
-    assert(!metaData.isWrapperFor(classOf[Object]))
+  test("isWrapperFor should be true for the meta data interface and false for others") {
+    assert(metaData.isWrapperFor(classOf[java.sql.ResultSetMetaData]))
+    assert(!metaData.isWrapperFor(classOf[String]))
   }
 
   test("getColumnIndex should return the correct index") {

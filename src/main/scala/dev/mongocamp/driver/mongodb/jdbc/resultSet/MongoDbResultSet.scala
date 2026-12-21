@@ -1284,9 +1284,11 @@ class MongoDbResultSet private[jdbc] (
 
   override def updateArray(columnLabel: String, x: sql.Array): Unit = sqlFeatureNotSupported()
 
-  override def unwrap[T](iface: Class[T]): T = null.asInstanceOf[T]
+  override def unwrap[T](iface: Class[T]): T = {
+    if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new java.sql.SQLException("not a wrapper for " + iface)
+  }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = false
+  override def isWrapperFor(iface: Class[_]): Boolean = iface != null && iface.isInstance(this)
 
   // the read-only and the column check come before the stream is read, a rejected update leaves the stream of the caller untouched;
   // a null stream sets NULL, a missing length reads everything, a negative or too large length is an error

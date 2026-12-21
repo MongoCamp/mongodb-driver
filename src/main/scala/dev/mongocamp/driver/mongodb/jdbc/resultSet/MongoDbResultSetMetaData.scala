@@ -199,9 +199,11 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
     }
   }
 
-  override def unwrap[T](iface: Class[T]): T = null.asInstanceOf[T]
+  override def unwrap[T](iface: Class[T]): T = {
+    if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new java.sql.SQLException("not a wrapper for " + iface)
+  }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = false
+  override def isWrapperFor(iface: Class[_]): Boolean = iface != null && iface.isInstance(this)
 
   private lazy val labelIndex: Map[String, Int] = columns.zipWithIndex.map { case (label, position) => label -> (position + 1) }.toMap
 
