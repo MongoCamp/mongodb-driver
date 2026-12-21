@@ -157,7 +157,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       _lastResultSet = null
       _lastUpdateCount = -1
       _lastIsQuery = false
+      _warning = null
       val queryHolder = parsed
+      val downgraded = explicitUpdatable && queryHolder.isSelect && !queryHolder.updatableSource
       // reads (SELECT, SHOW TABLES/DATABASES, EXECUTE/CALL) run on a read-only connection, everything else is rejected
       if (!queryHolder.returnsRows) connection.checkWritable()
       _lastIsQuery = queryHolder.returnsRows
@@ -200,7 +202,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         val collectionName = Option(queryHolder.getCollection).map(
           c => connection.getDatabaseProvider.dao(c)
         )
-        val resultSet = new MongoDbResultSet(collectionName.orNull, source, getQueryTimeout, queryHolder.getSelectColumns, queryHolder.updatableSource)
+        val resultSet = new MongoDbResultSet(collectionName.orNull, source, getQueryTimeout, queryHolder.getSelectColumns, queryHolder.updatableSource && !explicitReadOnly)
         if (source.isInstanceOf[ObservableRowSource]) {
           resultSet.streamFetchSize = _fetchSize
           connection.registerStream(resultSet)
@@ -209,9 +211,20 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         resultSet.connectionClosed = () => connection.isClosed
         resultSet.updateSourcePath = label => queryHolder.updateSourcePath(label)
         resultSet.producingStatement = this
+        resultSet.readOnlyRequested = explicitReadOnly
+        // refreshRow: the query of this result set for the row with the _id, like the original query (timeout included)
+        // the timeouts are those of the execution (as for insertRow/updateRow/deleteRow), a later setQueryTimeout does not change them
+        val refreshServerTimeout = serverTimeout
+        val refreshClientWait    = clientWait
+        resultSet.refetchRow = id =>
+          runQuery(queryHolder, 0, refreshServerTimeout, RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), rowId = Some(id))).results(refreshClientWait).headOption
         resultSet.checkWritable = () => connection.checkWritable()
         resultSet.serverTimeout = _queryTimeoutSet
         _lastResultSet = resultSet
+        // a warning only for a query that succeeded
+        if (downgraded) {
+          _warning = new SQLWarning("CONCUR_UPDATABLE was requested, but the result set is read-only: only a plain SELECT of one collection is updatable", "01000")
+        }
         resultSet
       }
       catch {
@@ -831,11 +844,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def getWarnings: SQLWarning = {
     checkClosed()
-    null
+    _warning
   }
 
   override def clearWarnings(): Unit = {
     checkClosed()
+    _warning = null
   }
 
   override def setCursorName(name: String): Unit = {
@@ -885,6 +899,11 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   // the concurrency requested by createStatement/prepareStatement; whether a result set is updatable is decided by the query shape (MongoDbResultSet.getConcurrency)
   @volatile private[jdbc] var requestedConcurrency: Int = ResultSet.CONCUR_READ_ONLY
+  // CONCUR_READ_ONLY was requested explicitly: the result sets are read-only; the default statement keeps updatable result sets (query shape)
+  @volatile private[jdbc] var explicitReadOnly: Boolean = false
+  // CONCUR_UPDATABLE was requested explicitly: a query that cannot be updated (JOIN, GROUP BY, ...) gets a SQLWarning
+  @volatile private[jdbc] var explicitUpdatable: Boolean = false
+  @volatile private var _warning: SQLWarning             = null
 
   override def getResultSetConcurrency: Int = {
     checkClosed()
@@ -927,6 +946,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     */
   override def executeBatch(): Array[Int] = {
     checkClosed()
+    _warning = null
     // like every query of the statement, a batch ends an open streaming result set
     closeStreamingResultSet()
     val entries = _batch.toList.zip(_batchParameters.toList)
