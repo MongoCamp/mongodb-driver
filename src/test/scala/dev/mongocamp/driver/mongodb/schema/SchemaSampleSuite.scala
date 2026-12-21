@@ -3,6 +3,7 @@ package dev.mongocamp.driver.mongodb.schema
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import org.mongodb.scala.documentToUntypedDocument
+import org.bson.BsonArray
 import org.mongodb.scala.Document
 
 class SchemaSampleSuite extends munit.FunSuite {
@@ -61,7 +62,7 @@ class SchemaSampleSuite extends munit.FunSuite {
     finally dao.drop().result()
   }
 
-  test("analyzeFields samples without a count query, analyzeSchema runs one") {
+  test("analyzeFields samples without a count query, analyzeSchema runs none (estimated count)") {
     val dao = newDao("fields5000")
     try {
       fill(dao, 5000)
@@ -69,8 +70,8 @@ class SchemaSampleSuite extends munit.FunSuite {
 
       val beforeSchema = SchemaExplorer.countQueries.get()
       val analysis     = explorer.analyzeSchema(dao, sample = Some(100))
-      assertEquals(SchemaExplorer.countQueries.get() - beforeSchema, 1L, "characterization: analyzeSchema runs one count query")
-      assertEquals(analysis.count, 5000L, "characterization: count stays exact")
+      assertEquals(SchemaExplorer.countQueries.get() - beforeSchema, 0L, "analyzeSchema uses the estimated document count, no count query")
+      assertEquals(analysis.count, 5000L, "the estimated count of an untouched collection is 5000")
 
       val beforeFields = SchemaExplorer.countQueries.get()
       val (sampled, fields) = explorer.analyzeFields(dao, sample = Some(100))
@@ -88,5 +89,69 @@ class SchemaSampleSuite extends munit.FunSuite {
     assert(head.containsKey("$sample"))
     assertEquals(head.getDocument("$sample").getInt32("size").getValue, 100)
     assert(!new SchemaExplorer().fieldsPipeline(10, None).head.toBsonDocument(classOf[org.bson.BsonDocument], registry).containsKey("$sample"))
+  }
+
+  private def detect(dao: MongoDAO[Document], deepth: Int = 10): String = new SchemaExplorer().detectSchema(dao, deepth).toJson
+
+  test("empty array field: detectSchema returns without exception and has no items") {
+    val dao = newDao("emptyarray")
+    try {
+      dao.drop().result()
+      dao.insertMany((1 to 3).map(i => Document("i" -> i, "tags" -> new BsonArray()))).result()
+      val json = detect(dao)
+      assert(json.contains("\"tags\""), json)
+      assert(!json.contains("\"Error\""), json)
+    }
+    finally dao.drop().result()
+  }
+
+  test("depth 0 with array: detectSchema returns without exception") {
+    val dao = newDao("depth0")
+    try {
+      dao.drop().result()
+      dao.insertMany((1 to 3).map(i => Document("i" -> i, "tags" -> Seq("a", "b")))).result()
+      val json = detect(dao, deepth = 0)
+      assert(json.nonEmpty)
+      assert(!json.contains("\"Error\""), json)
+    }
+    finally dao.drop().result()
+  }
+
+  test("array of objects in oneOf has $ref and no type Error anywhere") {
+    val dao = newDao("oneofarray")
+    try {
+      dao.drop().result()
+      dao.insertMany(Seq(Document("x" -> "text"), Document("x" -> Seq(Document("a" -> 1), Document("a" -> 2))))).result()
+      val json = detect(dao)
+      assert(json.contains("oneOf"), json)
+      assert("\"items\":\\{\"\\$ref\":\"#/\\$defs/[^\"]+\"\\}".r.findFirstIn(json).isDefined, json)
+      assert(!json.contains("\"Error\""), json)
+    }
+    finally dao.drop().result()
+  }
+
+  test("JSON uses $defs instead of definitions, the root $ref points to #/$defs/") {
+    val dao = newDao("defs")
+    try {
+      dao.drop().result()
+      dao.insertMany(Seq(Document("a" -> Document("b" -> 1)), Document("a" -> Document("b" -> 2)))).result()
+      val json = detect(dao)
+      assert(json.contains("\"$defs\":"), json)
+      assert(!json.contains("definitions"), json)
+      assert(json.contains("\"$ref\":\"#/$defs/"), json)
+      assert(!json.contains("#/definitions/"), json)
+    }
+    finally dao.drop().result()
+  }
+
+  test("ObjectId pattern is exactly 24 hex characters") {
+    val dao = newDao("objectid")
+    try {
+      fill(dao, 3)
+      val json = detect(dao)
+      assert(json.contains("^[a-fA-F0-9]{24}$"), json)
+      assert(!json.contains("^([a-fA-F0-9]{2})+$"), json)
+    }
+    finally dao.drop().result()
   }
 }

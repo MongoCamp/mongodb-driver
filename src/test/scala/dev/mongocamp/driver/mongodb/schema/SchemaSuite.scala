@@ -55,8 +55,8 @@ class SchemaSuite extends BasePersonSuite {
     assert(schemaJson.contains("\"title\":\"Friends\""))
     assert(schemaJson.contains("\"People\":"))
     assert(schemaJson.contains("\"title\":\"People\""))
-    val idPattern1 = schemaJson.contains("\"_id\":{\"pattern\":\"^([a-fA-F0-9]{2})+$\",\"type\":\"string\"}")
-    val idPattern2 = schemaJson.contains("\"_id\":{\"type\":\"string\",\"pattern\":\"^([a-fA-F0-9]{2})+$\"}")
+    val idPattern1 = schemaJson.contains("\"_id\":{\"pattern\":\"^[a-fA-F0-9]{24}$\",\"type\":\"string\"}")
+    val idPattern2 = schemaJson.contains("\"_id\":{\"type\":\"string\",\"pattern\":\"^[a-fA-F0-9]{24}$\"}")
     assert(idPattern1 || idPattern2)
     assert(schemaJson.contains("\"isActive\":{\"type\":\"boolean\"}"))
   }

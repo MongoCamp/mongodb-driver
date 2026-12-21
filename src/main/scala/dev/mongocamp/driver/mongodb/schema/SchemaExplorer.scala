@@ -214,35 +214,36 @@ class SchemaExplorer {
             value => fieldMap.put("format", value)
           )
           val mapping: Map[String, Any] = if (t.fieldType.equalsIgnoreCase("array")) {
-            val items = {
-              val subField = field.subFields.head
-              if (subField.fieldTypes.size == 1) {
-                if (subField.fieldTypes.head.fieldType.equalsIgnoreCase("object")) {
-                  fieldsToJsonSchemaDefinition(map, fieldObjectName, subField.subFields.toList)
-                  Map("$ref" -> s"#/definitions/$fieldObjectName")
+            val items: Option[Map[String, Any]] = field.subFields.headOption.map(
+              subField => {
+                if (subField.fieldTypes.size == 1) {
+                  if (subField.fieldTypes.head.fieldType.equalsIgnoreCase("object")) {
+                    fieldsToJsonSchemaDefinition(map, fieldObjectName, subField.subFields.toList)
+                    Map("$ref" -> s"#/$$defs/$fieldObjectName")
+                  }
+                  else {
+                    val convertedFieldType = convertFieldType(subField.fieldTypes.head.fieldType)
+                    val mutableMap         = mutable.Map[String, Any]()
+                    mutableMap.put("type", convertedFieldType.name)
+                    convertedFieldType.pattern.foreach(
+                      value => mutableMap.put("pattern", value)
+                    )
+                    convertedFieldType.format.foreach(
+                      value => mutableMap.put("format", value)
+                    )
+                    mutableMap.toMap
+                  }
                 }
                 else {
-                  val convertedFieldType = convertFieldType(subField.fieldTypes.head.fieldType)
-                  val mutableMap         = mutable.Map[String, Any]()
-                  mutableMap.put("type", convertedFieldType.name)
-                  convertedFieldType.pattern.foreach(
-                    value => mutableMap.put("pattern", value)
-                  )
-                  convertedFieldType.format.foreach(
-                    value => mutableMap.put("format", value)
-                  )
-                  mutableMap.toMap
+                  Map("oneOf" -> getOneOfMapping(field, fieldObjectName, map))
                 }
               }
-              else {
-                Map("oneOf" -> getOneOfMapping(field, fieldObjectName, map))
-              }
-            }
-            Map("type" -> "array", "items" -> items)
+            )
+            items.map(i => Map[String, Any]("type" -> "array", "items" -> i)).getOrElse(Map[String, Any]("type" -> "array"))
           }
           else if (t.fieldType.equalsIgnoreCase("object")) {
             fieldsToJsonSchemaDefinition(map, fieldObjectName, field.subFields.toList)
-            Map("$ref" -> s"#/definitions/$fieldObjectName")
+            Map("$ref" -> s"#/$$defs/$fieldObjectName")
           }
           else {
             val convertedFieldType = convertFieldType(t.fieldType)
@@ -276,7 +277,7 @@ class SchemaExplorer {
     val numberTypes     = List("double", "float")
     val fullNumberTypes = List("int", "long")
     if (fieldType.equalsIgnoreCase("objectId")) {
-      JsonSchemaFieldType("string", Some("^([a-fA-F0-9]{2})+$"))
+      JsonSchemaFieldType("string", Some("^[a-fA-F0-9]{24}$"))
     }
     else if (fieldType.equalsIgnoreCase("bool")) {
       JsonSchemaFieldType("boolean")
@@ -300,27 +301,32 @@ class SchemaExplorer {
       .map(
         t => {
           if (t.fieldType.equalsIgnoreCase("array")) {
-            if (t.fieldType.equalsIgnoreCase("object")) {
-              fieldsToJsonSchemaDefinition(map, fieldObjectName, field.subFields.toList)
-              Map("type" -> "array", "items" -> Map("$ref" -> s"#/definitions/$fieldObjectName"))
-            }
-            else {
-              val arrayItemType      = field.subFields.find(_.name.equalsIgnoreCase(ArrayElementText)).map(_.fieldTypes.head.fieldType).getOrElse("Error")
-              val convertedFieldType = convertFieldType(arrayItemType)
-              val mutableMap         = mutable.Map[String, Any]()
-              mutableMap.put("type", convertedFieldType.name)
-              convertedFieldType.pattern.foreach(
-                value => mutableMap.put("pattern", value)
-              )
-              convertedFieldType.format.foreach(
-                value => mutableMap.put("format", value)
-              )
-              mutableMap.toMap
-            }
+            val elementField = field.subFields.find(_.name.equalsIgnoreCase(ArrayElementText))
+            val elementType  = elementField.flatMap(_.fieldTypes.headOption).map(_.fieldType)
+            val items: Option[Map[String, Any]] = elementType.map(
+              elementTypeName =>
+                if (elementTypeName.equalsIgnoreCase("object")) {
+                  fieldsToJsonSchemaDefinition(map, fieldObjectName, elementField.map(_.subFields.toList).getOrElse(List()))
+                  Map[String, Any]("$ref" -> s"#/$$defs/$fieldObjectName")
+                }
+                else {
+                  val convertedFieldType = convertFieldType(elementTypeName)
+                  val mutableMap         = mutable.Map[String, Any]()
+                  mutableMap.put("type", convertedFieldType.name)
+                  convertedFieldType.pattern.foreach(
+                    value => mutableMap.put("pattern", value)
+                  )
+                  convertedFieldType.format.foreach(
+                    value => mutableMap.put("format", value)
+                  )
+                  mutableMap.toMap
+                }
+            )
+            items.map(i => Map[String, Any]("type" -> "array", "items" -> i)).getOrElse(Map[String, Any]("type" -> "array"))
           }
           else if (t.fieldType.equalsIgnoreCase("object")) {
             fieldsToJsonSchemaDefinition(map, fieldObjectName, field.subFields.toList)
-            Map("$ref" -> s"#/definitions/$fieldObjectName")
+            Map("$ref" -> s"#/$$defs/$fieldObjectName")
           }
           else {
             val convertedFieldType = convertFieldType(t.fieldType)
@@ -447,8 +453,7 @@ class SchemaExplorer {
 
   def analyzeSchema(dao: MongoDAO[Document], deepth: Int = 10, sample: Option[Int] = None): SchemaAnalysis = {
     val (sampledDataCount, fields) = analyzeFields(dao, deepth, sample)
-    SchemaExplorer.countQueries.incrementAndGet()
-    val countResponse = dao.count().result()
+    val countResponse = dao.collection.estimatedDocumentCount().result()
     val fieldPercentage: Double = if (countResponse != 0) sampledDataCount.toDouble / countResponse.toDouble else 0
     SchemaAnalysis(countResponse, sampledDataCount, fieldPercentage, fields)
   }
@@ -465,7 +470,7 @@ class SchemaExplorer {
 
 object SchemaExplorer {
 
-  /** Number of `count` queries run by schema analyses (test seam, global: assert deltas). */
+  /** Number of exact `count` queries run by schema analyses (none, the count is estimated) (test seam, global: assert deltas). */
   private[mongodb] val countQueries: AtomicLong = new AtomicLong(0)
 
   /** Called with every field analysis pipeline before it is sent (test seam). */

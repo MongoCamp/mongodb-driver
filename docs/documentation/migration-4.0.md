@@ -133,6 +133,10 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * **Breaking:** `SchemaAnalysis.percentageOfAnalysed` is the real fraction of analysed documents (`sample / count`). 3.3.7 used an integer division, so it was `0` for every sampled analysis and `1` only for a full one. Code that tested for `0` to detect a sample must use `sample < count`.
 * **Breaking:** a reused `SchemaExplorer` no longer accumulates the fields of earlier analyses, and earlier results no longer change when the instance analyses another collection (3.3.7 shared one field buffer between all `analyzeSchema` and `detectSchema` results of an instance).
+* **Breaking:** `JsonSchema.definitions` is renamed to `$defs` (JSON key `$defs`, accessor `` `$defs` ``). References point to `#/$defs/<name>` instead of `#/definitions/<name>`, including the root `$ref`. `definitions` stays as a deprecated accessor, but the JSON contains only `$defs`; consumers that read `definitions` or resolve `#/definitions/` references must switch.
+* **Breaking:** the `objectId` pattern is `^[a-fA-F0-9]{24}$` (3.3.7: `^([a-fA-F0-9]{2})+$`).
+* **Breaking:** `SchemaAnalysis.count` (and so `percentageOfAnalysed`) is estimated with `estimatedDocumentCount`, not counted exactly. It is fast but can be off on sharded clusters or after an unclean shutdown.
+* `detectSchema` no longer fails on empty arrays or with `deepth = 0`: an array without analysed elements has no `items`. Arrays of objects inside `oneOf` get an `items` `$ref` to the object definition, and the `"Error"` type is gone (an unknown element type yields an array without `items`).
 
 ### JSON and BSON conversion
 
@@ -224,7 +228,7 @@ The performance work of 4.0.0 is described in the sections of the affected area.
 | `perf(sql)` | parsed statements are cached and the SQL is parsed without a byte stream | `dev.mongocamp.mongodb.sql.parseCacheSize`, [Connection and statements](#connection-and-statements) |
 | `feat(jdbc)!` | `addBatch` and `executeBatch` send inserts as one `insertMany`; `setFetchSize(n)` streams a result set | [Connection and statements](#connection-and-statements) |
 | `fix(jdbc)!` | exact `getLong` and `getBigDecimal` for `Int64` and `Decimal128`, `SELECT *` in document order, JDBC order and types of the `DatabaseMetaData` result sets | [ResultSet](#resultset), [DatabaseMetaData](#databasemetadata) |
-| `fix(schema)!` | one field buffer per schema analysis, `percentageOfAnalysed` without integer division | [Schema analysis](#schema-analysis) |
+| `fix(schema)!` | one field buffer per schema analysis, `percentageOfAnalysed` without integer division, `$defs` instead of `definitions`, estimated count | [Schema analysis](#schema-analysis) |
 | `fix(bson)!` | lazy vals, compiler-generated fields, synthetic fields, `$outer` and static fields of Java classes are not stored | [BSON](#bson) |
 | `fix(json)!` | a `Document` is encoded as a JSON object, documents in nested arrays are converted | [Decoding](#decoding), [Json Converter](known-issues/json-converter.md) |
 
