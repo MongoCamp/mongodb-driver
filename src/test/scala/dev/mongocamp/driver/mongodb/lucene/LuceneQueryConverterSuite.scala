@@ -306,4 +306,63 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assert(!java.util.regex.Pattern.compile(regex, java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL).matcher("xxabyy").find())
   }
 
+  // characterization of the value type inference, independent of the default time zone of the JVM
+  private def convertedDoc(query: String, searchWithValueAndString: Boolean = false): BsonDocument =
+    LuceneQueryConverter.toDocument(LuceneQueryConverter.parse(query, "default"), searchWithValueAndString).toBsonDocument
+
+  private def eqValue(doc: BsonDocument, field: String): org.bson.BsonValue = doc.getDocument(field).get("$eq")
+
+  private def yearAndMonthInDefaultZone(value: org.bson.BsonValue): (Int, Int) = {
+    val zoned = java.time.Instant.ofEpochMilli(value.asDateTime().getValue).atZone(java.time.ZoneId.of(TimeZone.getDefault.getID))
+    (zoned.getYear, zoned.getMonthValue)
+  }
+
+  test("a value with leading zeros is inferred as date in the year 1234") {
+    val value = eqValue(convertedDoc("zip:01234"), "zip")
+    assert(value.isDateTime, value.toString)
+    assertEquals(yearAndMonthInDefaultZone(value)._1, 1234)
+  }
+
+  test("a quoted value is inferred like an unquoted value") {
+    val value = eqValue(convertedDoc("zip:\"01234\""), "zip")
+    assert(value.isDateTime, value.toString)
+  }
+
+  test("true is inferred as boolean") {
+    assertEquals(eqValue(convertedDoc("flag:true"), "flag"), new org.bson.BsonBoolean(true))
+    assertEquals(eqValue(convertedDoc("flag:false"), "flag"), new org.bson.BsonBoolean(false))
+  }
+
+  test("a number is inferred as number") {
+    assert(eqValue(convertedDoc("n:42"), "n").isNumber)
+    assertEquals(eqValue(convertedDoc("n:1.5"), "n").asDouble().getValue, 1.5)
+  }
+
+  test("a bare year is inferred as number, not as date") {
+    val value = eqValue(convertedDoc("y:2020"), "y")
+    assert(!value.isDateTime, value.toString)
+    assert(value.isInt64, value.toString)
+    assertEquals(value.asInt64().getValue, 2020L)
+  }
+
+  test("a year and month is inferred as date in the default time zone") {
+    val value = eqValue(convertedDoc("v:2020-01"), "v")
+    assert(value.isDateTime, value.toString)
+    assertEquals(yearAndMonthInDefaultZone(value), (2020, 1))
+  }
+
+  test("searchWithValueAndString searches the inferred value and the string") {
+    val doc = convertedDoc("zip:01234", searchWithValueAndString = true)
+    val or  = doc.getArray("$or")
+    assertEquals(or.size(), 2)
+    val first  = or.get(0).asDocument().getDocument("zip").get("$eq")
+    val second = or.get(1).asDocument().getDocument("zip").get("$eq")
+    assert(first.isDateTime, first.toString)
+    assertEquals(second, new org.bson.BsonString("01234"))
+  }
+
+  test("searchWithValueAndString adds no alternative for a plain string") {
+    assertEquals(convertedDoc("name:abc", searchWithValueAndString = true), BsonDocument.parse("""{"name": {"$eq": "abc"}}"""))
+  }
+
 }
