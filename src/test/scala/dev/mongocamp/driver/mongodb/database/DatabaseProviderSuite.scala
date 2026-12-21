@@ -250,4 +250,36 @@ class DatabaseProviderSuite extends BasePersonSuite {
     finally used.closeClient()
   }
 
+  test("commit is not retried with commitRetries 0") {
+    var commits = 0
+    intercept[com.mongodb.MongoException](
+      DatabaseProvider.runTransaction[Int](1, { commits += 1; throw unknownCommitResult() }, (), 0)
+    )
+    assertEquals(commits, 1)
+  }
+
+  test("commit with TransientTransactionError only is not retried and the block is not run again") {
+    var blocks  = 0
+    var commits = 0
+    var aborts  = 0
+    val error   = new com.mongodb.MongoException("transient")
+    error.addLabel(com.mongodb.MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL)
+    intercept[com.mongodb.MongoException](
+      DatabaseProvider.runTransaction[Int]({ blocks += 1; 1 }, { commits += 1; throw error }, aborts += 1, 3)
+    )
+    assertEquals(commits, 1)
+    assertEquals(blocks, 1)
+    assertEquals(aborts, 0)
+  }
+
+  test("commit is not retried on MongoExecutionTimeoutException even with the label") {
+    var commits = 0
+    val error   = new com.mongodb.MongoExecutionTimeoutException(50, "max time expired")
+    error.addLabel(com.mongodb.MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL)
+    intercept[com.mongodb.MongoExecutionTimeoutException](
+      DatabaseProvider.runTransaction[Int](1, { commits += 1; throw error }, (), 3)
+    )
+    assertEquals(commits, 1)
+  }
+
 }
