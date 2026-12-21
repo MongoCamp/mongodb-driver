@@ -199,13 +199,13 @@ class SchemaExplorer {
         if (field.percentageOfParent == 1.0) {
           requiredFields += field.name
         }
-        if (field.fieldTypes.size == 1) {
-          typeSchema(field.fieldTypes.head.fieldType, field, fieldObjectName, map).foreach(
-            element => fieldMap.put(element._1, element._2)
-          )
-        }
-        else {
-          fieldMap.put("oneOf", oneOfSchemas(field, fieldObjectName, map))
+        // reserve the name: the definitions of the sub fields must not take it before the object definition is written
+        map.put(fieldObjectName, null)
+        schemaOf(field, fieldObjectName, map).foreach(
+          element => fieldMap.put(element._1, element._2)
+        )
+        if (map.get(fieldObjectName).exists(_ == null)) {
+          map.remove(fieldObjectName)
         }
         properties.put(field.name, fieldMap.toMap)
       }
@@ -274,7 +274,15 @@ class SchemaExplorer {
   }
 
   private def oneOfSchemas(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): List[Map[String, Any]] = {
-    field.fieldTypes.map(t => typeSchema(t.fieldType, field, fieldObjectName, map)).distinct
+    val schemas = field.fieldTypes.map(t => typeSchema(t.fieldType, field, fieldObjectName, map)).distinct
+    // an integer is a number: oneOf would reject every integer if both types were listed
+    if (schemas.contains(Map[String, Any]("type" -> "number"))) schemas.filterNot(_ == Map[String, Any]("type" -> "integer")) else schemas
+  }
+
+  /** The schema of a field or array element: the schema of its only type, otherwise `oneOf` over all its types. */
+  private def schemaOf(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): Map[String, Any] = {
+    val schemas = oneOfSchemas(field, fieldObjectName, map)
+    if (schemas.size == 1) schemas.head else Map[String, Any]("oneOf" -> schemas)
   }
 
   /** The `items` schema of an array: the schema of the element type, or `oneOf` over all element types. None if no element was analysed. */
@@ -282,8 +290,7 @@ class SchemaExplorer {
     elementField.flatMap(
       element =>
         if (element.fieldTypes.isEmpty) None
-        else if (element.fieldTypes.size == 1) Some(typeSchema(element.fieldTypes.head.fieldType, element, objectName, map))
-        else Some(Map[String, Any]("oneOf" -> oneOfSchemas(element, objectName, map)))
+        else Some(schemaOf(element, objectName, map))
     )
   }
 
@@ -395,12 +402,9 @@ class SchemaExplorer {
 
   def analyzeSchema(dao: MongoDAO[Document], deepth: Int = 10, sample: Option[Int] = None): SchemaAnalysis = {
     val (sampledDataCount, fields) = analyzeFields(dao, deepth, sample)
-    val countResponse = dao.collection.estimatedDocumentCount().result()
-    // the count is estimated: clamp to [0, 1] and never 0 when documents were sampled
-    val fieldPercentage: Double =
-      if (sampledDataCount <= 0) 0
-      else if (countResponse <= 0) 1.0
-      else math.min(1.0, sampledDataCount.toDouble / countResponse.toDouble)
+    // the count is estimated and can be below the sample: the count is never smaller than the sample
+    val countResponse = math.max(dao.collection.estimatedDocumentCount().result(), sampledDataCount)
+    val fieldPercentage: Double = if (countResponse <= 0) 0 else sampledDataCount.toDouble / countResponse.toDouble
     SchemaAnalysis(countResponse, sampledDataCount, fieldPercentage, fields)
   }
 
