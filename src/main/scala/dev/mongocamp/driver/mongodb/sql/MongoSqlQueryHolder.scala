@@ -200,7 +200,8 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
           sqlCommandType = SQLCommandType.ShowDatabases
         case "SCHEMAS" =>
           sqlCommandType = SQLCommandType.ShowDatabases
-        case _ =>
+        case other =>
+          throw new SqlCommandNotSupportedException(s"not supported sql command <SHOW $other>")
       }
     }
     else {

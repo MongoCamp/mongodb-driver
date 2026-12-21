@@ -365,7 +365,11 @@ private[sql] trait SelectPlanner {
               if (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) {
                 join.getOnExpressions.asScala.foreach(
                   e => {
-                    val equalsTo = e.asInstanceOf[EqualsTo]
+                    val equalsTo = e match {
+                      case eq: EqualsTo => eq
+                      case other =>
+                        throw new SqlCommandNotSupportedException(s"JOIN ON supports only a single equality between two columns: $other")
+                    }
                     aliasList += joinName
                     // one side is a column of the joined table, the other a qualified column of an earlier table
                     val (joinSide, otherSide) = List(equalsTo.getLeftExpression, equalsTo.getRightExpression).partition {
