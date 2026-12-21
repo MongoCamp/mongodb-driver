@@ -917,6 +917,7 @@ class MongoDbResultSet private[jdbc] (
   private def requireUpdatable(): Unit = {
     checkClosed()
     if (!updatable) {
+      if (readOnlyRequested) throw new SQLException("The result set is read-only: the statement was created with CONCUR_READ_ONLY")
       throw new SQLException("The result set is read-only: only a plain SELECT of one collection (no JOIN, GROUP BY, aggregate, DISTINCT or aliased _id) is updatable")
     }
   }
@@ -974,16 +975,26 @@ class MongoDbResultSet private[jdbc] (
     requireUpdatable()
     originalId match {
       case Some(id) =>
-        timed(timedCollection.find(Filters.equal("_id", id)).resultOption(clientWait)) match {
-          case Some(document) =>
-            currentRow = document
-            rawRow = document
+        val refetch = refetchRow
+        if (refetch == null) throw new SQLException("refreshRow needs the statement that created the result set")
+        // the query of this result set runs again for the row with this _id: aliases, nested labels and computed columns are as in the original query
+        timed(refetch(id)) match {
+          case Some(selected) =>
+            val (resolved, _) = resolveNested(selected)
+            currentRow = resolved
+            rawRow = selected
             positioned()
-          case None           => throw new SQLException("Row not found")
+          case None           => throw new SQLException("the row was deleted")
         }
       case None => throw new SQLException("No _id field in current row")
     }
   }
+
+  /** Set by the statement: runs the query of the result set for the row with the given `_id`. */
+  @volatile private[jdbc] var refetchRow: org.bson.BsonValue => Option[Document] = null
+
+  /** Set by the statement: CONCUR_READ_ONLY was requested explicitly. */
+  @volatile private[jdbc] var readOnlyRequested: Boolean = false
 
   override def cancelRowUpdates(): Unit = {
     requireUpdatable()

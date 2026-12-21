@@ -617,6 +617,7 @@ private[sql] trait SelectPlanner {
                 }
                 if (baseFilters.nonEmpty) {
                   aggregatePipeline.insert(0, Map("$match" -> (if (baseFilters.size == 1) baseFilters.head else mutable.Map[String, Any]("$and" -> baseFilters.toList))))
+                  whereStages += aggregatePipeline.head
                   rowStageIndex += 1
                 }
                 others.reduceLeftOption[Expression]((left, right) => new AndExpression(left, right))
@@ -626,6 +627,7 @@ private[sql] trait SelectPlanner {
             val filterQuery = mutable.Map[String, Any]()
             parseWhere(where, filterQuery, matchedJoinStatements.toList, wherePath)
             aggregatePipeline += Map("$match" -> filterQuery)
+            whereStages += aggregatePipeline.last
         }
         val maybeGroupByElement = Option(plainSelect.getGroupBy)
         def isAllColumns(item: Any): Boolean = item.toString.equalsIgnoreCase("*") || item.toString.endsWith(".*")

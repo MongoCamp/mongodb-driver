@@ -1082,4 +1082,33 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("the column types of a LEFT JOIN come from the first row that has a value, also when the first row is unmatched") {
+    val dao = TestDatabase.provider.dao("t29_jdbc_orders")
+    dao.drop().result()
+    // person 1 is unmatched (the joined columns are missing), person 2 matches an order with explicit nulls, person 3 the order with the values
+    dao.insertOne(Document("pid" -> 2, "total" -> org.mongodb.scala.bson.BsonNull(), "note" -> org.mongodb.scala.bson.BsonNull())).result()
+    dao.insertOne(Document("pid" -> 3, "total" -> 10, "note" -> "n")).result()
+    try {
+      val rs = connection
+        .createStatement()
+        .executeQuery("select p.id, o.total, o.note from people p left join t29_jdbc_orders o on p.id = o.pid where p.id in (1, 2, 3) order by p.id")
+      val metaData = rs.getMetaData
+      assertEquals((1 to 3).map(metaData.getColumnLabel).toList, List("id", "total", "note"))
+      assertEquals(metaData.getColumnType(2), java.sql.Types.INTEGER)
+      assertEquals(metaData.getColumnTypeName(2), "INTEGER")
+      assertEquals(metaData.getColumnType(3), java.sql.Types.VARCHAR)
+      assertEquals(metaData.getColumnClassName(3), classOf[java.lang.String].getName)
+      // the first row is the unmatched one
+      assert(rs.next())
+      rs.getInt("total")
+      assert(rs.wasNull())
+      assert(rs.next())
+      rs.getInt("total")
+      assert(rs.wasNull())
+      assert(rs.next())
+      assertEquals(rs.getInt("total"), 10)
+    }
+    finally dao.drop().result()
+  }
+
 }
