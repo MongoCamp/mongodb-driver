@@ -72,8 +72,8 @@ private[mongodb] object BsonJson {
       case d: org.bson.BsonDecimal128 => decimalToJson(d.getValue)
       case o: org.bson.BsonObjectId   => Json.fromString(o.getValue.toHexString)
       case d: org.bson.BsonDateTime   => Json.fromString(Instant.ofEpochMilli(d.getValue).toString)
-      // kept bug-compatible with fromBson: the seconds of the timestamp are read as milliseconds
-      case t: org.bson.BsonTimestamp => Json.fromString(Instant.ofEpochMilli(t.getTime.toLong * 1000L).toString)
+      // unsigned seconds since epoch -> millis, the increment is dropped
+      case t: org.bson.BsonTimestamp => Json.fromString(Instant.ofEpochMilli(Integer.toUnsignedLong(t.getTime) * 1000L).toString)
       case _: org.bson.BsonNull      => Json.Null
       case other                     => CirceConverter.encodeAnyToJson(BsonConverter.fromBson(other))
     }
