@@ -408,4 +408,9 @@ class BsonConverterSuite extends munit.FunSuite {
       assertEquals(decimal.toBigIntegerExact, new java.math.BigInteger(value))
     }
   }
+
+  test("BigInt beyond the Decimal128 exponent range throws IllegalArgumentException") {
+    intercept[IllegalArgumentException](BsonConverter.toBson(BigInt(10).pow(6145)))
+    intercept[IllegalArgumentException](BsonConverter.toBson(java.math.BigInteger.TEN.pow(6145)))
+  }
 }
