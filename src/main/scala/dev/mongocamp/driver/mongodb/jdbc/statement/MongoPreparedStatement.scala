@@ -158,6 +158,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       _lastUpdateCount = -1
       _lastIsQuery = false
       val queryHolder = parsed
+      // reads (SELECT, SHOW TABLES/DATABASES, EXECUTE/CALL) run on a read-only connection, everything else is rejected
+      if (!queryHolder.returnsRows) connection.checkWritable()
       _lastIsQuery = queryHolder.returnsRows
       // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
       val streaming = _fetchSize > 0 && queryHolder.isSelect
@@ -207,6 +209,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         resultSet.connectionClosed = () => connection.isClosed
         resultSet.updateSourcePath = label => queryHolder.updateSourcePath(label)
         resultSet.producingStatement = this
+        resultSet.checkWritable = () => connection.checkWritable()
         resultSet.serverTimeout = _queryTimeoutSet
         _lastResultSet = resultSet
         resultSet
@@ -926,6 +929,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (holders.exists(_.isSelect)) {
       throw new BatchUpdateException("A SELECT can not be part of a batch", Array.empty[Int])
     }
+    if (holders.exists(!_.returnsRows)) connection.checkWritable()
     val counts = mutable.ArrayBuffer[Int]()
     def fail(cause: Throwable, extra: Seq[Int] = Seq.empty): Nothing = {
       cause match {
