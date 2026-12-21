@@ -237,7 +237,13 @@ class DatabaseProviderSuite extends BasePersonSuite {
       val out      = new java.io.ObjectOutputStream(bytes)
       out.writeObject(used)
       out.close()
-      val copy = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray)).readObject().asInstanceOf[DatabaseProvider]
+      // resolve classes through the test classloader: under sbt's layered classloaders the default loader does not see the driver jars
+      val in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray)) {
+        override protected def resolveClass(desc: java.io.ObjectStreamClass): Class[_] =
+          try Class.forName(desc.getName, false, classOf[DatabaseProvider].getClassLoader)
+          catch { case _: ClassNotFoundException => super.resolveClass(desc) }
+      }
+      val copy = in.readObject().asInstanceOf[DatabaseProvider]
       try assertEquals(copy.dao("people").count().result(), expected)
       finally copy.closeClient()
     }
