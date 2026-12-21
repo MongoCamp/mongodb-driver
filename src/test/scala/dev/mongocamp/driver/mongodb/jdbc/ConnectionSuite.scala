@@ -808,6 +808,18 @@ class ConnectionSuite extends BaseJdbcSuite {
     intercept[Exception](provider.runCommand(org.mongodb.scala.bson.collection.immutable.Document("ping" -> 1)).result(2))
   }
 
+  test("abort with an executor that throws a RuntimeException throws SQLException and still closes the client") {
+    val c        = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    val failing = new Executor {
+      override def execute(command: Runnable): Unit = throw new IllegalStateException("broken executor")
+    }
+    val e = intercept[java.sql.SQLException](c.abort(failing))
+    assert(e.getCause.isInstanceOf[IllegalStateException])
+    assert(c.isClosed)
+    val provider = c.asInstanceOf[MongoJdbcConnection].getDatabaseProvider
+    intercept[Exception](provider.runCommand(org.mongodb.scala.bson.collection.immutable.Document("ping" -> 1)).result(2))
+  }
+
   test("abort on a closed connection does not throw") {
     val c        = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
