@@ -821,17 +821,17 @@ class MongoDbResultSet private[jdbc] (
     updateObject(columnLabel, x)
   }
 
-  override def updateAsciiStream(columnIndex: Int, x: InputStream, length: Int): Unit = sqlFeatureNotSupported()
+  override def updateAsciiStream(columnIndex: Int, x: InputStream, length: Int): Unit = updateAsciiStream(columnIndex, x, length.toLong)
 
-  override def updateAsciiStream(columnLabel: String, x: InputStream, length: Int): Unit = sqlFeatureNotSupported()
+  override def updateAsciiStream(columnLabel: String, x: InputStream, length: Int): Unit = updateAsciiStream(columnLabel, x, length.toLong)
 
-  override def updateBinaryStream(columnIndex: Int, x: InputStream, length: Int): Unit = sqlFeatureNotSupported()
+  override def updateBinaryStream(columnIndex: Int, x: InputStream, length: Int): Unit = updateBinaryStream(columnIndex, x, length.toLong)
 
-  override def updateBinaryStream(columnLabel: String, x: InputStream, length: Int): Unit = sqlFeatureNotSupported()
+  override def updateBinaryStream(columnLabel: String, x: InputStream, length: Int): Unit = updateBinaryStream(columnLabel, x, length.toLong)
 
-  override def updateCharacterStream(columnIndex: Int, x: Reader, length: Int): Unit = sqlFeatureNotSupported()
+  override def updateCharacterStream(columnIndex: Int, x: Reader, length: Int): Unit = updateCharacterStream(columnIndex, x, length.toLong)
 
-  override def updateCharacterStream(columnLabel: String, reader: Reader, length: Int): Unit = sqlFeatureNotSupported()
+  override def updateCharacterStream(columnLabel: String, reader: Reader, length: Int): Unit = updateCharacterStream(columnLabel, reader, length.toLong)
 
   override def updateObject(columnIndex: Int, x: Any, scaleOrLength: Int): Unit = {
     updateObject(columnIndex, x)
@@ -1171,8 +1171,8 @@ class MongoDbResultSet private[jdbc] (
 
   override def getNClob(columnIndex: Int): NClob                    = sqlFeatureNotSupported()
   override def getNClob(columnLabel: String): NClob                 = sqlFeatureNotSupported()
-  override def updateNClob(columnIndex: Int, nClob: NClob): Unit    = sqlFeatureNotSupported()
-  override def updateNClob(columnLabel: String, nClob: NClob): Unit = sqlFeatureNotSupported()
+  override def updateNClob(columnIndex: Int, nClob: NClob): Unit    = updateClob(columnIndex, nClob)
+  override def updateNClob(columnLabel: String, nClob: NClob): Unit = updateClob(columnLabel, nClob)
 
   override def getSQLXML(columnIndex: Int): SQLXML                        = sqlFeatureNotSupported()
   override def getSQLXML(columnLabel: String): SQLXML                     = sqlFeatureNotSupported()
@@ -1181,78 +1181,44 @@ class MongoDbResultSet private[jdbc] (
 
   override def getNCharacterStream(columnIndex: Int): Reader                                   = sqlFeatureNotSupported()
   override def getNCharacterStream(columnLabel: String): Reader                                = sqlFeatureNotSupported()
-  override def updateNCharacterStream(columnIndex: Int, x: Reader, length: Long): Unit         = sqlFeatureNotSupported()
-  override def updateNCharacterStream(columnLabel: String, reader: Reader, length: Long): Unit = sqlFeatureNotSupported()
+  override def updateNCharacterStream(columnIndex: Int, x: Reader, length: Long): Unit         = updateCharacterStream(columnIndex, x, length)
+  override def updateNCharacterStream(columnLabel: String, reader: Reader, length: Long): Unit = updateCharacterStream(columnLabel, reader, length)
 
-  override def updateAsciiStream(columnIndex: Int, x: InputStream, length: Long): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
+  override def updateAsciiStream(columnIndex: Int, x: InputStream, length: Long): Unit = updateAsciiStream(metaData.getColumnName(columnIndex), x, length)
 
-  override def updateAsciiStream(columnLabel: String, x: InputStream, length: Long): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
-  }
+  override def updateAsciiStream(columnLabel: String, x: InputStream, length: Long): Unit =
+    updateString(columnLabel, new String(readBytes(x, length), StandardCharsets.UTF_8))
 
-  override def updateAsciiStream(columnIndex: Int, x: InputStream): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
+  override def updateAsciiStream(columnIndex: Int, x: InputStream): Unit = updateAsciiStream(columnIndex, x, -1L)
 
-  override def updateAsciiStream(columnLabel: String, x: InputStream): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
-  }
+  override def updateAsciiStream(columnLabel: String, x: InputStream): Unit = updateAsciiStream(columnLabel, x, -1L)
 
-  override def updateBinaryStream(columnIndex: Int, x: InputStream, length: Long): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
+  // binary streams are stored as BsonBinary; a negative length reads the whole stream
+  override def updateBinaryStream(columnIndex: Int, x: InputStream, length: Long): Unit = updateBinaryStream(metaData.getColumnName(columnIndex), x, length)
 
-  override def updateBinaryStream(columnLabel: String, x: InputStream, length: Long): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
-  }
+  override def updateBinaryStream(columnLabel: String, x: InputStream, length: Long): Unit = updateBytes(columnLabel, readBytes(x, length))
 
-  override def updateBinaryStream(columnIndex: Int, x: InputStream): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
+  override def updateBinaryStream(columnIndex: Int, x: InputStream): Unit = updateBinaryStream(columnIndex, x, -1L)
 
-  override def updateBinaryStream(columnLabel: String, x: InputStream): Unit = {
-    val text = new String(x.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
-  }
+  override def updateBinaryStream(columnLabel: String, x: InputStream): Unit = updateBinaryStream(columnLabel, x, -1L)
 
-  override def updateCharacterStream(columnIndex: Int, x: Reader, length: Long): Unit         = sqlFeatureNotSupported()
-  override def updateCharacterStream(columnLabel: String, reader: Reader, length: Long): Unit = sqlFeatureNotSupported()
-  override def updateCharacterStream(columnIndex: Int, x: Reader): Unit                       = sqlFeatureNotSupported()
-  override def updateCharacterStream(columnLabel: String, reader: Reader): Unit               = sqlFeatureNotSupported()
+  override def updateCharacterStream(columnIndex: Int, x: Reader, length: Long): Unit = updateCharacterStream(metaData.getColumnName(columnIndex), x, length)
 
-  override def updateNCharacterStream(columnIndex: Int, x: Reader): Unit         = sqlFeatureNotSupported()
-  override def updateNCharacterStream(columnLabel: String, reader: Reader): Unit = sqlFeatureNotSupported()
+  override def updateCharacterStream(columnLabel: String, reader: Reader, length: Long): Unit = updateString(columnLabel, readText(reader, length))
 
-  override def updateBlob(columnIndex: Int, inputStream: InputStream, length: Long): Unit = {
-    val text = new String(inputStream.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
-  override def updateBlob(columnLabel: String, inputStream: InputStream, length: Long): Unit = {
-    val text = new String(inputStream.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
-  }
-  override def updateBlob(columnIndex: Int, inputStream: InputStream): Unit = {
-    val text = new String(inputStream.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
-  override def updateBlob(columnLabel: String, inputStream: InputStream): Unit = {
-    val text = new String(inputStream.readAllBytes, StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
-  }
+  override def updateCharacterStream(columnIndex: Int, x: Reader): Unit = updateCharacterStream(columnIndex, x, -1L)
 
-  override def updateClob(columnIndex: Int, reader: Reader, length: Long): Unit = {
-    val text = convertReaderToString(reader)
-    updateString(columnIndex, text)
-  }
+  override def updateCharacterStream(columnLabel: String, reader: Reader): Unit = updateCharacterStream(columnLabel, reader, -1L)
+
+  override def updateNCharacterStream(columnIndex: Int, x: Reader): Unit         = updateCharacterStream(columnIndex, x, -1L)
+  override def updateNCharacterStream(columnLabel: String, reader: Reader): Unit = updateCharacterStream(columnLabel, reader, -1L)
+
+  override def updateBlob(columnIndex: Int, inputStream: InputStream, length: Long): Unit = updateBinaryStream(columnIndex, inputStream, length)
+  override def updateBlob(columnLabel: String, inputStream: InputStream, length: Long): Unit = updateBinaryStream(columnLabel, inputStream, length)
+  override def updateBlob(columnIndex: Int, inputStream: InputStream): Unit = updateBinaryStream(columnIndex, inputStream, -1L)
+  override def updateBlob(columnLabel: String, inputStream: InputStream): Unit = updateBinaryStream(columnLabel, inputStream, -1L)
+
+  override def updateClob(columnIndex: Int, reader: Reader, length: Long): Unit = updateCharacterStream(columnIndex, reader, length)
 
   override def updateNClob(columnIndex: Int, reader: Reader, length: Long): Unit = {
     val text = convertReaderToString(reader)
@@ -1282,14 +1248,10 @@ class MongoDbResultSet private[jdbc] (
     Option(getBytes(columnLabel)).map(new SerialBlob(_): Blob).orNull
   }
 
-  override def updateBlob(columnIndex: Int, x: Blob): Unit = {
-    val text = new String(x.getBinaryStream.readAllBytes(), StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
+  override def updateBlob(columnIndex: Int, x: Blob): Unit = updateBlob(metaData.getColumnName(columnIndex), x)
 
   override def updateBlob(columnLabel: String, x: Blob): Unit = {
-    val text = new String(x.getBinaryStream.readAllBytes(), StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
+    if (x == null) updateObject(columnLabel, null) else updateBytes(columnLabel, x.getBytes(1L, x.length().toInt))
   }
 
   override def getClob(columnIndex: Int): Clob = getClob(metaData.getColumnName(columnIndex))
@@ -1299,14 +1261,10 @@ class MongoDbResultSet private[jdbc] (
     Option(getString(columnLabel)).map(text => new SerialClob(text.toCharArray): Clob).orNull
   }
 
-  override def updateClob(columnIndex: Int, x: Clob): Unit = {
-    val text = new String(x.getAsciiStream.readAllBytes(), StandardCharsets.UTF_8)
-    updateString(columnIndex, text)
-  }
+  override def updateClob(columnIndex: Int, x: Clob): Unit = updateClob(metaData.getColumnName(columnIndex), x)
 
   override def updateClob(columnLabel: String, x: Clob): Unit = {
-    val text = new String(x.getAsciiStream.readAllBytes(), StandardCharsets.UTF_8)
-    updateString(columnLabel, text)
+    if (x == null) updateObject(columnLabel, null) else updateCharacterStream(columnLabel, x.getCharacterStream, -1L)
   }
 
   override def updateClob(columnLabel: String, reader: Reader, length: Long): Unit = {
@@ -1335,6 +1293,14 @@ class MongoDbResultSet private[jdbc] (
   override def unwrap[T](iface: Class[T]): T = null.asInstanceOf[T]
 
   override def isWrapperFor(iface: Class[_]): Boolean = false
+
+  // a negative length reads everything
+  private def readBytes(in: InputStream, length: Long): scala.Array[Byte] = if (length < 0) in.readAllBytes() else in.readNBytes(length.toInt)
+
+  private def readText(reader: Reader, length: Long): String = {
+    val text = convertReaderToString(reader)
+    if (length >= 0 && length < text.length) text.substring(0, length.toInt) else text
+  }
 
   private def convertReaderToString(reader: Reader): String = {
     val buffer = new StringBuilder
