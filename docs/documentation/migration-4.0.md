@@ -21,8 +21,8 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
   * L1: an exclusion after another term is enforced. `name:x -status:deleted` was `{"$or": [name = x, status != deleted]}` and is now `name = x AND status != deleted`. `*:* -status:deleted` was `{"$or": [{}, status != deleted]}` (all documents) and is now `status != deleted`.
   * L3: a negated group follows De Morgan. `-(a:x AND b:y OR c:z)` was `{"$and": [{"$nor": [c = z]}]}` (only `c` was negated) and is now `NOT (a = x AND b = y)`, as Lucene evaluates `+a +b c` (the optional `c` is ignored next to required clauses).
   * L7: optional clauses next to required ones no longer restrict the result, as in Lucene. `+a:x b:y` is now `a = x` only. Without required clauses at least one optional clause has to match, a match all clause among them matches everything (`a:x OR *:*` is `{}`).
-  * Purely negative queries (`-status:deleted`) still return all documents except the matches.
-  * A hand-built `BooleanQuery` with `minimumShouldMatch` greater than 1 throws `IllegalArgumentException`.
+  * Purely negative queries (`-status:deleted`) still return all documents except the matches. Unlike Lucene (no documents), a group with only `-`/`NOT` clauses means "all except the matches", also nested (`a:x OR (-b:y)` is `a = x OR b != y`).
+  * A hand-built `BooleanQuery` with `minimumShouldMatch` 1 makes its optional clauses required also next to required clauses (`+a b c` with 1 is `a AND (b OR c)`). `minimumShouldMatch` greater than 1 throws `IllegalArgumentException`.
   * Combine restrictions of your application with a user query on the BSON level (`Filters.and(userFilter, appFilter)`) instead of concatenating query strings.
 * A negated match all query (`-*:*`) matches no documents (3.3.7: all documents).
 * Unsupported query types (fuzzy `name:x~`, regexp `name:/x/`) throw `IllegalArgumentException` instead of returning a filter that matches everything. Boosted queries filter like the wrapped query. Remove such terms or handle the exception.

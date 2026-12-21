@@ -295,7 +295,12 @@ class LuceneConformanceSuite extends munit.FunSuite {
     "*:* -(a:x AND b:y)",
     "*:* -(a:x AND b:y OR c:z)",
     "+a:x b:y",
-    "a:x AND (b:y OR c:z)"
+    "a:x AND (b:y OR c:z)",
+    "a:x OR *:*",
+    "+*:* a:x",
+    "a:x (b:y -c:z)",
+    "(a:x OR b:y) AND -(c:z)",
+    "*:* -a:x -b:y"
   ).foreach(
     queryString =>
       test(s"boolean: same result as lucene: $queryString") {
