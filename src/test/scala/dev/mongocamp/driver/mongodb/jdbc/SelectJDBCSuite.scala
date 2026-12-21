@@ -894,6 +894,23 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("insertRow after updating a nested path label stores the nested new value") {
+    val dao = TestDatabase.provider.dao("t11_nested4")
+    dao.drop().result()
+    dao.insertOne(Document("n" -> 1, "address" -> Document("city" -> "Wien"))).result()
+    try {
+      val rs = connection.createStatement().executeQuery("select address.city from t11_nested4")
+      assert(rs.next())
+      rs.updateString("address.city", "Graz")
+      rs.insertRow()
+      val all = dao.find().resultList()
+      assertEquals(all.size, 2)
+      assert(all.forall(!_.contains("address.city")), all.toString)
+      assertEquals(all.map(_("address").asDocument().getString("city").getValue).toSet, Set("Wien", "Graz"))
+    }
+    finally dao.drop().result()
+  }
+
   test("updating a nested path label sets the nested field") {
     val dao = TestDatabase.provider.dao("t11_nested3")
     dao.drop().result()
@@ -902,7 +919,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
       val rs = connection.createStatement().executeQuery("select _id, address.city from t11_nested3")
       assert(rs.next())
       rs.updateString("address.city", "Graz")
-      assert(!rs.asInstanceOf[dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet].getDocument.contains("address.city"))
+      val selected = rs.asInstanceOf[dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet].getDocument
+      assert(!selected.contains("address.city"))
+      assertEquals(selected("address").asDocument().getString("city").getValue, "Graz")
       rs.updateRow()
       val stored = dao.find().resultList().head
       assert(!stored.contains("address.city"), stored.toString)
