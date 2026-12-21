@@ -663,6 +663,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     setTimestamp(parameterIndex, x)
   }
 
+  private val OutParameterMessage = "OUT parameters are not supported; read results through the ResultSet"
+
   private val TimestampLiteralPrefix = "TIMESTAMP "
 
   private def dateParameter(millis: Long): String = s"$TimestampLiteralPrefix'${Instant.ofEpochMilli(millis)}'"
@@ -1101,8 +1103,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     iface != null && iface.isInstance(this)
   }
 
-  // the stored value of an IN parameter, read by the tests; the CallableStatement getters are not supported (no OUT parameters)
-  private[jdbc] def getStringOption(parameterIndex: Int): Option[String] = {
+  // the stored value of an IN parameter (the CallableStatement getters are not supported, there are no OUT parameters)
+  private[jdbc] def storedParameter(parameterIndex: Int): Option[String] = {
     checkClosed()
     parameters
       .get(parameterIndex)
@@ -1112,290 +1114,293 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       )
   }
 
+  @deprecated("reads the bound IN parameter value; CallableStatement OUT parameters are not supported", "4.0.0")
+  def getStringOption(parameterIndex: Int): Option[String] = storedParameter(parameterIndex)
+
   private[jdbc] def instantParameterOption(parameterIndex: Int): Option[Instant] = {
-    getStringOption(parameterIndex).flatMap(
+    storedParameter(parameterIndex).flatMap(
       v => Try(Instant.ofEpochMilli(DateTime.parse(v).getMillis)).toOption
     )
   }
 
   override def wasNull(): Boolean = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBoolean(parameterIndex: Int): Boolean = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getByte(parameterIndex: Int): Byte = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getShort(parameterIndex: Int): Short = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getInt(parameterIndex: Int): Int = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getLong(parameterIndex: Int): Long = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getFloat(parameterIndex: Int): Float = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getDouble(parameterIndex: Int): Double = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBigDecimal(parameterIndex: Int, scale: Int): java.math.BigDecimal = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBytes(parameterIndex: Int): Array[Byte] = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getDate(parameterIndex: Int): Date = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTime(parameterIndex: Int): Time = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTimestamp(parameterIndex: Int): Timestamp = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getObject(parameterIndex: Int): AnyRef = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBigDecimal(parameterIndex: Int): java.math.BigDecimal = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getObject(parameterIndex: Int, map: util.Map[String, Class[_]]): AnyRef = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getRef(parameterIndex: Int): Ref = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBlob(parameterIndex: Int): Blob = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getClob(parameterIndex: Int): Clob = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getArray(parameterIndex: Int): sql.Array = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getDate(parameterIndex: Int, cal: Calendar): Date = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTime(parameterIndex: Int, cal: Calendar): Time = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTimestamp(parameterIndex: Int, cal: Calendar): Timestamp = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getString(parameterIndex: Int): String = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def registerOutParameter(parameterIndex: Int, sqlType: Int, typeName: String): Unit = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def registerOutParameter(parameterName: String, sqlType: Int): Unit = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def registerOutParameter(parameterName: String, sqlType: Int, scale: Int): Unit = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def registerOutParameter(parameterName: String, sqlType: Int, typeName: String): Unit = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def registerOutParameter(parameterIndex: Int, sqlType: Int): Unit = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def registerOutParameter(parameterIndex: Int, sqlType: Int, scale: Int): Unit = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getURL(parameterIndex: Int): URL = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getString(parameterName: String): String = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBoolean(parameterName: String): Boolean = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getByte(parameterName: String): Byte = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getShort(parameterName: String): Short = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getInt(parameterName: String): Int = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getLong(parameterName: String): Long = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getFloat(parameterName: String): Float = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getDouble(parameterName: String): Double = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBytes(parameterName: String): Array[Byte] = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getDate(parameterName: String): Date = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTime(parameterName: String): Time = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTimestamp(parameterName: String): Timestamp = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getObject(parameterName: String): AnyRef = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBigDecimal(parameterName: String): java.math.BigDecimal = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getObject(parameterName: String, map: util.Map[String, Class[_]]): AnyRef = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getRef(parameterName: String): Ref = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getBlob(parameterName: String): Blob = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getClob(parameterName: String): Clob = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getArray(parameterName: String): sql.Array = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getDate(parameterName: String, cal: Calendar): Date = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTime(parameterName: String, cal: Calendar): Time = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getTimestamp(parameterName: String, cal: Calendar): Timestamp = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getURL(parameterName: String): URL = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getRowId(parameterIndex: Int): RowId = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getRowId(parameterName: String): RowId = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def setRowId(parameterName: String, x: RowId): Unit = {
@@ -1435,12 +1440,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def getNClob(parameterIndex: Int): NClob = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getNClob(parameterName: String): NClob = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def setSQLXML(parameterName: String, xmlObject: SQLXML): Unit = {
@@ -1450,42 +1455,42 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def getSQLXML(parameterIndex: Int): SQLXML = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getSQLXML(parameterName: String): SQLXML = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getNString(parameterIndex: Int): String = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getNString(parameterName: String): String = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getNCharacterStream(parameterIndex: Int): Reader = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getNCharacterStream(parameterName: String): Reader = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getCharacterStream(parameterIndex: Int): Reader = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getCharacterStream(parameterName: String): Reader = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def setBlob(parameterName: String, x: Blob): Unit = {
@@ -1550,12 +1555,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def getObject[T](parameterIndex: Int, `type`: Class[T]): T = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def getObject[T](parameterName: String, `type`: Class[T]): T = {
     checkClosed()
-    sqlFeatureNotSupported()
+    sqlFeatureNotSupported(OutParameterMessage)
   }
 
   override def setURL(parameterName: String, `val`: URL): Unit = {

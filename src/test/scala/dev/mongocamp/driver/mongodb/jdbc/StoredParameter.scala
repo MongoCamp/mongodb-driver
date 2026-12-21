@@ -11,29 +11,29 @@ import scala.util.Try
 class StoredParameter(statement: AnyRef) {
   private val ps = statement.asInstanceOf[MongoPreparedStatement]
 
-  def getString(index: Int): String = ps.getStringOption(index).orNull
+  def getString(index: Int): String = ps.storedParameter(index).orNull
 
   def getObject(index: Int): AnyRef = getString(index)
 
-  def getBoolean(index: Int): Boolean = ps.getStringOption(index).flatMap(v => Try(v.toBoolean).toOption).getOrElse(false)
+  def getBoolean(index: Int): Boolean = ps.storedParameter(index).flatMap(v => Try(v.toBoolean).toOption).getOrElse(false)
 
-  def getByte(index: Int): Byte = ps.getStringOption(index).flatMap(v => Try(v.toByte).toOption).getOrElse(Byte.MinValue)
+  def getByte(index: Int): Byte = ps.storedParameter(index).flatMap(v => Try(v.toByte).toOption).getOrElse(Byte.MinValue)
 
-  def getShort(index: Int): Short = ps.getStringOption(index).flatMap(v => Try(v.toShort).toOption).getOrElse(Short.MinValue)
+  def getShort(index: Int): Short = ps.storedParameter(index).flatMap(v => Try(v.toShort).toOption).getOrElse(Short.MinValue)
 
-  def getInt(index: Int): Int = ps.getStringOption(index).flatMap(v => Try(v.toInt).toOption).getOrElse(Int.MinValue)
+  def getInt(index: Int): Int = ps.storedParameter(index).flatMap(v => Try(v.toInt).toOption).getOrElse(Int.MinValue)
 
-  def getLong(index: Int): Long = ps.getStringOption(index).flatMap(v => Try(v.toLong).toOption).getOrElse(Long.MinValue)
+  def getLong(index: Int): Long = ps.storedParameter(index).flatMap(v => Try(v.toLong).toOption).getOrElse(Long.MinValue)
 
-  def getFloat(index: Int): Float = ps.getStringOption(index).flatMap(v => Try(v.toFloat).toOption).getOrElse(Float.MinValue)
+  def getFloat(index: Int): Float = ps.storedParameter(index).flatMap(v => Try(v.toFloat).toOption).getOrElse(Float.MinValue)
 
-  def getDouble(index: Int): Double = ps.getStringOption(index).flatMap(v => Try(v.toDouble).toOption).getOrElse(Double.MinValue)
+  def getDouble(index: Int): Double = ps.storedParameter(index).flatMap(v => Try(v.toDouble).toOption).getOrElse(Double.MinValue)
 
   def getBigDecimal(index: Int): java.math.BigDecimal =
-    ps.getStringOption(index).flatMap(v => Try(new java.math.BigDecimal(v.toDouble)).toOption).orNull
+    ps.storedParameter(index).flatMap(v => Try(new java.math.BigDecimal(v.toDouble)).toOption).orNull
 
   def getBytes(index: Int): Array[Byte] =
-    ps.getStringOption(index).flatMap(v => Try(new dev.mongocamp.driver.mongodb.json.JsonConverter().toObject[Array[Byte]](v)).toOption).orNull
+    ps.storedParameter(index).flatMap(v => Try(new dev.mongocamp.driver.mongodb.json.JsonConverter().toObject[Array[Byte]](v)).toOption).orNull
 
   def getDate(index: Int): Date = getDate(index, null)
 
