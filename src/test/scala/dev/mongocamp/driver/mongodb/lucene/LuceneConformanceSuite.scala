@@ -12,6 +12,9 @@ import org.apache.lucene.queryparser.classic.QueryParser
 import org.apache.lucene.search.IndexSearcher
 import org.apache.lucene.store.ByteBuffersDirectory
 import org.mongodb.scala.Document
+import org.mongodb.scala.bson.BsonInt32
+import org.mongodb.scala.bson.BsonString
+import org.mongodb.scala.bson.BsonValue
 import scala.jdk.CollectionConverters._
 
 class LuceneConformanceSuite extends munit.FunSuite {
@@ -210,10 +213,19 @@ class LuceneConformanceSuite extends munit.FunSuite {
         case (value, index) => Document("id" -> index, "value" -> value)
       })
       .result()
+    BooleanDAO.drop().result()
+    BooleanDAO
+      .insertMany(booleanDocs.zipWithIndex.map {
+        case (fields, index) =>
+          val elements: List[(String, BsonValue)] = ("id" -> (BsonInt32(index): BsonValue)) :: fields.toList.map { case (k, v) => k -> (BsonString(v): BsonValue) }
+          Document(elements)
+      })
+      .result()
   }
 
   override def afterAll(): Unit = {
     ConformanceDAO.drop().result()
+    BooleanDAO.drop().result()
   }
 
   queries.foreach(
@@ -228,5 +240,67 @@ class LuceneConformanceSuite extends munit.FunSuite {
     val found = queries.flatMap(luceneSearch).toSet
     assertEquals(values.indices.filterNot(found.contains).map(values(_)).toList, List())
   }
+
+  // boolean combinations: all 16 combinations of a, b, c and status
+  private object BooleanDAO extends MongoDAO[Document](TestDatabase.provider, "lucene-conformance-boolean")
+
+  private val booleanDocs: List[Map[String, String]] = for {
+    a      <- List(Some("x"), None)
+    b      <- List(Some("y"), None)
+    c      <- List(Some("z"), None)
+    status <- List("deleted", "active")
+  } yield List("a" -> a, "b" -> b, "c" -> c).collect { case (k, Some(v)) => k -> v }.toMap + ("status" -> status)
+
+  private lazy val booleanIndex: ByteBuffersDirectory = {
+    val directory = new ByteBuffersDirectory()
+    val writer    = new IndexWriter(directory, new IndexWriterConfig(new MongoCampLuceneAnalyzer()))
+    booleanDocs.zipWithIndex.foreach {
+      case (fields, index) =>
+        val document = new org.apache.lucene.document.Document()
+        document.add(new StringField("id", index.toString, Field.Store.YES))
+        fields.foreach { case (k, v) => document.add(new StringField(k, v, Field.Store.NO)) }
+        writer.addDocument(document)
+    }
+    writer.close()
+    directory
+  }
+
+  private def luceneBooleanSearch(queryString: String): List[Int] = {
+    val parser = new QueryParser("status", new MongoCampLuceneAnalyzer())
+    val reader = DirectoryReader.open(booleanIndex)
+    try {
+      val searcher = new IndexSearcher(reader)
+      val topDocs  = searcher.search(parser.parse(queryString), booleanDocs.size)
+      val fields   = searcher.storedFields()
+      topDocs.scoreDocs.toList.map(scoreDoc => fields.document(scoreDoc.doc).get("id").toInt).sorted
+    }
+    finally reader.close()
+  }
+
+  private def mongoBooleanSearch(queryString: String): List[Int] = {
+    val query = LuceneQueryConverter.toDocument(LuceneQueryConverter.parse(queryString, "status"))
+    BooleanDAO.find(query).resultList().map(_.getIntValue("id")).sorted
+  }
+
+  test("boolean fixture has 16 documents") {
+    assertEquals(booleanDocs.size, 16)
+    assertEquals(BooleanDAO.find().resultList().size, 16)
+  }
+
+  List(
+    "a:x -status:deleted",
+    "-status:deleted a:x",
+    "*:* -status:deleted",
+    "a:x OR b:y -c:z",
+    "*:* -(a:x AND b:y)",
+    "*:* -(a:x AND b:y OR c:z)",
+    "+a:x b:y",
+    "a:x AND (b:y OR c:z)"
+  ).foreach(
+    queryString =>
+      test(s"boolean: same result as lucene: $queryString") {
+        assertEquals(mongoBooleanSearch(queryString), luceneBooleanSearch(queryString))
+      }
+  )
 
 }
