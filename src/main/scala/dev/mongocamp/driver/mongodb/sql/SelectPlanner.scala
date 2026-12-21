@@ -145,6 +145,54 @@ private[sql] trait SelectPlanner {
     Map("$replaceRoot" -> Map("newRoot" -> Map("$arrayToObject" -> Map("$concatArrays" -> List(kept, renamed)))))
   }
 
+  // JOIN b USING (x) is `ON base.x = b.x`; the parse tree is cached and shared, so it is never changed: the ON expressions of a join are read
+  // with onExpressionsOf. NATURAL JOIN and several USING columns are rejected.
+  private def usingColumnsOf(join: net.sf.jsqlparser.statement.select.Join): List[Column] =
+    Option(join.getUsingColumns).map(_.asScala.toList).getOrElse(List.empty)
+
+  private def onExpressionsOf(plainSelect: PlainSelect, join: net.sf.jsqlparser.statement.select.Join): Seq[Expression] = {
+    def nameOf(item: net.sf.jsqlparser.statement.select.FromItem): String =
+      Option(item.getAlias).map(_.getName).getOrElse(item match {
+        case t: Table => t.getName
+        case other    => other.toString
+      })
+    usingColumnsOf(join).headOption match {
+      case Some(column) =>
+        val on = new EqualsTo()
+        on.setLeftExpression(new Column(java.util.Arrays.asList(nameOf(plainSelect.getFromItem), column.getColumnName)))
+        on.setRightExpression(new Column(java.util.Arrays.asList(nameOf(join.getFromItem), column.getColumnName)))
+        Seq(on)
+      case None => Option(join.getOnExpressions).map(_.asScala.toSeq).getOrElse(Seq.empty)
+    }
+  }
+
+  private def validateJoins(plainSelect: PlainSelect): Unit = {
+    val joins = Option(plainSelect.getJoins).map(_.asScala.toList).getOrElse(List.empty)
+    joins.zipWithIndex.foreach {
+      case (join, index) =>
+        if (join.isNatural) {
+          throw new SqlCommandNotSupportedException("NATURAL JOIN is not supported: name the join columns with ON or USING")
+        }
+        val usingColumns = usingColumnsOf(join)
+        if (usingColumns.size > 1) {
+          throw new SqlCommandNotSupportedException(s"JOIN USING supports only one column: ${usingColumns.map(_.getColumnName).mkString(", ")}")
+        }
+        usingColumns.headOption.foreach {
+          column =>
+            if (column.getTable != null) {
+              throw new SqlCommandNotSupportedException(s"JOIN USING needs an unqualified column name: $column")
+            }
+            // after another join the left side is ambiguous without a schema: only when every earlier join uses the same column it is the base table
+            val earlierSame = joins.take(index).forall(
+              earlier => usingColumnsOf(earlier).map(_.getColumnName.toLowerCase) == List(column.getColumnName.toLowerCase)
+            )
+            if (!earlierSame) {
+              throw new SqlCommandNotSupportedException("JOIN USING after another join is ambiguous without a schema: use ON with a qualified column")
+            }
+        }
+    }
+  }
+
   private[sql] def convertSelectStatement(select: Select): Unit = {
     select match {
       case plainSelect: PlainSelect =>
@@ -154,6 +202,7 @@ private[sql] trait SelectPlanner {
         rejectPlaceholders("GROUP BY", Option(plainSelect.getGroupBy).map(_.toString))
         rejectPlaceholders("ORDER BY", Option(plainSelect.getOrderByElements).map(_.toString))
         rejectPlaceholders("JOIN", Option(plainSelect.getJoins).map(_.toString))
+        validateJoins(plainSelect)
 
         // DISTINCT groups by the selected columns: a computed expression cannot be such a key
         if (maybeDistinct.nonEmpty && selectItems.exists(sI => isComputedExpression(unwrapSingle(sI.getExpression.asInstanceOf[Expression])))) {
@@ -363,8 +412,9 @@ private[sql] trait SelectPlanner {
                 else None
               }
 
-              if (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) {
-                join.getOnExpressions.asScala.foreach(
+              val onExpressions = onExpressionsOf(plainSelect, join)
+              if (onExpressions.nonEmpty) {
+                onExpressions.foreach(
                   e => {
                     val equalsTo = e match {
                       case eq: EqualsTo => eq
@@ -435,7 +485,7 @@ private[sql] trait SelectPlanner {
         // a join with ON conditions: the AND conditions that only read columns of the base table (qualified by its alias or name) filter the
         // base table first, on the original paths and before the alias and $lookup stages; the other conditions stay after the join
         val baseFilterFirst = alias.nonEmpty && Option(plainSelect.getJoins).exists(
-          joins => !joins.isEmpty && joins.asScala.forall(j => j.getOnExpressions != null && !j.getOnExpressions.isEmpty)
+          joins => !joins.isEmpty && joins.asScala.forall(j => onExpressionsOf(plainSelect, j).nonEmpty)
         )
         val remainingWhere: Option[Expression] =
           if (!baseFilterFirst) Option(plainSelect.getWhere)
