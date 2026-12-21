@@ -166,6 +166,45 @@ private[sql] trait SelectPlanner {
     }
   }
 
+  // allow-list of the join kinds, read from the flags of the parsed join: plain, INNER, CROSS and comma joins (with or without ON, the comma join
+  // takes its condition from the WHERE), LEFT [OUTER] and STRAIGHT_JOIN (an inner join) with ON or USING
+  private def rejectUnsupportedJoinKind(join: net.sf.jsqlparser.statement.select.Join): Unit = {
+    val hasCondition = (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) || usingColumnsOf(join).nonEmpty
+    val otherFlags = join.isRight || join.isFull || join.isSemi || join.isApply || join.isAsOf || join.isAny || join.isAll || join.isArray || join.isWindowJoin ||
+      join.isGlobal || join.isFetch
+    val allowed =
+      if (otherFlags) false
+      else if (join.isStraight) !join.isLeft && !join.isOuter
+      else if (join.isLeft) true
+      else !join.isOuter
+    if (!allowed) {
+      val words = List(
+        if (join.isGlobal) Some("GLOBAL") else None,
+        if (join.isLeft) Some("LEFT") else if (join.isRight) Some("RIGHT") else if (join.isFull) Some("FULL") else if (join.isOuter) Some("OUTER") else None,
+        if (join.isSemi) Some("SEMI") else None,
+        if (join.isAsOf) Some("ASOF") else None,
+        if (join.isAny) Some("ANY") else None,
+        if (join.isAll) Some("ALL") else None,
+        if (join.isArray) Some("ARRAY") else None,
+        if (join.isCross) Some("CROSS") else None
+      ).flatten
+      val message =
+        if (join.isWindowJoin) "JOIN ... WITHIN is not supported"
+        else if (join.isStraight) s"${(words :+ "STRAIGHT_JOIN").mkString(" ")} is not supported"
+        else if (join.isApply) s"${(words :+ "APPLY").mkString(" ")} is not supported"
+        else if (words.nonEmpty) s"${(words :+ "JOIN").mkString(" ")} is not supported"
+        else {
+          val text      = join.toString
+          val fromIndex = text.indexOf(join.getFromItem.toString)
+          s"${if (fromIndex > 0) text.substring(0, fromIndex).trim else "this kind of join"} is not supported"
+        }
+      throw new SqlCommandNotSupportedException(message)
+    }
+    if ((join.isLeft || join.isStraight) && !hasCondition) {
+      throw new SqlCommandNotSupportedException(s"${if (join.isLeft) "LEFT JOIN" else "STRAIGHT_JOIN"} needs ON or USING")
+    }
+  }
+
   private def validateJoins(plainSelect: PlainSelect): Unit = {
     val joins = Option(plainSelect.getJoins).map(_.asScala.toList).getOrElse(List.empty)
     joins.zipWithIndex.foreach {
@@ -173,6 +212,7 @@ private[sql] trait SelectPlanner {
         if (join.isNatural) {
           throw new SqlCommandNotSupportedException("NATURAL JOIN is not supported: name the join columns with ON or USING")
         }
+        rejectUnsupportedJoinKind(join)
         val usingColumns = usingColumnsOf(join)
         if (usingColumns.size > 1) {
           throw new SqlCommandNotSupportedException(s"JOIN USING supports only one column: ${usingColumns.map(_.getColumnName).mkString(", ")}")
@@ -184,7 +224,7 @@ private[sql] trait SelectPlanner {
             }
             // after another join the left side is ambiguous without a schema: only when every earlier join uses the same column it is the base table
             val earlierSame = joins.take(index).forall(
-              earlier => usingColumnsOf(earlier).map(_.getColumnName.toLowerCase) == List(column.getColumnName.toLowerCase)
+              earlier => usingColumnsOf(earlier).map(c => unquoteName(c.getColumnName)) == List(unquoteName(column.getColumnName))
             )
             if (!earlierSame) {
               throw new SqlCommandNotSupportedException("JOIN USING after another join is ambiguous without a schema: use ON with a qualified column")
@@ -434,7 +474,11 @@ private[sql] trait SelectPlanner {
                     (joinSide, localField) match {
                       case (List(foreign: Column), Some(local)) =>
                         lookupMap += "localField"   -> local
-                        lookupMap += "foreignField" -> fieldOf(foreign, joinName).getOrElse("")
+                        val foreignField = fieldOf(foreign, joinName).getOrElse("")
+                        lookupMap += "foreignField" -> foreignField
+                        // SQL NULL semantics: $lookup equality matches null to null and missing, a key that is null or missing matches nothing
+                        // (a foreign row without a key is not a candidate, so a null, missing, empty or null-containing local key finds no row)
+                        lookupMap += "pipeline" -> List(Map("$match" -> Map(foreignField -> Map("$ne" -> org.bson.BsonNull.VALUE))))
                       case _ =>
                         throw new IllegalArgumentException("join on expression must contain collection and lookup collection")
                     }
@@ -461,8 +505,13 @@ private[sql] trait SelectPlanner {
                   case ((_, local, _), i) => s"localVariable$i" -> ("$" + resolveColumn(local.toString, earlierTables)._1)
                 }.toMap
                 val matches = conditions.zipWithIndex.map {
-                  case ((_, _, foreign), i) => Map("$eq" -> List("$$localVariable" + i, "$" + fieldOf(foreign, joinName).getOrElse("")))
-                }
+                  case ((_, _, foreign), i) =>
+                    List(
+                      Map("$eq" -> List("$$localVariable" + i, "$" + fieldOf(foreign, joinName).getOrElse(""))),
+                      // a null or missing key matches nothing
+                      Map("$not" -> List(Map("$in" -> List(Map("$type" -> ("$$localVariable" + i)), List("null", "missing")))))
+                    )
+                }.flatten
                 // without a condition the comma join is a cross join
                 lookupMap += "pipeline" -> (if (matches.isEmpty) List.empty else List(Map("$match" -> Map("$expr" -> Map("$and" -> matches)))))
               }
@@ -471,7 +520,8 @@ private[sql] trait SelectPlanner {
                 aliasList += lookupMap("as").toString
               }
               aggregatePipeline += Map("$lookup" -> lookupMap)
-              aggregatePipeline += Map("$unwind" -> Map("path" -> s"$$${lookupMap("as")}", "preserveNullAndEmptyArrays" -> false))
+              // LEFT JOIN keeps the base row without a match: the joined columns read NULL
+              aggregatePipeline += Map("$unwind" -> Map("path" -> s"$$${lookupMap("as")}", "preserveNullAndEmptyArrays" -> join.isLeft))
             }
           )
         // a merged row of all tables is added here when an unqualified column of a join is used (see resolveColumn)
