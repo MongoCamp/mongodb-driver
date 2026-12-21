@@ -63,15 +63,15 @@ private[jdbc] class ObservableRowSource(observable: Observable[Document], batchS
   private val lock      = new Object
 
   // guarded by `lock`: the subscription may arrive after (or concurrently with) a close
-  private var subscription: Subscription = _
+  private var subscription: Subscription = null
   @volatile private var closed: Boolean  = false
   // the subscription is cancelled (by close() or by a timeout): no further rows are requested
   @volatile private var upstreamCancelled: Boolean = false
 
   // only touched by the caller thread (the constructor included)
   private var outstanding: Long       = batchSize.toLong
-  private var head: Document          = _
-  private var terminal: AnyRef        = _
+  private var head: Document          = null
+  private var terminal: AnyRef        = null
   private var firstBatch: Vector[Document] = Vector.empty
   private var firstIterator: Iterator[Document] = Iterator.empty
 

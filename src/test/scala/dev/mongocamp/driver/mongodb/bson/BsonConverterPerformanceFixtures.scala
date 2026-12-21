@@ -210,7 +210,7 @@ private[bson] object BsonConverterReference extends munit.Assertions {
 
   // classes of this test are converted by reflection; everything else (strings, numbers, dates, enums ...) is unchanged leaf conversion
   private def isReflected(v: AnyRef): Boolean =
-    v.getClass.getName.startsWith("dev.mongocamp.driver.mongodb.bson.BsonConverterPerformanceFixtures") && !v.isInstanceOf[java.lang.Enum[_]]
+    v.getClass.getName.startsWith("dev.mongocamp.driver.mongodb.bson.BsonConverterPerformanceFixtures") && !v.isInstanceOf[java.lang.Enum[?]]
 
   def referenceToBson(value: Any): BsonValue =
     value match {

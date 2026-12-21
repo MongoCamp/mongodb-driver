@@ -200,7 +200,7 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("setTypeMap should not throw an exception") {
-    connection.setTypeMap(new java.util.HashMap[String, Class[_]]())
+    connection.setTypeMap(new java.util.HashMap[String, Class[?]]())
   }
 
   test("setHoldability should not throw an exception") {

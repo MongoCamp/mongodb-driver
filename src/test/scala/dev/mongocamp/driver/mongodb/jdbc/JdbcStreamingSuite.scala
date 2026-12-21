@@ -37,9 +37,9 @@ private class StubSubscription(onRequest: Long => Unit = _ => ()) extends Subscr
   */
 private class StubObservable(emit: Observer[Document] => Unit, autoSubscribe: Boolean = true, val subscription: StubSubscription = new StubSubscription)
     extends Observable[Document] {
-  @volatile var observer: Observer[Document] = _
+  @volatile var observer: Observer[Document] = null
 
-  override def subscribe(o: Observer[_ >: Document]): Unit = {
+  override def subscribe(o: Observer[? >: Document]): Unit = {
     observer = o.asInstanceOf[Observer[Document]]
     if (autoSubscribe) observer.onSubscribe(subscription)
     emit(observer)

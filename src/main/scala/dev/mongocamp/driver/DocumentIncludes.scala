@@ -13,7 +13,7 @@ import scala.jdk.CollectionConverters._
 import scala.language.implicitConversions
 
 trait DocumentIncludes {
-  implicit def mapToBson(value: Map[_, _]): Bson = Converter.toDocument(value)
+  implicit def mapToBson(value: Map[?, ?]): Bson = Converter.toDocument(value)
 
   implicit def luceneQueryBson(query: Query): Bson = LuceneQueryConverter.toDocument(query)
 

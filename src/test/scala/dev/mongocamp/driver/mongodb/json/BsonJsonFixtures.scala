@@ -66,7 +66,7 @@ private[mongodb] object BsonJsonFixtures {
         .map(
           key => (key, refEncodeAnyToJson(a(key)))
         )
-        .toList: _*
+        .toList*
     )
   }
 

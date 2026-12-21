@@ -715,8 +715,8 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                       ))
                   }
               }
-              // javadoc order: NON_UNIQUE, TYPE, INDEX_NAME, ORDINAL_POSITION
-              rows.sortBy(_._1)(Ordering.Tuple4(Ordering.Boolean, Ordering.Int, Ordering.String, Ordering.Int)).map(row => ordered(row._2))
+              // the implicit Ordering of the tuple sorts NON_UNIQUE, TYPE, INDEX_NAME, ORDINAL_POSITION in this order
+              rows.sortBy(_._1).map(row => ordered(row._2))
             }
           )
     )
@@ -822,7 +822,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     if (iface != null && iface.isInstance(this)) iface.cast(this) else throw new java.sql.SQLException("not a wrapper for " + iface)
   }
 
-  override def isWrapperFor(iface: Class[_]): Boolean = iface != null && iface.isInstance(this)
+  override def isWrapperFor(iface: Class[?]): Boolean = iface != null && iface.isInstance(this)
 }
 
 object MongoDatabaseMetaData {
