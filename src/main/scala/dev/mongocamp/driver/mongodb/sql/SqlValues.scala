@@ -154,6 +154,7 @@ private[sql] trait SqlValues {
   private[sql] def parameterKind(name: String): String = structuredParameters.get(name) match {
     case Some(_: org.bson.BsonDocument) | Some(_: org.bson.BsonArray) | None => "a document or array parameter"
     case Some(_: org.bson.BsonBinary)                                        => "a byte array parameter"
+    case Some(_: org.bson.BsonObjectId)                                      => "an ObjectId parameter"
     case _                                                                   => "a bound NaN, Infinity or decimal parameter"
   }
 
