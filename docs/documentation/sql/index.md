@@ -108,4 +108,4 @@ A `WHERE` on a single table with an alias (`FROM people p WHERE p.age > 30`) rea
 
 ## Date literals
 
-Date and timestamp literals are interpreted in the time zone of the JVM (`user.timezone`), then stored as UTC dates.
+Date and timestamp literals are interpreted in the time zone of the JVM (`user.timezone`).
