@@ -5,7 +5,6 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.ConfigHelper
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.sync.SyncDirection.SyncDirection
-import dev.mongocamp.driver.mongodb.sync.SyncStrategy.SyncStrategy
 import java.util.Date
 import org.mongodb.scala.bson.BsonValue
 import org.mongodb.scala.documentToUntypedDocument
@@ -46,11 +45,13 @@ import scala.concurrent.duration.SECONDS
   *
   * All waits use the configured `dev.mongocamp.mongodb.sync.maxWait` (seconds).
   */
+// the deprecated syncStrategy parameter (and the members the compiler generates for it) stays for source compatibility until removal
+@annotation.nowarn("cat=deprecation&msg=[sS]yncStrategy")
 case class MongoSyncOperation(
   collectionName: String,
   syncDirection: SyncDirection = SyncDirection.SourceToTarget,
   @deprecated("only SyncAll exists; parameter has no effect", "4.0.0")
-  syncStrategy: SyncStrategy = SyncStrategy.SyncAll,
+  syncStrategy: SyncStrategy.SyncStrategy = SyncStrategy.SyncAll,
   idColumnName: String = DatabaseProvider.ObjectIdKey,
   batchSize: Int = MongoSyncOperation.BatchSize
 ) extends LazyLogging

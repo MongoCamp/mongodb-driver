@@ -19,7 +19,8 @@ class ReviewFileUtilsSuite extends munit.FunSuite {
         override def getInputStream: java.io.InputStream = new ByteArrayInputStream(data)
       }
     }
-    val file = FileUtils.getFile(new URL(null, "mem://data/big.bin", handler))
+    // URL.of(URI, handler) needs JDK 20+, a custom stream handler has no other constructor
+    @annotation.nowarn("cat=deprecation") val file = FileUtils.getFile(new URL(null, "mem://data/big.bin", handler))
     try {
       assertEquals(file.size, data.length.toLong)
       assertEquals(sha(file.byteArray), sha(data))
