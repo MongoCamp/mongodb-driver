@@ -6,7 +6,7 @@ The driver supports an automated detection of the schema of an existing collecti
 ### Schema Analysis
 Analyse a collection to detect the values for each field and the percentage distribution of the types. 
 
-`percentageOfAnalysed` is the fraction of the collection that was analysed (`sample / count`, for example `0.1` for `sample = Some(100)` on 1 000 documents, about `1.0` for a full analysis, `0.0` for an empty collection). `count` is the estimated document count of the collection (`estimatedDocumentCount`), so the value is clamped to `0.0` to `1.0` and a full analysis is not guaranteed to be exactly `1.0`. Before 4.0 it was computed with an integer division and was `0` whenever fewer documents than the collection holds were analysed.
+`percentageOfAnalysed` is the fraction of the collection that was analysed (`sample / count`, for example `0.1` for `sample = Some(100)` on 1 000 documents, about `1.0` for a full analysis, `0.0` for an empty collection). `count` is the estimated document count of the collection (`estimatedDocumentCount`), so the value is clamped to `0.0` to `1.0` and a full analysis is not guaranteed to be exactly `1.0`: with an overestimated count it can be below `1.0`. To tell a sample from a full analysis compare with the `sample` argument you passed, not with `percentageOfAnalysed < 1.0`. Before 4.0 it was computed with an integer division and was `0` whenever fewer documents than the collection holds were analysed.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/schema/SchemaSuite.scala#schema-analysis
 
