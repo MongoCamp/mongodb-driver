@@ -22,6 +22,49 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(BsonConverter.toBson(Array[Byte](1, 2)), BsonBinary(Array[Byte](1, 2)))
   }
 
+  test("BsonConverter converts a java.util.Set to a BsonArray") {
+    val set = new java.util.LinkedHashSet[String]()
+    set.add("a")
+    set.add("b")
+    assertEquals(BsonConverter.toBson(set), BsonArray("a", "b"))
+    assertEquals(BsonConverter.toBson(new java.util.ArrayDeque[Int](java.util.Arrays.asList(1, 2))), BsonArray(1, 2))
+  }
+
+  test("BsonConverter converts values of Enumeration subclasses like plain Enumeration values") {
+    assertEquals(BsonConverter.toBson(PlainEnum.First), BsonString("First"))
+    assertEquals(BsonConverter.toBson(CustomEnum.Custom), BsonString("Custom"))
+    assertEquals(BsonConverter.toBson(Map("e" -> CustomEnum.Custom)), BsonDocument("e" -> BsonString("Custom")))
+  }
+
+  test("BsonConverter throws an IllegalArgumentException for cyclic collections") {
+    val map = new java.util.HashMap[String, Any]()
+    map.put("self", map)
+    val ex = intercept[IllegalArgumentException](BsonConverter.toBson(map))
+    assert(ex.getMessage.contains("cyclic"))
+
+    val list = new java.util.ArrayList[Any]()
+    list.add(list)
+    intercept[IllegalArgumentException](BsonConverter.toBson(list))
+
+    val buffer = ArrayBuffer[Any]()
+    buffer += buffer
+    intercept[IllegalArgumentException](BsonConverter.toBson(buffer))
+
+    val a = new java.util.HashMap[String, Any]()
+    val b = new java.util.HashMap[String, Any]()
+    a.put("b", b)
+    b.put("a", a)
+    intercept[IllegalArgumentException](BsonConverter.toBson(a))
+  }
+
+  test("BsonConverter accepts the same collection instance used twice without a cycle") {
+    val shared = java.util.Arrays.asList(1, 2)
+    val map    = new java.util.HashMap[String, Any]()
+    map.put("x", shared)
+    map.put("y", shared)
+    assertEquals(BsonConverter.toBson(map), BsonDocument("x" -> BsonArray(1, 2), "y" -> BsonArray(1, 2)))
+  }
+
   test("BsonConverter convert values to BSON") {
     assertEquals(BsonConverter.toBson(3), BsonInt32(3))
     assertEquals(BsonConverter.toBson(3L), BsonInt64(3))
@@ -485,5 +528,14 @@ private object BsonConverterSuite {
 
   class CycB {
     var a: CycA = null
+  }
+
+  object PlainEnum extends Enumeration {
+    val First = Value("First")
+  }
+
+  object CustomEnum extends Enumeration {
+    protected class CustomVal(name: String) extends Val(name)
+    val Custom: Value = new CustomVal("Custom")
   }
 }
