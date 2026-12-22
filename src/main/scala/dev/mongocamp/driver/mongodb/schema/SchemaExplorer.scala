@@ -214,41 +214,47 @@ class SchemaExplorer {
     map.put(objectName, jsonSchemaDefinition)
   }
 
-  private case class JsonSchemaFieldType(name: String, pattern: Option[String] = None, format: Option[String] = None)
+  private[schema] case class JsonSchemaFieldType(
+      name: Option[String],
+      pattern: Option[String] = None,
+      format: Option[String] = None,
+      contentEncoding: Option[String] = None,
+      bsonType: Option[String] = None
+  )
 
-  private def convertFieldType(fieldType: String): JsonSchemaFieldType = {
-    val numberTypes     = List("double", "float")
-    val fullNumberTypes = List("int", "long")
-    if (fieldType.equalsIgnoreCase("objectId")) {
-      JsonSchemaFieldType("string", Some("^[a-fA-F0-9]{24}$"))
-    }
-    else if (fieldType.equalsIgnoreCase("bool")) {
-      JsonSchemaFieldType("boolean")
-    }
-    else if (fieldType.equalsIgnoreCase("date")) {
-      JsonSchemaFieldType("string", None, Some("date-time"))
-    }
-    else if (fullNumberTypes.exists(_.equalsIgnoreCase(fieldType))) {
-      JsonSchemaFieldType("integer")
-    }
-    else if (numberTypes.exists(_.equalsIgnoreCase(fieldType))) {
-      JsonSchemaFieldType("number")
-    }
-    else {
-      JsonSchemaFieldType(fieldType)
+  /** Every BSON type gets a valid JSON schema type. A BSON type without a JSON equivalent keeps its name in `x-bsonType`. A type that is unknown has no `type` (any value). */
+  private[schema] def convertFieldType(fieldType: String): JsonSchemaFieldType = {
+    fieldType.toLowerCase(java.util.Locale.ROOT) match {
+      case "objectid"                                        => JsonSchemaFieldType(Some("string"), Some("^[a-fA-F0-9]{24}$"), bsonType = Some("objectId"))
+      case "bool"                                            => JsonSchemaFieldType(Some("boolean"))
+      case "date"                                            => JsonSchemaFieldType(Some("string"), None, Some("date-time"), bsonType = Some("date"))
+      case "int" | "long"                                    => JsonSchemaFieldType(Some("integer"))
+      case "double" | "float"                                => JsonSchemaFieldType(Some("number"))
+      case "decimal"                                         => JsonSchemaFieldType(Some("number"), bsonType = Some("decimal"))
+      case "bindata"                                         => JsonSchemaFieldType(Some("string"), contentEncoding = Some("base64"), bsonType = Some("binData"))
+      case "timestamp"                                       => JsonSchemaFieldType(Some("object"), bsonType = Some("timestamp"))
+      case "minkey"                                          => JsonSchemaFieldType(Some("object"), bsonType = Some("minKey"))
+      case "maxkey"                                          => JsonSchemaFieldType(Some("object"), bsonType = Some("maxKey"))
+      case "regex"                                           => JsonSchemaFieldType(Some("string"), bsonType = Some("regex"))
+      case "javascript"                                      => JsonSchemaFieldType(Some("string"), bsonType = Some("javascript"))
+      case "javascriptwithscope"                             => JsonSchemaFieldType(Some("string"), bsonType = Some("javascriptWithScope"))
+      case "symbol"                                          => JsonSchemaFieldType(Some("string"), bsonType = Some("symbol"))
+      case "dbpointer"                                       => JsonSchemaFieldType(Some("string"), bsonType = Some("dbPointer"))
+      case "undefined"                                       => JsonSchemaFieldType(Some("null"), bsonType = Some("undefined"))
+      case "string"                                          => JsonSchemaFieldType(Some("string"))
+      case "null"                                            => JsonSchemaFieldType(Some("null"))
+      case _                                                 => JsonSchemaFieldType(None, bsonType = Some(fieldType))
     }
   }
 
-  private def scalarSchema(fieldType: String): Map[String, Any] = {
+  private[schema] def scalarSchema(fieldType: String): Map[String, Any] = {
     val convertedFieldType = convertFieldType(fieldType)
     val mutableMap         = mutable.Map[String, Any]()
-    mutableMap.put("type", convertedFieldType.name)
-    convertedFieldType.pattern.foreach(
-      value => mutableMap.put("pattern", value)
-    )
-    convertedFieldType.format.foreach(
-      value => mutableMap.put("format", value)
-    )
+    convertedFieldType.name.foreach(value => mutableMap.put("type", value))
+    convertedFieldType.pattern.foreach(value => mutableMap.put("pattern", value))
+    convertedFieldType.format.foreach(value => mutableMap.put("format", value))
+    convertedFieldType.contentEncoding.foreach(value => mutableMap.put("contentEncoding", value))
+    convertedFieldType.bsonType.foreach(value => mutableMap.put("x-bsonType", value))
     mutableMap.toMap
   }
 
@@ -273,19 +279,29 @@ class SchemaExplorer {
     }
   }
 
-  private def oneOfSchemas(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): List[Map[String, Any]] = {
-    val schemas = field.fieldTypes.map(t => typeSchema(t.fieldType, field, fieldObjectName, map)).distinct
-    // an integer is a number: oneOf would reject every integer if both types were listed
-    if (schemas.contains(Map[String, Any]("type" -> "number"))) schemas.filterNot(_ == Map[String, Any]("type" -> "integer")) else schemas
+  private def typeSchemas(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): List[Map[String, Any]] = {
+    val schemas  = field.fieldTypes.map(t => typeSchema(t.fieldType, field, fieldObjectName, map)).distinct
+    val numbers  = schemas.filter(_.get("type").contains("number"))
+    val integers = schemas.filter(_.get("type").contains("integer"))
+    // an integer is a number and every number schema accepts the others: they are merged to one plain number (the x-bsonType of a decimal is lost)
+    if (numbers.nonEmpty && (numbers.size > 1 || integers.nonEmpty)) {
+      val plainNumber = Map[String, Any]("type" -> "number")
+      val index       = schemas.indexWhere(s => numbers.contains(s) || integers.contains(s))
+      val others      = schemas.filterNot(s => numbers.contains(s) || integers.contains(s))
+      others.patch(math.min(index, others.size), List(plainNumber), 0)
+    }
+    else schemas
   }
 
-  /** The schema of a field or array element: the schema of its only type, otherwise `oneOf` over all its types. */
-  private def schemaOf(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): Map[String, Any] = {
-    val schemas = oneOfSchemas(field, fieldObjectName, map)
-    if (schemas.size == 1) schemas.head else Map[String, Any]("oneOf" -> schemas)
+  /** The schema of a field or array element: the schema of its only type, otherwise `anyOf` over all its types (several BSON types share one JSON type, `oneOf` would reject a value that matches two). A field without a detected type accepts any value (`{}`). */
+  private[schema] def schemaOf(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): Map[String, Any] = {
+    val schemas = typeSchemas(field, fieldObjectName, map)
+    if (schemas.isEmpty) Map[String, Any]()
+    else if (schemas.size == 1) schemas.head
+    else Map[String, Any]("anyOf" -> schemas)
   }
 
-  /** The `items` schema of an array: the schema of the element type, or `oneOf` over all element types. None if no element was analysed. */
+  /** The `items` schema of an array: the schema of the element type, or `anyOf` over all element types. None if no element was analysed. */
   private def itemsSchema(elementField: Option[SchemaAnalysisField], objectName: String, map: mutable.Map[String, JsonSchemaDefinition]): Option[Map[String, Any]] = {
     elementField.flatMap(
       element =>
