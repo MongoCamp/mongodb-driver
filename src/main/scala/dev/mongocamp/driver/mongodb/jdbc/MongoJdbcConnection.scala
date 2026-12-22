@@ -42,6 +42,14 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   /** The server's `buildInfo`, read once per connection by `DatabaseMetaData` (the server version does not change while connected). */
   @volatile private[jdbc] var serverBuildInfo: Option[org.mongodb.scala.bson.collection.immutable.Document] = None
 
+  /** Milliseconds a `getColumns` analysis stays cached on this connection (`0` turns the cache off); every statement that is not a query clears the cache. */
+  @volatile private[jdbc] var columnCacheMillis: Long = 60000L
+
+  private[jdbc] val columnCache =
+    new java.util.concurrent.ConcurrentHashMap[String, (Long, List[dev.mongocamp.driver.mongodb.schema.SchemaAnalysisField])]()
+
+  private[jdbc] def invalidateColumnCache(): Unit = columnCache.clear()
+
   def getDatabaseProvider: DatabaseProvider = databaseProvider
 
   // the open streaming result sets (weak: an unreferenced result set does not stay in the registry), cancelled when the connection closes

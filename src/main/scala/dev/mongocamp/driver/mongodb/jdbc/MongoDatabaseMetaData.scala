@@ -9,6 +9,7 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparato
 import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
+import dev.mongocamp.driver.mongodb.schema.SchemaAnalysisField
 import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
 import dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
 import dev.mongocamp.driver.mongodb.BuildInfo
@@ -423,22 +424,77 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   /** Sample size for the column analysis of `getColumns` (config `dev.mongocamp.mongodb.jdbc.schemaSampleSize`); `None` analyses every document. */
   private[jdbc] def schemaSampleSize: Option[Int] = MongoDatabaseMetaData.configuredSchemaSampleSize
 
+  /**
+    * The analysed fields of every (database, collection) pair. At most `MongoDatabaseMetaData.MaxParallelAnalysis` collections are analysed at the same time on a pool that
+    * lives only for this call; a result is cached on the connection for its column cache time (cleared by every statement that is not a query).
+    */
+  private def analyseColumns(targets: List[(String, String)], sampleSize: Option[Int]): Map[(String, String), List[SchemaAnalysisField]] = {
+    val now      = System.currentTimeMillis()
+    val ttl      = connection.columnCacheMillis
+    val cacheKey = (target: (String, String)) => s"${target._1}$CollectionSeparator${target._2}#${sampleSize.getOrElse(0)}"
+    val cached = targets.flatMap(
+      target =>
+        Option(connection.columnCache.get(cacheKey(target))).filter(entry => ttl > 0 && now - entry._1 < ttl).map(entry => target -> entry._2)
+    ).toMap
+    val missing = targets.filterNot(cached.contains).distinct
+    def analyse(target: (String, String)): List[SchemaAnalysisField] = {
+      val dao = connection.getDatabaseProvider.dao(s"${target._1}$CollectionSeparator${target._2}")
+      new SchemaExplorer().analyzeFields(dao, sample = sampleSize)._2.toList
+    }
+    val computed: Map[(String, String), List[SchemaAnalysisField]] =
+      if (missing.size <= 1) missing.map(target => target -> analyse(target)).toMap
+      else {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(
+          math.min(MongoDatabaseMetaData.MaxParallelAnalysis, missing.size),
+          new java.util.concurrent.ThreadFactory {
+            override def newThread(runnable: Runnable): Thread = {
+              val thread = new Thread(runnable, "mongocamp-jdbc-getcolumns")
+              thread.setDaemon(true)
+              thread
+            }
+          }
+        )
+        try {
+          val futures = missing.map(
+            target =>
+              target -> pool.submit(
+                new java.util.concurrent.Callable[List[SchemaAnalysisField]] {
+                  override def call(): List[SchemaAnalysisField] = analyse(target)
+                }
+              )
+          )
+          futures.map {
+            case (target, future) =>
+              target -> (try future.get()
+              catch {
+                case e: java.util.concurrent.ExecutionException => throw Option(e.getCause).getOrElse(e)
+              })
+          }.toMap
+        }
+        finally pool.shutdownNow()
+      }
+    if (ttl > 0) computed.foreach { case (target, fields) => connection.columnCache.put(cacheKey(target), (now, fields)) }
+    cached ++ computed
+  }
+
   override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = sqlErrors {
     val schemaMatches     = patternMatcher(schemaPattern)
     val tableNameMatches  = patternMatcher(tableNamePattern)
     val columnNameMatches = patternMatcher(columnNamePattern)
     val databaseNames     = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
-    val documents      = ArrayBuffer[Document]()
-    val schemaExplorer = new SchemaExplorer()
-    val sampleSize     = schemaSampleSize
+    val documents = ArrayBuffer[Document]()
+    val sampleSize = schemaSampleSize
+    // views are listed (JDBC lists view columns), system.* namespaces are not
+    val targets = databaseNames.flatMap(
+      dbName => userCollections(dbName, tableNameMatches).map(_.name).map(table => (dbName, table))
+    )
+    val analysed = analyseColumns(targets, sampleSize)
     databaseNames.map(
       dbName => {
-        // views are listed (JDBC lists view columns), system.* namespaces are not
-        val filtered = userCollections(dbName, tableNameMatches).map(_.name)
+        val filtered = targets.filter(_._1 == dbName).map(_._2)
         filtered.map(
           table => {
-            val dao            = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
-            val (_, analysedFields) = schemaExplorer.analyzeFields(dao, sample = sampleSize)
+            val analysedFields = analysed((dbName, table))
             // the position is the position of the field in the table, the pattern only selects the rows
             val relevantColumns = analysedFields.zipWithIndex.filter {
               case (field, _) => columnNameMatches(field.name)
@@ -826,6 +882,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 }
 
 object MongoDatabaseMetaData {
+
+  /** Number of collections that `getColumns` analyses at the same time. */
+  private[jdbc] val MaxParallelAnalysis = 4
 
   private val SchemaSampleConfigPath  = "dev.mongocamp.mongodb.jdbc"
   private val SchemaSampleDefaultSize = 1000

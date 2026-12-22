@@ -161,7 +161,11 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       val queryHolder = parsed
       val downgraded = explicitUpdatable && queryHolder.isSelect && !queryHolder.updatableSource
       // reads (SELECT, SHOW TABLES/DATABASES, EXECUTE/CALL) run on a read-only connection, everything else is rejected
-      if (!queryHolder.returnsRows) connection.checkWritable()
+      if (!queryHolder.returnsRows) {
+        connection.checkWritable()
+        // an insert, update or DDL changes the columns that getColumns reports
+        connection.invalidateColumnCache()
+      }
       _lastIsQuery = queryHolder.returnsRows
       // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
       val streaming = _fetchSize > 0 && queryHolder.isSelect
@@ -973,6 +977,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       throw new BatchUpdateException("A SELECT can not be part of a batch", Array.empty[Int])
     }
     if (holders.exists(!_.returnsRows)) {
+      connection.invalidateColumnCache()
       try connection.checkWritable()
       catch {
         case e: SQLException => throw new BatchUpdateException(e.getMessage, e.getSQLState, Array.empty[Int], e)
