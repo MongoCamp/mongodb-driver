@@ -173,7 +173,9 @@ trait CirceConverter {
                 .toVector
             )
         }
-      case a: Array[_] if !a.isInstanceOf[Array[Byte]] =>
+      // binary data is a JSON array of numbers, the format of circe's default Array[Byte] decoder (so case classes with binary fields can be read back)
+      case b: Array[Byte] => Json.fromValues(b.iterator.map(x => Json.fromInt(x.toInt)).toVector)
+      case a: Array[_] =>
         guarded(a.asInstanceOf[AnyRef], path) {
           p =>
             Json.fromValues(
@@ -219,7 +221,6 @@ trait CirceConverter {
     }
     converted match {
       case same: org.bson.BsonValue if same eq v => Json.fromString(v.toString)
-      case _: Array[Byte]                        => Json.fromString(v.toString)
       case other                                 => encodeWithPath(other, depth, path)
     }
   }

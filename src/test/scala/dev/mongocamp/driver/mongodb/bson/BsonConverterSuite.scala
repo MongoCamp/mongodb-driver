@@ -15,6 +15,13 @@ import scala.collection.mutable.ArrayBuffer
 class BsonConverterSuite extends munit.FunSuite {
   import BsonConverterSuite._
 
+  test("BsonConverter converts arrays to BsonArray and Array[Byte] to binary") {
+    assertEquals(BsonConverter.toBson(Array("a", "b")), BsonArray("a", "b"))
+    assertEquals(BsonConverter.toBson(Array(1, 2, 3)), BsonArray(1, 2, 3))
+    assertEquals(BsonConverter.toBson(Map("tags" -> Array("x", "y"))), BsonDocument("tags" -> BsonArray("x", "y")))
+    assertEquals(BsonConverter.toBson(Array[Byte](1, 2)), BsonBinary(Array[Byte](1, 2)))
+  }
+
   test("BsonConverter convert values to BSON") {
     assertEquals(BsonConverter.toBson(3), BsonInt32(3))
     assertEquals(BsonConverter.toBson(3L), BsonInt64(3))
