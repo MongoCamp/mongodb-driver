@@ -780,12 +780,29 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
       assert(rs.next())
       assertEquals(rs.getString("guid"), "jdbc-null-text-target")
 
+      // H3: a comparison with NULL is never true, it is rejected instead of silently matching nothing
       val nul = newStatement("SELECT * FROM people WHERE name = ?")
       nul.setString(1, null)
-      assertEquals(nul.executeQuery().next(), false)
+      val error = intercept[SQLException](nul.executeQuery())
+      assert(error.getMessage.contains("IS NULL"), error.getMessage)
+
+      // as the value of an INSERT or UPDATE SET, setString(null) still stores NULL
+      val insert = newStatement("INSERT INTO prepared_string_null (name, note) VALUES (?, ?)")
+      insert.setString(1, "n1")
+      insert.setString(2, null)
+      insert.executeUpdate()
+      val stored = provider.dao("prepared_string_null").find().resultList().head.toBsonDocument
+      assertEquals(stored.getString("name").getValue, "n1")
+      assert(stored.containsKey("note") && stored.get("note").isNull, stored.toString)
+      val update = newStatement("UPDATE prepared_string_null SET name = ? WHERE name = 'n1'")
+      update.setString(1, null)
+      update.executeUpdate()
+      val updated = provider.dao("prepared_string_null").find().resultList().head.toBsonDocument
+      assert(updated.containsKey("name") && updated.get("name").isNull, updated.toString)
     }
     finally {
       PersonDAO.deleteOne(equal("guid", "jdbc-null-text-target")).result()
+      provider.dao("prepared_string_null").drop().result()
     }
   }
 
