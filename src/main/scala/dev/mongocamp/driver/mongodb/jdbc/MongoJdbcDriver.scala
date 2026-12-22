@@ -37,22 +37,6 @@ class MongoJdbcDriver extends java.sql.Driver {
   }
 
   private def connectInternal(url: String, info: Properties): Connection = {
-    try connectInternal(url, Option(info).getOrElse(new Properties()))
-    catch {
-      case e: java.sql.SQLException => throw e
-      case e: Exception             => throw new java.sql.SQLException(s"Could not connect to '${url.replaceFirst("//[^/@]*@", "//")}': ${e.getMessage}", e)
-    }
-  }
-
-  private def connectInternal(url: String, info: Properties): Connection = {
-    try connectInternal(url, Option(info).getOrElse(new Properties()))
-    catch {
-      case e: java.sql.SQLException => throw e
-      case e: Exception             => throw new java.sql.SQLException(s"Could not connect to '${url.replaceFirst("//[^/@]*@", "//")}': ${e.getMessage}", e)
-    }
-  }
-
-  private def connectInternal(url: String, info: Properties): Connection = {
 
     val connectionUrl = url.replaceFirst("^jdbc:", "")
     val username      = Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser)).filter(_.trim.nonEmpty)
