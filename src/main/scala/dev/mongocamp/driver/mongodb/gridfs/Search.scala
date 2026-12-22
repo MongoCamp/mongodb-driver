@@ -1,5 +1,6 @@
 package dev.mongocamp.driver.mongodb.gridfs
 
+import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.bson.ObjectId
@@ -18,7 +19,7 @@ abstract class Search extends Base {
   def findById(oid: ObjectId): GridFSFindObservable = find(equal(DatabaseProvider.ObjectIdKey, oid))
 
   def find(key: String, value: Any): GridFSFindObservable =
-    find(equal(key, value))
+    find(equal(key, BsonConverter.toBson(value)))
 
   def findByMetadataValue(key: String, value: Any): GridFSFindObservable =
     find(createMetadataKey(key), value)
