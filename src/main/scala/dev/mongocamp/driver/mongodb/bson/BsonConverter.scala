@@ -146,7 +146,7 @@ object BsonConverter {
           BsonNull()
         }
       case v: Any if converterPlugin.hasCustomClass(v) =>
-        converterPlugin.convert(v, visiting)
+        converterPlugin.toBson(v)
       case b: Boolean                       => BsonBoolean(b)
       case s: String                        => BsonString(s)
       case c: Char                          => BsonString(c.toString)
