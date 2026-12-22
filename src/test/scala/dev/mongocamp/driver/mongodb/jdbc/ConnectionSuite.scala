@@ -18,7 +18,7 @@ class ConnectionSuite extends BaseJdbcSuite {
     val connectionUrl =
       TestServer.jdbcUrl
     val propertiesInfo = driver.getPropertyInfo(connectionUrl, new Properties())
-    assertEquals(propertiesInfo.length, 6)
+    assertEquals(propertiesInfo.length, 7)
   }
 
   test("getDatabaseProvider should return the database provider") {
@@ -128,6 +128,42 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?a=1&Transactions=strict&b=2", "transactions"), "mongodb://h/db?a=1&b=2")
     assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?a=1&transactions=", "transactions"), "mongodb://h/db?a=1")
     assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db", "transactions"), "mongodb://h/db")
+  }
+
+  test("only a user or only a password in the properties fails to connect instead of connecting without credentials") {
+    val url = "jdbc:mongodb://localhost:27017/db"
+    List("user", "password").foreach {
+      key =>
+        val properties = new Properties()
+        properties.setProperty(key, "x")
+        val e = intercept[java.sql.SQLException](new MongoJdbcDriver().connect(url, properties))
+        assert(e.getMessage.contains("together"), e.getMessage)
+    }
+  }
+
+  test("the credentials in a URL are masked up to the last @ before the query, also when the password contains a slash") {
+    assertEquals(MongoJdbcDriver.maskCredentials("jdbc:mongodb://u:pa/ss@host:27017/db?a=1"), "jdbc:mongodb://host:27017/db?a=1")
+    assertEquals(MongoJdbcDriver.maskCredentials("mongodb://u:p@a@host/db"), "mongodb://host/db")
+    assertEquals(MongoJdbcDriver.maskCredentials("mongodb://host/db?authSource=a@b"), "mongodb://host/db?authSource=a@b")
+    assertEquals(MongoJdbcDriver.maskCredentials("mongodb://host"), "mongodb://host")
+  }
+
+  test("the columnCacheSeconds option is read from the property and the URL, the URL wins, invalid values fail") {
+    assertEquals(MongoJdbcDriver.parseColumnCacheSeconds(None), 0L)
+    assertEquals(MongoJdbcDriver.parseColumnCacheSeconds(Some(" 30 ")), 30000L)
+    intercept[java.sql.SQLException](MongoJdbcDriver.parseColumnCacheSeconds(Some("-1")))
+    intercept[java.sql.SQLException](MongoJdbcDriver.parseColumnCacheSeconds(Some("abc")))
+    val off = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties()).asInstanceOf[MongoJdbcConnection]
+    try assertEquals(off.columnCacheMillis, 0L)
+    finally off.close()
+    val properties = new Properties()
+    properties.setProperty("columnCacheSeconds", "5")
+    val fromProperty = new MongoJdbcDriver().connect(TestServer.jdbcUrl, properties).asInstanceOf[MongoJdbcConnection]
+    try assertEquals(fromProperty.columnCacheMillis, 5000L)
+    finally fromProperty.close()
+    val fromUrl = new MongoJdbcDriver().connect(TestServer.jdbcUrl + "&columnCacheSeconds=7", properties).asInstanceOf[MongoJdbcConnection]
+    try assertEquals(fromUrl.columnCacheMillis, 7000L)
+    finally fromUrl.close()
   }
 
   test("an invalid transactions value fails to connect") {
