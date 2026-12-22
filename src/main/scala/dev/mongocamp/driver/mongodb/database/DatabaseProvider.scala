@@ -405,7 +405,7 @@ object DatabaseProvider {
   private[mongodb] val TransientTransactionErrorLabel = "TransientTransactionError"
 
   // maximum number of repeated runs of the whole transaction block after a TransientTransactionError, 0 (default) = no retry
-  private[database] def configuredTransientRetries: Int =
+  private[mongodb] def configuredTransientRetries: Int =
     try math.max(TransactionConfig.intConfig(TransactionConfigPath, "transientRetries", 0), 0)
     catch {
       case _: com.typesafe.config.ConfigException => 0
