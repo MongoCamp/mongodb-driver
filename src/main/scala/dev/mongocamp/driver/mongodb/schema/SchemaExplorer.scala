@@ -360,7 +360,11 @@ class SchemaExplorer {
         document => document.getString("n").equalsIgnoreCase("_id")
       )
       .map(_.getLongValue("c"))
-    val sampledDataCount = sampledDataCountOption.getOrElse(0L)
+    // without an _id (e.g. a view that projects it away) the documents are counted separately
+    val sampledDataCount = sampledDataCountOption.getOrElse {
+      val total = dao.count().result()
+      sample.fold(total)(size => math.min(size.toLong, total))
+    }
     val fieldsMap        = mutable.Map[String, SchemaAnalysisField]()
     fieldsMap.put(emptyField.name, emptyField.copy(count = sampledDataCount, subFields = ArrayBuffer()))
     dbResponse.foreach(
@@ -379,7 +383,7 @@ class SchemaExplorer {
           parentName = parentFields._1.mkString(".")
         }
         else {
-          percentage = fieldCount / sampledDataCount.toDouble
+          percentage = if (sampledDataCount > 0) fieldCount / sampledDataCount.toDouble else 0.0
         }
 
         val parent = fieldsMap.getOrElse(
@@ -391,7 +395,7 @@ class SchemaExplorer {
         )
 
         if (fullName.contains(NameSeparator)) {
-          percentage = fieldCount.toDouble / parent.count.toDouble
+          percentage = if (parent.count > 0) fieldCount.toDouble / parent.count.toDouble else 0.0
         }
         val types: List[SchemaAnalysisFieldType] = documentMap
           .get("T")
@@ -401,7 +405,7 @@ class SchemaExplorer {
             typeDocument => {
               val doc                         = documentFromScalaMap(typeDocument)
               val count                       = doc.getLongValue("c")
-              val fieldTypePercentage: Double = count.toDouble / parent.count.toDouble
+              val fieldTypePercentage: Double = if (parent.count > 0) count.toDouble / parent.count.toDouble else 0.0
               SchemaAnalysisFieldType(doc.getStringValue("t"), count, fieldTypePercentage)
             }
           )
