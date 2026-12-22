@@ -19,7 +19,7 @@ object ServerConfig extends ConfigHelper {
   val DefaultPort       = 28018
 
   def serverBackendFromString(backendName: String): ServerBackend.Value =
-    if (ServerBackend.H2.toString.toLowerCase.equals(backendName.toLowerCase)) {
+    if (ServerBackend.H2.toString.toLowerCase(java.util.Locale.ROOT).equals(backendName.toLowerCase(java.util.Locale.ROOT))) {
       ServerBackend.H2
     }
     else {

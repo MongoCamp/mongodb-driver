@@ -92,7 +92,7 @@ private[sql] trait SqlValues {
       case _: NullValue => null
       case e: Concat                                 => Map("$concat" -> List(convertValue(e.getLeftExpression), convertValue(e.getRightExpression)))
       case t: TimeKeyExpression =>
-        t.getStringValue.toUpperCase match {
+        t.getStringValue.toUpperCase(java.util.Locale.ROOT) match {
           case "CURRENT_TIMESTAMP" => new Date()
           case "NOW"               => new Date()
           case _                   => t.getStringValue
