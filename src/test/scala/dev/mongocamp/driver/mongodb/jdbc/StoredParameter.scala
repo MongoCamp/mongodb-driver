@@ -7,7 +7,8 @@ import java.sql.Timestamp
 import java.util.Calendar
 import scala.util.Try
 
-/** Reads the stored value of an IN parameter of a MongoPreparedStatement. The CallableStatement getters of the statement are not supported (no OUT parameters). */
+/** Reads the stored value of an IN parameter of a MongoPreparedStatement. The CallableStatement getters of the statement are not supported (no OUT parameters).
+  */
 class StoredParameter(statement: AnyRef) {
   private val ps = statement.asInstanceOf[MongoPreparedStatement]
 
@@ -15,25 +16,68 @@ class StoredParameter(statement: AnyRef) {
 
   def getObject(index: Int): AnyRef = getString(index)
 
-  def getBoolean(index: Int): Boolean = ps.storedParameter(index).flatMap(v => Try(v.toBoolean).toOption).getOrElse(false)
+  def getBoolean(index: Int): Boolean = ps
+    .storedParameter(index)
+    .flatMap(
+      v => Try(v.toBoolean).toOption
+    )
+    .getOrElse(false)
 
-  def getByte(index: Int): Byte = ps.storedParameter(index).flatMap(v => Try(v.toByte).toOption).getOrElse(Byte.MinValue)
+  def getByte(index: Int): Byte = ps
+    .storedParameter(index)
+    .flatMap(
+      v => Try(v.toByte).toOption
+    )
+    .getOrElse(Byte.MinValue)
 
-  def getShort(index: Int): Short = ps.storedParameter(index).flatMap(v => Try(v.toShort).toOption).getOrElse(Short.MinValue)
+  def getShort(index: Int): Short = ps
+    .storedParameter(index)
+    .flatMap(
+      v => Try(v.toShort).toOption
+    )
+    .getOrElse(Short.MinValue)
 
-  def getInt(index: Int): Int = ps.storedParameter(index).flatMap(v => Try(v.toInt).toOption).getOrElse(Int.MinValue)
+  def getInt(index: Int): Int = ps
+    .storedParameter(index)
+    .flatMap(
+      v => Try(v.toInt).toOption
+    )
+    .getOrElse(Int.MinValue)
 
-  def getLong(index: Int): Long = ps.storedParameter(index).flatMap(v => Try(v.toLong).toOption).getOrElse(Long.MinValue)
+  def getLong(index: Int): Long = ps
+    .storedParameter(index)
+    .flatMap(
+      v => Try(v.toLong).toOption
+    )
+    .getOrElse(Long.MinValue)
 
-  def getFloat(index: Int): Float = ps.storedParameter(index).flatMap(v => Try(v.toFloat).toOption).getOrElse(Float.MinValue)
+  def getFloat(index: Int): Float = ps
+    .storedParameter(index)
+    .flatMap(
+      v => Try(v.toFloat).toOption
+    )
+    .getOrElse(Float.MinValue)
 
-  def getDouble(index: Int): Double = ps.storedParameter(index).flatMap(v => Try(v.toDouble).toOption).getOrElse(Double.MinValue)
+  def getDouble(index: Int): Double = ps
+    .storedParameter(index)
+    .flatMap(
+      v => Try(v.toDouble).toOption
+    )
+    .getOrElse(Double.MinValue)
 
   def getBigDecimal(index: Int): java.math.BigDecimal =
-    ps.storedParameter(index).flatMap(v => Try(new java.math.BigDecimal(v.toDouble)).toOption).orNull
+    ps.storedParameter(index)
+      .flatMap(
+        v => Try(new java.math.BigDecimal(v.toDouble)).toOption
+      )
+      .orNull
 
   def getBytes(index: Int): Array[Byte] =
-    ps.storedParameter(index).flatMap(v => Try(new dev.mongocamp.driver.mongodb.json.JsonConverter().toObject[Array[Byte]](v)).toOption).orNull
+    ps.storedParameter(index)
+      .flatMap(
+        v => Try(new dev.mongocamp.driver.mongodb.json.JsonConverter().toObject[Array[Byte]](v)).toOption
+      )
+      .orNull
 
   def getDate(index: Int): Date = getDate(index, null)
 
@@ -50,7 +94,11 @@ class StoredParameter(statement: AnyRef) {
   def getTimestamp(index: Int, cal: Calendar): Timestamp = getTimestamp(index)
 
   def getURL(index: Int): java.net.URL =
-    Option(getString(index)).flatMap(v => Try(new java.net.URI(v).toURL).toOption).orNull
+    Option(getString(index))
+      .flatMap(
+        v => Try(new java.net.URI(v).toURL).toOption
+      )
+      .orNull
 }
 
 object StoredParameter {

@@ -1,4 +1,5 @@
 package dev.mongocamp.driver.mongodb.json
+import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.json.model.FooBar
 import dev.mongocamp.driver.mongodb.json.model.HelloWorld
 import dev.mongocamp.driver.mongodb.json.model.HelloWorld2
@@ -6,7 +7,6 @@ import dev.mongocamp.driver.mongodb.json.model.HelloWorld3
 import dev.mongocamp.driver.mongodb.json.model.HelloWorld4
 import io.circe.Decoder
 import io.circe.DecodingFailure
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import io.circe.ParsingFailure
 import org.bson.types.ObjectId
 import org.typelevel.jawn.IncompleteParseException
@@ -38,7 +38,7 @@ class JsonConversionSuite extends munit.FunSuite {
 
   test("Convert Case Class with Any to Json") {
     // #region known-issue-any-format
-    val isScala3 = scala.util.Properties.versionNumberString.startsWith("3.")
+    val isScala3         = scala.util.Properties.versionNumberString.startsWith("3.")
     val jString3: String = if (isScala3) {
       jsonConverter.toJson(HelloWorld3("servus", "welt"))
     }
@@ -78,7 +78,10 @@ class JsonConversionSuite extends munit.FunSuite {
       jsonConverter.toObjectRaw[List[String]](""),
       Left(value = ParsingFailure(message = "exhausted input", underlying = IncompleteParseException(msg = "exhausted input")))
     )
-    assertEquals(jsonConverter.toObjectRaw[List[String]]("{}").swap.getOrElse(fail("expected a Left")).getMessage, "DecodingFailure at : Got value '{}' with wrong type, expecting array")
+    assertEquals(
+      jsonConverter.toObjectRaw[List[String]]("{}").swap.getOrElse(fail("expected a Left")).getMessage,
+      "DecodingFailure at : Got value '{}' with wrong type, expecting array"
+    )
   }
 
   test("Convert Json to Case Class") {
@@ -100,12 +103,15 @@ class JsonConversionSuite extends munit.FunSuite {
   }
 
   test("invalid ObjectId field is None for toObjectOption and a DecodingFailure for toObjectRaw") {
-    implicit val idDecoder: Decoder[ObjectId] = jsonConverter.ObjectIdCodec
+    implicit val idDecoder: Decoder[ObjectId]           = jsonConverter.ObjectIdCodec
     implicit val holderDecoder: Decoder[ObjectIdHolder] =
       Decoder.instance(_.downField("id").as[ObjectId].map(ObjectIdHolder.apply))
     assertEquals(jsonConverter.toObjectOption[ObjectIdHolder]("{\"id\":\"xyz\"}"), None)
     assert(jsonConverter.toObjectRaw[ObjectIdHolder]("{\"id\":\"xyz\"}").left.exists(_.isInstanceOf[DecodingFailure]))
-    assertEquals(jsonConverter.toObjectOption[ObjectIdHolder]("{\"id\":\"507f1f77bcf86cd799439011\"}"), Some(ObjectIdHolder(new ObjectId("507f1f77bcf86cd799439011"))))
+    assertEquals(
+      jsonConverter.toObjectOption[ObjectIdHolder]("{\"id\":\"507f1f77bcf86cd799439011\"}"),
+      Some(ObjectIdHolder(new ObjectId("507f1f77bcf86cd799439011")))
+    )
   }
 }
 

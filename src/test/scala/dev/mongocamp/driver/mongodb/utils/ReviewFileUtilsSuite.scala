@@ -12,15 +12,18 @@ class ReviewFileUtilsSuite extends munit.FunSuite {
   private def sha(bytes: Array[Byte]): String = MessageDigest.getInstance("SHA-256").digest(bytes).map("%02x".format(_)).mkString
 
   test("getFile copies a 20 MB non-file URL with size and checksum intact") {
-    val data = Array.tabulate[Byte](20 * 1024 * 1024)(i => ((i * 31) ^ (i >> 8)).toByte)
+    val data = Array.tabulate[Byte](20 * 1024 * 1024)(
+      i => ((i * 31) ^ (i >> 8)).toByte
+    )
     val handler = new URLStreamHandler {
       override def openConnection(u: URL): URLConnection = new URLConnection(u) {
-        override def connect(): Unit = ()
+        override def connect(): Unit                     = ()
         override def getInputStream: java.io.InputStream = new ByteArrayInputStream(data)
       }
     }
     // URL.of(URI, handler) needs JDK 20+, a custom stream handler has no other constructor
-    @annotation.nowarn("cat=deprecation") val file = FileUtils.getFile(new URL(null, "mem://data/big.bin", handler))
+    @annotation.nowarn("cat=deprecation")
+    val file = FileUtils.getFile(new URL(null, "mem://data/big.bin", handler))
     try {
       assertEquals(file.size, data.length.toLong)
       assertEquals(sha(file.byteArray), sha(data))

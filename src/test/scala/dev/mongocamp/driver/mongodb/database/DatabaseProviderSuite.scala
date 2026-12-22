@@ -4,11 +4,11 @@ import better.files.Resource
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
-import org.mongodb.scala.documentToUntypedDocument
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.Document
 import org.mongodb.scala.MongoClient
 
@@ -77,8 +77,8 @@ class DatabaseProviderSuite extends BasePersonSuite {
   }
 
   private class CountingProvider extends DatabaseProvider(MongoConfig("counting_provider_test")) {
-    val created                = new AtomicInteger(0)
-    val clients                = new ConcurrentLinkedQueue[MongoClient]()
+    val created                                        = new AtomicInteger(0)
+    val clients                                        = new ConcurrentLinkedQueue[MongoClient]()
     override protected def createClient(): MongoClient = {
       created.incrementAndGet()
       Thread.sleep(20)
@@ -113,8 +113,14 @@ class DatabaseProviderSuite extends BasePersonSuite {
       }
       assert(ready.await(10, TimeUnit.SECONDS))
       start.countDown()
-      workers.foreach((w: Thread) => w.join(10000))
-      assert(workers.forall((w: Thread) => !w.isAlive))
+      workers.foreach(
+        (w: Thread) => w.join(10000)
+      )
+      assert(
+        workers.forall(
+          (w: Thread) => !w.isAlive
+        )
+      )
       assertEquals(p.created.get(), 1)
       assertEquals(seen.size(), threads)
     }
@@ -158,8 +164,14 @@ class DatabaseProviderSuite extends BasePersonSuite {
     }
     assert(ready.await(10, TimeUnit.SECONDS))
     start.countDown()
-    workers.foreach((w: Thread) => w.join(10000))
-    assert(workers.forall((w: Thread) => !w.isAlive))
+    workers.foreach(
+      (w: Thread) => w.join(10000)
+    )
+    assert(
+      workers.forall(
+        (w: Thread) => !w.isAlive
+      )
+    )
     results.toArray.toList.asInstanceOf[List[T]]
   }
 
@@ -193,12 +205,7 @@ class DatabaseProviderSuite extends BasePersonSuite {
     var blocks  = 0
     var commits = 0
     var aborts  = 0
-    val result = DatabaseProvider.runTransaction(
-      { blocks += 1; 42 },
-      { commits += 1; if (commits == 1) throw unknownCommitResult() },
-      aborts += 1,
-      3
-    )
+    val result  = DatabaseProvider.runTransaction({ blocks += 1; 42 }, { commits += 1; if (commits == 1) throw unknownCommitResult() }, aborts += 1, 3)
     assertEquals(result, 42)
     assertEquals(commits, 2)
     assertEquals(aborts, 0)
@@ -252,9 +259,7 @@ class DatabaseProviderSuite extends BasePersonSuite {
 
   test("commit is not retried with commitRetries 0") {
     var commits = 0
-    intercept[com.mongodb.MongoException](
-      DatabaseProvider.runTransaction[Int](1, { commits += 1; throw unknownCommitResult() }, (), 0)
-    )
+    intercept[com.mongodb.MongoException](DatabaseProvider.runTransaction[Int](1, { commits += 1; throw unknownCommitResult() }, (), 0))
     assertEquals(commits, 1)
   }
 
@@ -264,9 +269,7 @@ class DatabaseProviderSuite extends BasePersonSuite {
     var aborts  = 0
     val error   = new com.mongodb.MongoException("transient")
     error.addLabel(com.mongodb.MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL)
-    intercept[com.mongodb.MongoException](
-      DatabaseProvider.runTransaction[Int]({ blocks += 1; 1 }, { commits += 1; throw error }, aborts += 1, 3)
-    )
+    intercept[com.mongodb.MongoException](DatabaseProvider.runTransaction[Int]({ blocks += 1; 1 }, { commits += 1; throw error }, aborts += 1, 3))
     assertEquals(commits, 1)
     assertEquals(blocks, 1)
     assertEquals(aborts, 0)
@@ -276,9 +279,7 @@ class DatabaseProviderSuite extends BasePersonSuite {
     var commits = 0
     val error   = new com.mongodb.MongoExecutionTimeoutException(50, "max time expired")
     error.addLabel(com.mongodb.MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL)
-    intercept[com.mongodb.MongoExecutionTimeoutException](
-      DatabaseProvider.runTransaction[Int](1, { commits += 1; throw error }, (), 3)
-    )
+    intercept[com.mongodb.MongoExecutionTimeoutException](DatabaseProvider.runTransaction[Int](1, { commits += 1; throw error }, (), 3))
     assertEquals(commits, 1)
   }
 

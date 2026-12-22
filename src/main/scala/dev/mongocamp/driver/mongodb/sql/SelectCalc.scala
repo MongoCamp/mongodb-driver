@@ -8,15 +8,15 @@ import net.sf.jsqlparser.expression.operators.arithmetic.Modulo
 import net.sf.jsqlparser.expression.operators.arithmetic.Multiplication
 import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction
 import net.sf.jsqlparser.expression.operators.relational._
-import net.sf.jsqlparser.expression.Expression
-import net.sf.jsqlparser.expression.LongValue
-import net.sf.jsqlparser.expression.DoubleValue
-import net.sf.jsqlparser.expression.StringValue
-import net.sf.jsqlparser.expression.BooleanValue
-import net.sf.jsqlparser.expression.NullValue
-import net.sf.jsqlparser.expression.JdbcNamedParameter
 import net.sf.jsqlparser.expression.BinaryExpression
+import net.sf.jsqlparser.expression.BooleanValue
+import net.sf.jsqlparser.expression.DoubleValue
+import net.sf.jsqlparser.expression.Expression
+import net.sf.jsqlparser.expression.JdbcNamedParameter
+import net.sf.jsqlparser.expression.LongValue
+import net.sf.jsqlparser.expression.NullValue
 import net.sf.jsqlparser.expression.SignedExpression
+import net.sf.jsqlparser.expression.StringValue
 import net.sf.jsqlparser.expression.TrimFunction
 import net.sf.jsqlparser.schema.Column
 import scala.jdk.CollectionConverters._
@@ -27,7 +27,7 @@ private[sql] object SelectCalc {
 
   private[sql] type SqlFunction = net.sf.jsqlparser.expression.Function
 
-  private[sql] sealed trait CalcKind
+  sealed private[sql] trait CalcKind
   private[sql] case object CalcText   extends CalcKind
   private[sql] case object CalcNumber extends CalcKind
   private[sql] case object CalcOther  extends CalcKind
@@ -39,8 +39,8 @@ private[sql] object SelectCalc {
 
 private[sql] trait SelectCalc {
   self: MongoSqlQueryHolder =>
-  import SelectPlanner._
   import SelectCalc._
+  import SelectPlanner._
 
   private[sql] def selectReject(message: String): Nothing = throw new InvalidStatementException(message)
 
@@ -50,18 +50,17 @@ private[sql] trait SelectCalc {
   }
 
   private[sql] def isLiteralValue(expression: Expression): Boolean = expression match {
-    case _: LongValue | _: DoubleValue | _: StringValue |
-        _: BooleanValue | _: NullValue =>
+    case _: LongValue | _: DoubleValue | _: StringValue | _: BooleanValue | _: NullValue =>
       true
     case p: JdbcNamedParameter => scalarParameter(p.getName).isDefined
-    case _                                                  => false
+    case _                     => false
   }
 
   // a function that is no aggregate function, `||`, the arithmetic operators and a literal (a constant column) of the select list
   private[sql] def isComputedExpression(expression: Expression): Boolean = expression match {
     case _: SqlFunction => !isAggregateFunction(expression)
     case _: TrimFunction | _: Concat | _: Addition | _: Subtraction | _: Multiplication | _: Division | _: Modulo | _: SignedExpression => true
-    case other => isLiteralValue(other)
+    case other                                                                                                                          => isLiteralValue(other)
   }
 
   // a function call (an aggregate or another function) anywhere in the expression
@@ -127,12 +126,12 @@ private[sql] trait SelectCalc {
 
   // the operands of a computed expression (and of a parenthesis)
   private[sql] def computedOperands(expression: Expression): List[Expression] = expression match {
-    case f: SqlFunction                                                       => functionArguments(f)
-    case t: TrimFunction                                                      => List(t.getExpression, t.getFromExpression).filter(_ != null)
+    case f: SqlFunction                                 => functionArguments(f)
+    case t: TrimFunction                                => List(t.getExpression, t.getFromExpression).filter(_ != null)
     case b: BinaryExpression if isComputedExpression(b) => List(b.getLeftExpression, b.getRightExpression)
-    case s: SignedExpression                                                  => List(s.getExpression)
-    case p: ParenthesedExpressionList[?] if p.size == 1                       => List(p.get(0).asInstanceOf[Expression])
-    case _                                                                    => List.empty
+    case s: SignedExpression                            => List(s.getExpression)
+    case p: ParenthesedExpressionList[?] if p.size == 1 => List(p.get(0).asInstanceOf[Expression])
+    case _                                              => List.empty
   }
 
   // the aggregate functions of an expression, also inside functions and arithmetic (ROUND(AVG(age), 1))
@@ -147,7 +146,7 @@ private[sql] trait SelectCalc {
   // NULL; MongoDB would return "" for $toLower, $toUpper and $substrCP and fail for $strLenCP, so these are wrapped. Everything that works on a text
   // converts a number to its text first (textOf, an array or a document is JSON text).
   private[sql] def selectCalc(expression: Expression, column: Column => String, aggregate: SqlFunction => String): Calc = {
-    def calc(e: Expression): Calc = selectCalc(e, column, aggregate)
+    def calc(e: Expression): Calc          = selectCalc(e, column, aggregate)
     def number(c: Calc, what: String): Any = {
       if (c.kind == CalcText) selectReject(s"$what needs numbers, not text")
       c.expression
@@ -160,22 +159,28 @@ private[sql] trait SelectCalc {
           case None       => textOf(c.expression)
         }
     // an integer literal that fits is Int32 (an Int32 column plus 1 stays Int32, MongoDB widens on overflow)
-    def integer(value: Long): Any = if (value.isValidInt) Int.box(value.toInt) else Long.box(value)
+    def integer(value: Long): Any     = if (value.isValidInt) Int.box(value.toInt) else Long.box(value)
     def isNull(variable: String): Any = Map("$eq" -> List(Map("$ifNull" -> List("$$" + variable, null)), null))
     // a function of one text: NULL in, NULL out
     def onText(argument: Expression, result: CalcKind)(build: Any => Any): Calc = {
       val text = calc(argument)
       if (!text.nullable) Calc(build(asText(text)), result, nullable = false)
       else
-        Calc(
-          Map("$let" -> Map("vars" -> Map("v" -> asText(text)), "in" -> Map("$cond" -> List(isNull("v"), null, build("$$v"))))),
-          result,
-          nullable = true
-        )
+        Calc(Map("$let" -> Map("vars" -> Map("v" -> asText(text)), "in" -> Map("$cond" -> List(isNull("v"), null, build("$$v"))))), result, nullable = true)
     }
     def arithmetic(operator: String, operands: Expression*): Calc = {
       val parts = operands.map(calc)
-      Calc(Map(operator -> parts.map(p => number(p, "arithmetic")).toList), CalcNumber, parts.exists(_.nullable))
+      Calc(
+        Map(
+          operator -> parts
+            .map(
+              p => number(p, "arithmetic")
+            )
+            .toList
+        ),
+        CalcNumber,
+        parts.exists(_.nullable)
+      )
     }
     def concatParts(e: Expression): List[Expression] = e match {
       case c: Concat => concatParts(c.getLeftExpression) ++ concatParts(c.getRightExpression)
@@ -190,15 +195,23 @@ private[sql] trait SelectCalc {
       val text      = calc(input)
       val charsCalc = chars.map(calc)
       val base      = Map[String, Any]("input" -> asText(text))
-      Calc(Map(operator -> charsCalc.fold(base)(c => base + ("chars" -> asText(c)))), CalcText, text.nullable || charsCalc.exists(_.nullable))
+      Calc(
+        Map(
+          operator -> charsCalc.fold(base)(
+            c => base + ("chars" -> asText(c))
+          )
+        ),
+        CalcText,
+        text.nullable || charsCalc.exists(_.nullable)
+      )
     }
     def negativeLiteral(e: Expression): Boolean = e match {
       case p: ParenthesedExpressionList[?] if p.size == 1 => negativeLiteral(p.get(0).asInstanceOf[Expression])
-      case s: SignedExpression =>
+      case s: SignedExpression                            =>
         s.getSign == '-' && (unwrapSingle(s.getExpression) match {
           case l: LongValue   => l.getValue > 0
           case d: DoubleValue => d.getValue > 0
-          case _                                           => false
+          case _              => false
         })
       case _ => false
     }
@@ -206,39 +219,67 @@ private[sql] trait SelectCalc {
     // from start to start + length - 1 (`substring('Cheryl', 0, 3)` is 'Ch'); without a length the rest from the start (at least position 1). A negative
     // literal length is rejected, a computed negative length is 0.
     def substring(f: SqlFunction, arguments: List[Expression]): Calc = {
-      val names = Option(f.getNamedParameters).map(_.getNames.asScala.toList.map(n => Option(n).getOrElse("").toLowerCase(java.util.Locale.ROOT))).getOrElse(List.empty)
+      val names = Option(f.getNamedParameters)
+        .map(
+          _.getNames.asScala.toList.map(
+            n => Option(n).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+          )
+        )
+        .getOrElse(List.empty)
       val (source, start, length) = (names, arguments) match {
-        case (List("", "from"), List(s, a))         => (s, a, None)
+        case (List("", "from"), List(s, a))           => (s, a, None)
         case (List("", "from", "for"), List(s, a, b)) => (s, a, Some(b))
-        case (List(), List(s, a))                   => (s, a, None)
-        case (List(), List(s, a, b))                => (s, a, Some(b))
-        case _ => selectReject(s"function ${f.getName} needs a text, a start and optionally a length in the select list")
+        case (List(), List(s, a))                     => (s, a, None)
+        case (List(), List(s, a, b))                  => (s, a, Some(b))
+        case _                                        => selectReject(s"function ${f.getName} needs a text, a start and optionally a length in the select list")
       }
-      length.foreach(l => if (negativeLiteral(l)) selectReject("SUBSTRING needs a length that is not negative"))
-      val text   = calc(source)
-      val from   = calc(start)
-      val count  = length.map(calc)
-      val vars   = Map[String, Any]("v" -> asText(text), "s" -> number(from, "SUBSTRING")) ++ count.map(c => "l" -> number(c, "SUBSTRING"))
-      val checks = (List("v" -> text.nullable, "s" -> from.nullable) ++ count.map(c => "l" -> c.nullable).toList).filter(_._2).map(c => isNull(c._1))
+      length.foreach(
+        l => if (negativeLiteral(l)) selectReject("SUBSTRING needs a length that is not negative")
+      )
+      val text  = calc(source)
+      val from  = calc(start)
+      val count = length.map(calc)
+      val vars  = Map[String, Any]("v" -> asText(text), "s" -> number(from, "SUBSTRING")) ++ count.map(
+        c => "l" -> number(c, "SUBSTRING")
+      )
+      val checks = (List("v" -> text.nullable, "s" -> from.nullable) ++ count
+        .map(
+          c => "l" -> c.nullable
+        )
+        .toList)
+        .filter(_._2)
+        .map(
+          c => isNull(c._1)
+        )
       // the first character (1-based, at least 1) and the number of characters from the (unclamped) start to start + length
       val first = Map("$max" -> List("$$s", 1))
-      val rest = count.fold[Any](Map("$strLenCP" -> "$$v"))(
+      val rest  = count.fold[Any](Map("$strLenCP" -> "$$v"))(
         _ => Map("$max" -> List(Map("$subtract" -> List(Map("$add" -> List("$$s", Map("$max" -> List("$$l", 0)))), first)), 0))
       )
       val body = Map("$substrCP" -> List("$$v", Map("$subtract" -> List(first, 1)), rest))
-      Calc(Map("$let" -> Map("vars" -> vars, "in" -> (if (checks.isEmpty) body else Map("$cond" -> List(Map("$or" -> checks), null, body))))), CalcText, checks.nonEmpty)
+      Calc(
+        Map("$let" -> Map("vars" -> vars, "in" -> (if (checks.isEmpty) body else Map("$cond" -> List(Map("$or" -> checks), null, body))))),
+        CalcText,
+        checks.nonEmpty
+      )
     }
     def coalesce(arguments: List[Expression]): Calc = {
-      val parts = arguments.map(calc)
-      val kinds = parts.map(_.kind).distinct
+      val parts    = arguments.map(calc)
+      val kinds    = parts.map(_.kind).distinct
       val nullable = parts.forall(_.nullable)
       // $ifNull returns a missing last argument as missing (no field), SQL gives NULL
       val last = if (nullable) Map("$ifNull" -> List(parts.last.expression, null)) else parts.last.expression
-      Calc(parts.init.foldRight[Any](last)((part, rest) => Map("$ifNull" -> List(part.expression, rest))), if (kinds.size == 1) kinds.head else CalcOther, nullable)
+      Calc(
+        parts.init.foldRight[Any](last)(
+          (part, rest) => Map("$ifNull" -> List(part.expression, rest))
+        ),
+        if (kinds.size == 1) kinds.head else CalcOther,
+        nullable
+      )
     }
     def function(f: SqlFunction): Calc = {
-      val name      = f.getName.toLowerCase(java.util.Locale.ROOT)
-      val arguments = functionArguments(f)
+      val name                            = f.getName.toLowerCase(java.util.Locale.ROOT)
+      val arguments                       = functionArguments(f)
       def arity(min: Int, max: Int): Unit =
         if (arguments.size < min || arguments.size > max) {
           selectReject(s"function ${f.getName} needs ${if (min == max) min.toString else s"$min to $max"} argument(s) in the select list")
@@ -249,13 +290,19 @@ private[sql] trait SelectCalc {
           concat(arguments)
         case "lower" =>
           arity(1, 1)
-          onText(arguments.head, CalcText)(v => Map("$toLower" -> v))
+          onText(arguments.head, CalcText)(
+            v => Map("$toLower" -> v)
+          )
         case "upper" =>
           arity(1, 1)
-          onText(arguments.head, CalcText)(v => Map("$toUpper" -> v))
+          onText(arguments.head, CalcText)(
+            v => Map("$toUpper" -> v)
+          )
         case "length" | "char_length" =>
           arity(1, 1)
-          onText(arguments.head, CalcNumber)(v => Map("$strLenCP" -> v))
+          onText(arguments.head, CalcNumber)(
+            v => Map("$strLenCP" -> v)
+          )
         case "substring" =>
           substring(f, arguments)
         case "trim" =>
@@ -280,7 +327,15 @@ private[sql] trait SelectCalc {
         case "round" =>
           arity(1, 2)
           val parts = arguments.map(calc)
-          Calc(Map("$round" -> parts.map(p => number(p, "ROUND"))), CalcNumber, parts.exists(_.nullable))
+          Calc(
+            Map(
+              "$round" -> parts.map(
+                p => number(p, "ROUND")
+              )
+            ),
+            CalcNumber,
+            parts.exists(_.nullable)
+          )
         case _ =>
           selectReject(s"function ${f.getName} is not supported in the select list")
       }
@@ -290,7 +345,7 @@ private[sql] trait SelectCalc {
       case c: Column                                      => Calc(column(c), CalcOther, nullable = true)
       case f: SqlFunction if isAggregateFunction(f)       => Calc("$" + aggregate(f), CalcOther, nullable = true)
       case f: SqlFunction                                 => function(f)
-      case t: TrimFunction =>
+      case t: TrimFunction                                =>
         val operator = Option(t.getTrimSpecification).map(_.toString.toUpperCase(java.util.Locale.ROOT)) match {
           case Some("LEADING")  => "$ltrim"
           case Some("TRAILING") => "$rtrim"
@@ -298,18 +353,18 @@ private[sql] trait SelectCalc {
         }
         // TRIM(s), TRIM(BOTH|LEADING|TRAILING FROM s), TRIM('x' FROM s)
         if (t.getFromExpression != null) trim(operator, t.getFromExpression, Option(t.getExpression)) else trim(operator, t.getExpression, None)
-      case c: Concat         => concat(concatParts(c))
-      case b: Addition       => arithmetic("$add", b.getLeftExpression, b.getRightExpression)
-      case b: Subtraction    => arithmetic("$subtract", b.getLeftExpression, b.getRightExpression)
-      case b: Multiplication => arithmetic("$multiply", b.getLeftExpression, b.getRightExpression)
-      case b: Division       => arithmetic("$divide", b.getLeftExpression, b.getRightExpression)
-      case b: Modulo         => arithmetic("$mod", b.getLeftExpression, b.getRightExpression)
+      case c: Concat           => concat(concatParts(c))
+      case b: Addition         => arithmetic("$add", b.getLeftExpression, b.getRightExpression)
+      case b: Subtraction      => arithmetic("$subtract", b.getLeftExpression, b.getRightExpression)
+      case b: Multiplication   => arithmetic("$multiply", b.getLeftExpression, b.getRightExpression)
+      case b: Division         => arithmetic("$divide", b.getLeftExpression, b.getRightExpression)
+      case b: Modulo           => arithmetic("$mod", b.getLeftExpression, b.getRightExpression)
       case s: SignedExpression =>
         if (s.getSign != '-' && s.getSign != '+') selectReject(s"the sign ${s.getSign} is not supported in the select list")
         (s.getSign, unwrapSingle(s.getExpression)) match {
           case ('-', l: LongValue)   => Calc(integer(-l.getValue), CalcNumber, nullable = false)
           case ('-', d: DoubleValue) => Calc(-d.getValue, CalcNumber, nullable = false)
-          case ('-', other) =>
+          case ('-', other)          =>
             val value = calc(other)
             Calc(Map("$multiply" -> List(-1, number(value, "a sign"))), CalcNumber, value.nullable)
           case (_, other) =>
@@ -317,11 +372,11 @@ private[sql] trait SelectCalc {
             number(value, "a sign")
             value
         }
-      case e: LongValue    => Calc(integer(e.getValue), CalcNumber, nullable = false)
-      case e: DoubleValue  => Calc(e.getValue, CalcNumber, nullable = false)
-      case e: StringValue  => Calc(Map("$literal" -> e.getNotExcapedValue), CalcText, nullable = false)
-      case e: BooleanValue => Calc(e.getValue, CalcOther, nullable = false)
-      case _: NullValue    => Calc(null, CalcOther, nullable = true)
+      case e: LongValue                                                  => Calc(integer(e.getValue), CalcNumber, nullable = false)
+      case e: DoubleValue                                                => Calc(e.getValue, CalcNumber, nullable = false)
+      case e: StringValue                                                => Calc(Map("$literal" -> e.getNotExcapedValue), CalcText, nullable = false)
+      case e: BooleanValue                                               => Calc(e.getValue, CalcOther, nullable = false)
+      case _: NullValue                                                  => Calc(null, CalcOther, nullable = true)
       case p: JdbcNamedParameter if scalarParameter(p.getName).isDefined =>
         Calc(scalarParameter(p.getName).get, CalcNumber, nullable = false)
       case other => selectReject(s"expression '$other' is not supported in a function or arithmetic of the select list")

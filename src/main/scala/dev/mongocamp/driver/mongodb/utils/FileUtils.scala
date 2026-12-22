@@ -11,8 +11,8 @@ import java.nio.file.StandardCopyOption
 
 object FileUtils {
 
-  /** Returns the content of the URL as a file. `file:` URLs are returned directly. For all other protocols the content is copied into a temporary file
-    * that is NOT deleted automatically: the caller must delete the returned file when done.
+  /** Returns the content of the URL as a file. `file:` URLs are returned directly. For all other protocols the content is copied into a temporary file that is
+    * NOT deleted automatically: the caller must delete the returned file when done.
     */
   def getFile(url: URL): File = {
     if (url.getProtocol == "file") {
@@ -47,7 +47,7 @@ object FileUtils {
     uri match {
       // a single letter scheme is a Windows drive letter (C:\dir\file)
       case Some(u) if u.getScheme != null && u.getScheme.length > 1 => getFile(u)
-      case _                                                         => File(string)
+      case _                                                        => File(string)
     }
   }
 

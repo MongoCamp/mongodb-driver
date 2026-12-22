@@ -1,26 +1,26 @@
 package dev.mongocamp.driver.mongodb
 
 import better.files.File
-import com.mongodb.MongoBulkWriteException
 import com.mongodb.bulk.BulkWriteError
 import com.mongodb.bulk.BulkWriteInsert
 import com.mongodb.bulk.BulkWriteUpsert
+import com.mongodb.MongoBulkWriteException
+import com.typesafe.config.Config
+import com.typesafe.config.ConfigException
+import com.typesafe.scalalogging.Logger
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.bson.DocumentHelper
 import dev.mongocamp.driver.mongodb.database._
 import dev.mongocamp.driver.mongodb.gridfs.GridFSIo
 import dev.mongocamp.driver.mongodb.operation.Crud
 import dev.mongocamp.driver.mongodb.utils.FileUtils
-import com.typesafe.config.Config
-import com.typesafe.config.ConfigException
-import com.typesafe.scalalogging.Logger
 import io.circe.Decoder
 import java.io.BufferedReader
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.lang.ref.Cleaner
 import java.net.URI
 import java.net.URL
-import java.lang.ref.Cleaner
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -143,9 +143,9 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   private[mongodb] def changeAdapter(observer: CancellableChangeObserver[?, A]): Observer[ChangeStreamDocument[Document]] =
     new Observer[ChangeStreamDocument[Document]] {
-      override def onSubscribe(s: Subscription): Unit = observer.onSubscribe(s)
-      override def onError(e: Throwable): Unit        = observer.onError(e)
-      override def onComplete(): Unit                 = observer.onComplete()
+      override def onSubscribe(s: Subscription): Unit                  = observer.onSubscribe(s)
+      override def onError(e: Throwable): Unit                         = observer.onError(e)
+      override def onComplete(): Unit                                  = observer.onComplete()
       override def onNext(event: ChangeStreamDocument[Document]): Unit =
         observer.onRawEvent(event, document => documentToObject(document, decoder), ct.runtimeClass == classOf[Document])
     }
@@ -180,7 +180,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     val projectStage = project(Projections.computed("tempArray", equal("$objectToArray", "$$ROOT")))
     val unwindStage  = unwind("$tempArray")
     val groupStage   = group("_id", addToSet("keySet", "$tempArray.k"))
-    val pipeline = {
+    val pipeline     = {
       if (sampleSize > 0) {
         List(sample(sampleSize), projectStage, unwindStage, groupStage)
       }
@@ -193,7 +193,9 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
       .findAggregated(pipeline)
       .resultOption(maxWait)
       .flatMap(_.get("keySet"))
-      .map(keySet => BsonConverter.fromBson(keySet).asInstanceOf[List[String]])
+      .map(
+        keySet => BsonConverter.fromBson(keySet).asInstanceOf[List[String]]
+      )
       .getOrElse(List.empty)
   }
 
@@ -204,26 +206,26 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   /** Imports a file with one JSON document per line in two passes.
     *
-    * Pass 1 runs in this call: it reads the whole file, parses every non-blank line (and discards the result) and copies the file to a temporary
-    * snapshot. If a line cannot be parsed, nothing is imported and an [[IllegalArgumentException]] with the line number (cause: the parse
-    * exception) is thrown. Blank lines are skipped but still counted in the line number. The original file is not read after the call returns.
+    * Pass 1 runs in this call: it reads the whole file, parses every non-blank line (and discards the result) and copies the file to a temporary snapshot. If a
+    * line cannot be parsed, nothing is imported and an [[IllegalArgumentException]] with the line number (cause: the parse exception) is thrown. Blank lines
+    * are skipped but still counted in the line number. The original file is not read after the call returns.
     *
     * Pass 2 runs when the returned observable is subscribed: it re-reads the snapshot, parses again and writes batches of
-    * `dev.mongocamp.mongodb.import.batchSize` documents (default 1000) one after the other. Reading and parsing run on threads of the shared I/O pool of
-    * the library (`mongocamp-gridfs-io-*`), only one batch of documents is held in memory. The result is the merge of the results of all batches (it holds one insert per document, the indices
-    * are the document indices of the file without the blank lines). The snapshot is deleted when the observable terminates (completion, error or
-    * cancel). A write error (for example a duplicate key) in batch k fails the observable and leaves the batches before k written. The
-    * [[com.mongodb.MongoBulkWriteException]] is rebuilt: its result is the merge of the batches 1 to k and its error indices are relative to the
-    * file. A batch that was sent already can still land after an error or a cancel.
+    * `dev.mongocamp.mongodb.import.batchSize` documents (default 1000) one after the other. Reading and parsing run on threads of the shared I/O pool of the
+    * library (`mongocamp-gridfs-io-*`), only one batch of documents is held in memory. The result is the merge of the results of all batches (it holds one
+    * insert per document, the indices are the document indices of the file without the blank lines). The snapshot is deleted when the observable terminates
+    * (completion, error or cancel). A write error (for example a duplicate key) in batch k fails the observable and leaves the batches before k written. The
+    * [[com.mongodb.MongoBulkWriteException]] is rebuilt: its result is the merge of the batches 1 to k and its error indices are relative to the file. A batch
+    * that was sent already can still land after an error or a cancel.
     *
-    * The observable can be subscribed once, a second subscription fails with an [[IllegalStateException]]. If it is never subscribed, the snapshot
-    * is deleted when the observable is garbage collected.
+    * The observable can be subscribed once, a second subscription fails with an [[IllegalStateException]]. If it is never subscribed, the snapshot is deleted
+    * when the observable is garbage collected.
     *
-    * `onNext`, `onComplete` and `onError` of the observer run on a thread of the I/O pool, with these exceptions: for an empty file (no documents)
-    * `onNext` and `onComplete` run synchronously on the thread that calls `subscribe`; the second subscription (`onError`) is signalled on the
-    * thread that calls `subscribe`, and so is a rejected execution of the pool (on the thread of `request`, or of the callback of the driver for a
-    * later batch). A NonFatal exception thrown by `onNext` is signalled as `onError` (once, `onComplete` does not follow), the snapshot is deleted
-    * before. An exception thrown by `onError` or `onComplete` is logged.
+    * `onNext`, `onComplete` and `onError` of the observer run on a thread of the I/O pool, with these exceptions: for an empty file (no documents) `onNext` and
+    * `onComplete` run synchronously on the thread that calls `subscribe`; the second subscription (`onError`) is signalled on the thread that calls
+    * `subscribe`, and so is a rejected execution of the pool (on the thread of `request`, or of the callback of the driver for a later batch). A NonFatal
+    * exception thrown by `onNext` is signalled as `onError` (once, `onComplete` does not follow), the snapshot is deleted before. An exception thrown by
+    * `onError` or `onComplete` is logged.
     *
     * @throws java.io.FileNotFoundException
     *   if the file does not exist
@@ -250,25 +252,23 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     val snapshotPath = Files.createTempFile("mongodb-driver-import-snapshot", ".json")
     var keepSnapshot = false
     try {
-      val documents = Using.resources(
-        Files.newBufferedReader(file.path, StandardCharsets.UTF_8),
-        Files.newBufferedWriter(snapshotPath, StandardCharsets.UTF_8)
-      ) {
-        (reader, writer) =>
-          var count      = 0
-          var lineNumber = 0
-          Iterator.continually(reader.readLine()).takeWhile(_ != null).foreach {
-            line =>
-              lineNumber += 1
-              if (line.trim.nonEmpty) {
-                parseImportLine(line, lineNumber, file.pathAsString)
-                count += 1
-              }
-              writer.write(line)
-              writer.newLine()
-          }
-          count
-      }
+      val documents =
+        Using.resources(Files.newBufferedReader(file.path, StandardCharsets.UTF_8), Files.newBufferedWriter(snapshotPath, StandardCharsets.UTF_8)) {
+          (reader, writer) =>
+            var count      = 0
+            var lineNumber = 0
+            Iterator.continually(reader.readLine()).takeWhile(_ != null).foreach {
+              line =>
+                lineNumber += 1
+                if (line.trim.nonEmpty) {
+                  parseImportLine(line, lineNumber, file.pathAsString)
+                  count += 1
+                }
+                writer.write(line)
+                writer.newLine()
+            }
+            count
+        }
       if (documents == 0) {
         new EmptyImportObservable()
       }
@@ -279,9 +279,8 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
         observable
       }
     }
-    finally {
+    finally
       if (!keepSnapshot) new MongoDAO.ImportSnapshot(snapshotPath).delete()
-    }
   }
 
   private def parseImportLine(line: String, lineNumber: Int, source: String): Document = {
@@ -312,9 +311,8 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
     override def subscribe(observer: Observer[? >: BulkWriteResult]): Unit = {
       if (subscribed.compareAndSet(false, true)) {
-        SingleObservable(
-          com.mongodb.bulk.BulkWriteResult.acknowledged(0, 0, 0, 0, java.util.Collections.emptyList(), java.util.Collections.emptyList())
-        ).subscribe(observer)
+        SingleObservable(com.mongodb.bulk.BulkWriteResult.acknowledged(0, 0, 0, 0, java.util.Collections.emptyList(), java.util.Collections.emptyList()))
+          .subscribe(observer)
       }
       else {
         observer.onSubscribe(new Subscription {
@@ -368,13 +366,13 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
     private val terminated = new AtomicBoolean(false)
 
     // the subscription of the running write; the sentinel marks a cancel, a subscription that arrives after it is cancelled at once
-    private val inner = new AtomicReference[Subscription](null)
+    private val inner             = new AtomicReference[Subscription](null)
     private val cancelledSentinel = new Subscription {
       override def request(n: Long): Unit  = ()
       override def unsubscribe(): Unit     = ()
       override def isUnsubscribed: Boolean = true
     }
-    @volatile private var reader: BufferedReader      = null
+    @volatile private var reader: BufferedReader = null
 
     // only touched by the one running step (the next step starts from the completion of the write of the previous one)
     private var lineNumber = 0
@@ -403,11 +401,12 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
     // every step (reading and parsing a batch, subscribing the write) runs on the I/O pool, never on the callback thread of the driver
     private def schedule(): Unit = {
-      try executor.execute(new Runnable {
-        override def run(): Unit = writeNextBatch()
-      })
+      try
+        executor.execute(new Runnable {
+          override def run(): Unit = writeNextBatch()
+        })
       catch {
-        case NonFatal(e) => finish(Left(e))
+        case NonFatal(e)  => finish(Left(e))
         case t: Throwable =>
           abort(t)
           throw t
@@ -453,7 +452,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
               .subscribe(new Observer[BulkWriteResult] {
                 override def onSubscribe(subscription: Subscription): Unit = {
                   // the previous write is complete, replace its subscription unless a cancel set the sentinel meanwhile
-                  var replaced = false
+                  var replaced  = false
                   var cancelled = false
                   while (!replaced && !cancelled) {
                     val previous = inner.get()
@@ -472,7 +471,7 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
           }
         }
         catch {
-          case NonFatal(e) => finish(Left(e))
+          case NonFatal(e)  => finish(Left(e))
           case t: Throwable =>
             abort(t)
             throw t

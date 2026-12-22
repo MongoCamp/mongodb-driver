@@ -2,6 +2,8 @@ package dev.mongocamp.driver.mongodb.json
 
 import io.circe.Decoder
 import io.circe.Json
+import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.bson.BsonArray
 import org.bson.BsonBoolean
 import org.bson.BsonDecimal128
@@ -10,8 +12,6 @@ import org.bson.BsonInt32
 import org.bson.BsonInt64
 import org.bson.BsonNull
 import org.bson.BsonString
-import org.bson.types.Decimal128
-import org.bson.types.ObjectId
 import org.mongodb.scala.Document
 import scala.jdk.CollectionConverters._
 
@@ -49,7 +49,7 @@ class DocumentJsonDecodeSuite extends munit.FunSuite {
         """{"imax":2147483647,"imin":-2147483648,"over":2147483648,"under":-2147483649,"lmax":9223372036854775807,"lmin":-9223372036854775808,""" +
           """"lover":9223372036854775808,"f":0.5,"e":1.5E300,"toobig":1234567890123456789012345678901234567890}"""
       )
-      val doc  = bson(decoder, json)
+      val doc = bson(decoder, json)
       assertEquals(doc.get("imax"), new BsonInt32(Int.MaxValue))
       assertEquals(doc.get("imin"), new BsonInt32(Int.MinValue))
       assertEquals(doc.get("over"), new BsonInt64(Int.MaxValue.toLong + 1))
@@ -60,7 +60,10 @@ class DocumentJsonDecodeSuite extends munit.FunSuite {
       assertEquals(doc.get("f"), new BsonDouble(0.5))
       assertEquals(doc.get("e"), new BsonDouble(1.5e300))
       // 40 digits do not fit a Decimal128 (34 digits): the value is rounded to 34 digits
-      assertEquals(doc.get("toobig"), new BsonDecimal128(new Decimal128(new java.math.BigDecimal("1234567890123456789012345678901234567890").round(java.math.MathContext.DECIMAL128))))
+      assertEquals(
+        doc.get("toobig"),
+        new BsonDecimal128(new Decimal128(new java.math.BigDecimal("1234567890123456789012345678901234567890").round(java.math.MathContext.DECIMAL128)))
+      )
     }
 
     test(s"$name: keys that look like extended JSON stay plain keys") {
@@ -138,9 +141,13 @@ class DocumentJsonDecodeSuite extends munit.FunSuite {
 
   private def decimal(text: String): BsonDecimal128 = new BsonDecimal128(new Decimal128(new java.math.BigDecimal(text)))
 
-  private def nested(levels: Int): Json = (1 until levels).foldLeft(Json.obj("a" -> Json.fromInt(1)))((inner, _) => Json.obj("a" -> inner))
+  private def nested(levels: Int): Json = (1 until levels).foldLeft(Json.obj("a" -> Json.fromInt(1)))(
+    (inner, _) => Json.obj("a" -> inner)
+  )
 
-  private def nestedArrays(levels: Int): Json = (1 until levels).foldLeft(Json.arr(Json.fromInt(1)))((inner, _) => Json.arr(inner))
+  private def nestedArrays(levels: Int): Json = (1 until levels).foldLeft(Json.arr(Json.fromInt(1)))(
+    (inner, _) => Json.arr(inner)
+  )
 
   test("every Double written by BsonJson reads back as a BsonDouble") {
     val values = List(2.0, -3.0, 1.0e20, 1.5e300, -0.0, 1.0e-7, 0.1, 1.0e7, 1.0e-3, 123456789.0, Double.MinPositiveValue, Double.MaxValue)
@@ -153,13 +160,19 @@ class DocumentJsonDecodeSuite extends munit.FunSuite {
   }
 
   test("number text to BSON type") {
-    val doc = bson(DocumentOneCodec, parsed("""{"a":1.50,"b":12345.678901234567890,"c":1.5,"d":1E+3,"e":1e-400,"f":0.1234567890123456789012345678901234567890,"g":-0.0}"""))
+    val doc = bson(
+      DocumentOneCodec,
+      parsed("""{"a":1.50,"b":12345.678901234567890,"c":1.5,"d":1E+3,"e":1e-400,"f":0.1234567890123456789012345678901234567890,"g":-0.0}""")
+    )
     assertEquals(doc.get("a"), decimal("1.50"))
     assertEquals(doc.get("b"), decimal("12345.678901234567890"))
     assertEquals(doc.get("c"), new BsonDouble(1.5))
     assertEquals(doc.get("d"), decimal("1E+3"))
     assertEquals(doc.get("e"), decimal("1E-400"))
-    assertEquals(doc.get("f"), new BsonDecimal128(new Decimal128(new java.math.BigDecimal("0.1234567890123456789012345678901234567890").round(java.math.MathContext.DECIMAL128))))
+    assertEquals(
+      doc.get("f"),
+      new BsonDecimal128(new Decimal128(new java.math.BigDecimal("0.1234567890123456789012345678901234567890").round(java.math.MathContext.DECIMAL128)))
+    )
     assertEquals(doc.get("g"), new BsonDouble(-0.0))
   }
 

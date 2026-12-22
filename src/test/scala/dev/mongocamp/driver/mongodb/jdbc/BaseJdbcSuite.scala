@@ -23,8 +23,8 @@ class BaseJdbcSuite extends BasePersonSuite {
 
 }
 
-/** Test-local stand-in for `java.sql.DriverManager`: the code of the documentation snippets uses literal `localhost:27017` URLs, the test
-  * connects to the configured test server (`MONGODB_TEST_HOST` / `MONGODB_TEST_PORT`).
+/** Test-local stand-in for `java.sql.DriverManager`: the code of the documentation snippets uses literal `localhost:27017` URLs, the test connects to the
+  * configured test server (`MONGODB_TEST_HOST` / `MONGODB_TEST_PORT`).
   */
 private[jdbc] object DriverManager {
   def registerDriver(driver: java.sql.Driver): Unit = java.sql.DriverManager.registerDriver(driver)

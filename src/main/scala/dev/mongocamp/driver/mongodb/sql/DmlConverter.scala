@@ -32,7 +32,11 @@ private[sql] trait DmlConverter {
     // the table qualifier, the table name after an alias is an error
     val schemaQualified =
       updateTableAlias.isEmpty && updateTableParts.size > 1 && parts.size > updateTableParts.size &&
-        parts.zip(updateTableParts).forall(p => p._1.equalsIgnoreCase(p._2))
+        parts
+          .zip(updateTableParts)
+          .forall(
+            p => p._1.equalsIgnoreCase(p._2)
+          )
     val path =
       if (schemaQualified) parts.drop(updateTableParts.size)
       else if (parts.size > 1 && updateTableAlias.exists(_.equalsIgnoreCase(parts.head))) parts.tail
@@ -41,7 +45,11 @@ private[sql] trait DmlConverter {
         parts.tail
       }
       else parts
-    if (path.exists(part => part.isEmpty || part.startsWith("$"))) {
+    if (
+      path.exists(
+        part => part.isEmpty || part.startsWith("$")
+      )
+    ) {
       concatReject(s"the column <${path.mkString(".")}> is not a valid field path")
     }
     path
@@ -53,9 +61,24 @@ private[sql] trait DmlConverter {
       case null                                         => throw new InvalidStatementException("INSERT needs a VALUES list")
       case _                                            => throw new InvalidStatementException("INSERT ... SELECT is not supported")
     }
-    updateTableName = Option(insert.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
-    updateTableAlias = Option(insert.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
-    updateTableParts = Option(insert.getTable).map(t => splitName(t.getFullyQualifiedName).map(unquoteName)).getOrElse(List.empty)
+    updateTableName = Option(insert.getTable)
+      .flatMap(
+        t => Option(t.getName)
+      )
+      .map(unquoteName)
+      .getOrElse("")
+    updateTableAlias = Option(insert.getTable)
+      .flatMap(
+        t => Option(t.getAlias)
+      )
+      .map(
+        a => unquoteName(a.getName)
+      )
+    updateTableParts = Option(insert.getTable)
+      .map(
+        t => splitName(t.getFullyQualifiedName).map(unquoteName)
+      )
+      .getOrElse(List.empty)
     // the field path of a column: like the target of UPDATE SET the table qualifier is dropped, any other qualifier is a nested path (address.city)
     val paths: List[List[String]] = Option(insert.getColumns).map(_.asScala).getOrElse(List.empty).map(columnPathParts).toList
     if (paths.isEmpty) {
@@ -66,17 +89,25 @@ private[sql] trait DmlConverter {
     }
     paths.zipWithIndex.foreach {
       case (path, index) =>
-        paths.take(index).find(other => path.startsWith(other) || other.startsWith(path)).foreach {
-          other => throw new InvalidStatementException(s"INSERT sets the field <${path.mkString(".")}> and the overlapping field <${other.mkString(".")}>")
-        }
+        paths
+          .take(index)
+          .find(
+            other => path.startsWith(other) || other.startsWith(path)
+          )
+          .foreach {
+            other => throw new InvalidStatementException(s"INSERT sets the field <${path.mkString(".")}> and the overlapping field <${other.mkString(".")}>")
+          }
     }
     // one list of values per row: a parenthesed list is one row, a list of parenthesed lists (`VALUES (..), (..)`) has one row per element, any other list is one row
     def valuesOf(list: java.util.List[?]): List[Expression] = list.asScala.toList.map(_.asInstanceOf[Expression])
-    val rows: List[List[Expression]] = baseExpressionList match {
+    val rows: List[List[Expression]]                        = baseExpressionList match {
       case single: ParenthesedExpressionList[?] => List(valuesOf(single))
-      case list =>
+      case list                                 =>
         val elements = list.asScala.toList
-        if (elements.nonEmpty && elements.forall(_.isInstanceOf[ParenthesedExpressionList[?]])) elements.map(e => valuesOf(e.asInstanceOf[ParenthesedExpressionList[?]]))
+        if (elements.nonEmpty && elements.forall(_.isInstanceOf[ParenthesedExpressionList[?]]))
+          elements.map(
+            e => valuesOf(e.asInstanceOf[ParenthesedExpressionList[?]])
+          )
         else List(elements.map(_.asInstanceOf[Expression]))
     }
     rows.zipWithIndex.foreach {
@@ -110,9 +141,24 @@ private[sql] trait DmlConverter {
     if (update.getFromItem != null) throw new InvalidStatementException("UPDATE ... FROM is not supported")
     if (update.getLimit != null) throw new InvalidStatementException("LIMIT in UPDATE is not supported")
     if (update.getOrderByElements != null && !update.getOrderByElements.isEmpty) throw new InvalidStatementException("ORDER BY in UPDATE is not supported")
-    updateTableName = Option(update.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
-    updateTableAlias = Option(update.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
-    updateTableParts = Option(update.getTable).map(t => splitName(t.getFullyQualifiedName).map(unquoteName)).getOrElse(List.empty)
+    updateTableName = Option(update.getTable)
+      .flatMap(
+        t => Option(t.getName)
+      )
+      .map(unquoteName)
+      .getOrElse("")
+    updateTableAlias = Option(update.getTable)
+      .flatMap(
+        t => Option(t.getAlias)
+      )
+      .map(
+        a => unquoteName(a.getName)
+      )
+    updateTableParts = Option(update.getTable)
+      .map(
+        t => splitName(t.getFullyQualifiedName).map(unquoteName)
+      )
+      .getOrElse(List.empty)
     val filter = Option(update.getWhere)
       .map {
         where =>
@@ -135,7 +181,7 @@ private[sql] trait DmlConverter {
             throw new IllegalArgumentException("column names must be specified")
           }
           // the field path of the target: the table qualifier is dropped, any other qualifier is a nested path (address.city)
-          val columns: List[String] = columnList.map(updateColumnPath).toList
+          val columns: List[String]    = columnList.map(updateColumnPath).toList
           val values: List[Expression] = Option(set.getValues).map(_.asScala.toList.map(_.asInstanceOf[Expression])).getOrElse(List.empty)
           if (values.exists(_.isInstanceOf[Select])) {
             throw new InvalidStatementException("a subquery in UPDATE SET is not supported")
@@ -150,9 +196,13 @@ private[sql] trait DmlConverter {
                 if (seen.contains(colName)) {
                   throw new InvalidStatementException(s"UPDATE SET lists the column <$colName> more than once")
                 }
-                seen.find(other => other.startsWith(colName + ".") || colName.startsWith(other + ".")).foreach {
-                  other => throw new InvalidStatementException(s"UPDATE SET sets the field <$colName> and the overlapping field <$other>")
-                }
+                seen
+                  .find(
+                    other => other.startsWith(colName + ".") || colName.startsWith(other + ".")
+                  )
+                  .foreach {
+                    other => throw new InvalidStatementException(s"UPDATE SET sets the field <$colName> and the overlapping field <$other>")
+                  }
                 seen += colName
                 assignments += colName -> convertStoredValue(value, columnsAllowed = true)
             }
@@ -180,14 +230,33 @@ private[sql] trait DmlConverter {
   private[sql] def convertDeleteStatement(delete: Delete): Unit = {
     if (delete.getJoins != null && !delete.getJoins.isEmpty) throw new InvalidStatementException("DELETE with a JOIN is not supported")
     if (delete.getUsingFromItemList != null && !delete.getUsingFromItemList.isEmpty) throw new InvalidStatementException("DELETE ... USING is not supported")
-    if (delete.getTables != null && !delete.getTables.isEmpty && !(delete.getTables.size == 1 && delete.getTable != null && delete.getTables.get(0).toString == delete.getTable.toString)) {
+    if (
+      delete.getTables != null && !delete.getTables.isEmpty && !(delete.getTables.size == 1 && delete.getTable != null && delete.getTables
+        .get(0)
+        .toString == delete.getTable.toString)
+    ) {
       throw new InvalidStatementException("DELETE of several tables is not supported")
     }
     if (delete.getLimit != null) throw new InvalidStatementException("LIMIT in DELETE is not supported")
     if (delete.getOrderByElements != null && !delete.getOrderByElements.isEmpty) throw new InvalidStatementException("ORDER BY in DELETE is not supported")
-    updateTableName = Option(delete.getTable).flatMap(t => Option(t.getName)).map(unquoteName).getOrElse("")
-    updateTableAlias = Option(delete.getTable).flatMap(t => Option(t.getAlias)).map(a => unquoteName(a.getName))
-    updateTableParts = Option(delete.getTable).map(t => splitName(t.getFullyQualifiedName).map(unquoteName)).getOrElse(List.empty)
+    updateTableName = Option(delete.getTable)
+      .flatMap(
+        t => Option(t.getName)
+      )
+      .map(unquoteName)
+      .getOrElse("")
+    updateTableAlias = Option(delete.getTable)
+      .flatMap(
+        t => Option(t.getAlias)
+      )
+      .map(
+        a => unquoteName(a.getName)
+      )
+    updateTableParts = Option(delete.getTable)
+      .map(
+        t => splitName(t.getFullyQualifiedName).map(unquoteName)
+      )
+      .getOrElse(List.empty)
     val filter = Option(delete.getWhere)
       .map {
         where =>

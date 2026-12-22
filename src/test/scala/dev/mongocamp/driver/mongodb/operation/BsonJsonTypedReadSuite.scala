@@ -11,20 +11,20 @@ import org.mongodb.scala.Document
 final case class TypedReadInner(city: String, zip: Option[String], geo: List[Double])
 
 final case class TypedReadItem(
-    _id: Int,
-    name: String,
-    count: Long,
-    score: Double,
-    active: Boolean,
-    created: Date,
-    nickname: Option[String],
-    tags: List[String],
-    inner: TypedReadInner,
-    attributes: Map[String, Int]
+  _id: Int,
+  name: String,
+  count: Long,
+  score: Double,
+  active: Boolean,
+  created: Date,
+  nickname: Option[String],
+  tags: List[String],
+  inner: TypedReadInner,
+  attributes: Map[String, Int]
 )
 
-/** Task 10b: a typed read of 5 000 documents through a DAO equals the result of the old path (copy of `asMap` + `encodeMapStringAny` decoded with the
-  * DAO decoder). Compiles against the old code, so it is a characterization before and a guard after the change.
+/** Task 10b: a typed read of 5 000 documents through a DAO equals the result of the old path (copy of `asMap` + `encodeMapStringAny` decoded with the DAO
+  * decoder). Compiles against the old code, so it is a characterization before and a guard after the change.
   */
 class BsonJsonTypedReadSuite extends munit.FunSuite {
 
@@ -42,9 +42,17 @@ class BsonJsonTypedReadSuite extends munit.FunSuite {
     active = i % 2 == 0,
     created = new Date(1714557600000L + i * 1000L - (if (i % 5 == 0) 2000000000000L else 0L)),
     nickname = if (i % 3 == 0) None else Some(s"nick$i"),
-    tags = (0 until (i % 4)).map(n => s"tag$n").toList,
+    tags = (0 until (i % 4))
+      .map(
+        n => s"tag$n"
+      )
+      .toList,
     inner = TypedReadInner(s"city${i % 50}", if (i % 2 == 0) Some(s"${1000 + i}") else None, List(i / 3.0, -i / 5.0)),
-    attributes = (0 until (i % 6)).map(n => s"attr$n" -> (i + n)).toMap
+    attributes = (0 until (i % 6))
+      .map(
+        n => s"attr$n" -> (i + n)
+      )
+      .toMap
   )
 
   private val items: Seq[TypedReadItem] = (1 to 5000).map(item)

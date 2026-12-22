@@ -3,6 +3,8 @@ package dev.mongocamp.driver.mongodb.jdbc
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import java.sql.SQLException
 import munit.FunSuite
+import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.bson.BsonDecimal128
 import org.bson.BsonDocument
 import org.bson.BsonDouble
@@ -12,8 +14,6 @@ import org.bson.BsonNull
 import org.bson.BsonObjectId
 import org.bson.BsonString
 import org.bson.BsonValue
-import org.bson.types.Decimal128
-import org.bson.types.ObjectId
 import org.mongodb.scala.bson.collection.immutable.Document
 
 // Task 2a: exact numeric getters. RED = fails on the code before Task 2b, characterization = passes already.
@@ -22,7 +22,9 @@ class MongoDbResultSetNumericSuite extends FunSuite {
 
   private def doc(pairs: (String, BsonValue)*): Document = {
     val bson = new BsonDocument()
-    pairs.foreach { case (k, v) => bson.put(k, v) }
+    pairs.foreach {
+      case (k, v) => bson.put(k, v)
+    }
     Document(bson)
   }
 
@@ -180,40 +182,34 @@ class MongoDbResultSetNumericSuite extends FunSuite {
   test("characterization numberFormatFallbacks stays 0 for Int, Long, Double, Decimal128 and \"12\"") {
     val rs = new MongoDbResultSet(
       null,
-      List(
-        doc(
-          "i" -> new BsonInt32(1),
-          "l" -> new BsonInt64(2L),
-          "d" -> new BsonDouble(3.5),
-          "x" -> dec("4.5"),
-          "s" -> new BsonString("12")
-        )
-      ),
+      List(doc("i" -> new BsonInt32(1), "l" -> new BsonInt64(2L), "d" -> new BsonDouble(3.5), "x" -> dec("4.5"), "s" -> new BsonString("12"))),
       0
     )
     assert(rs.next())
     val before = rs.numberFormatFallbacks
-    List("i", "l", "d", "x", "s").foreach { c =>
-      rs.getLong(c)
-      rs.getInt(c)
-      rs.getDouble(c)
+    List("i", "l", "d", "x", "s").foreach {
+      c =>
+        rs.getLong(c)
+        rs.getInt(c)
+        rs.getDouble(c)
     }
-    (1 to 5).foreach { c =>
-      rs.getLong(c)
-      rs.getInt(c)
+    (1 to 5).foreach {
+      c =>
+        rs.getLong(c)
+        rs.getInt(c)
     }
     assertEquals(rs.numberFormatFallbacks - before, 0L)
   }
 
   test("numberFormatFallbacks is 1 for getLong(\"abc\")") {
-    val rs = single(new BsonString("abc"))
+    val rs     = single(new BsonString("abc"))
     val before = rs.numberFormatFallbacks
     assertEquals(rs.getLong("v"), 0L)
     assertEquals(rs.numberFormatFallbacks - before, 1L)
   }
 
   test("numberFormatFallbacks is 1 for getInt of \"abc\" by index") {
-    val rs = single(new BsonString("abc"))
+    val rs     = single(new BsonString("abc"))
     val before = rs.numberFormatFallbacks
     assertEquals(rs.getInt(1), 0)
     assertEquals(rs.numberFormatFallbacks - before, 1L)
@@ -222,8 +218,9 @@ class MongoDbResultSetNumericSuite extends FunSuite {
   // ---- loop (characterization, no timing)
 
   test("characterization 100000 rows x 4 getters") {
-    val rows = (1 to 100000).map { i =>
-      doc("i" -> new BsonInt32(i), "l" -> new BsonInt64(i.toLong + 9007199254740000L), "d" -> new BsonDouble(i + 0.5), "s" -> new BsonString(i.toString))
+    val rows = (1 to 100000).map {
+      i =>
+        doc("i" -> new BsonInt32(i), "l" -> new BsonInt64(i.toLong + 9007199254740000L), "d" -> new BsonDouble(i + 0.5), "s" -> new BsonString(i.toString))
     }.toList
     val rs    = new MongoDbResultSet(null, rows, 0)
     var count = 0L

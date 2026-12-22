@@ -19,7 +19,9 @@ class ReviewLocalServerSuite extends munit.FunSuite {
     try {
       val before = tempFiles
       intercept[Throwable] {
-        LocalServer(ServerConfig(host = "127.0.0.1", port = occupied.getLocalPort, backend = ServerBackend.H2, h2BackendConfig = Some(H2BackendConfig(inMemory = false))))
+        LocalServer(
+          ServerConfig(host = "127.0.0.1", port = occupied.getLocalPort, backend = ServerBackend.H2, h2BackendConfig = Some(H2BackendConfig(inMemory = false)))
+        )
       }
       assertEquals(tempFiles.diff(before), Set.empty[String])
     }

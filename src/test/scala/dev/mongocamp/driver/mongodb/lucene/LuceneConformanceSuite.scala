@@ -11,10 +11,10 @@ import org.apache.lucene.index.IndexWriterConfig
 import org.apache.lucene.queryparser.classic.QueryParser
 import org.apache.lucene.search.IndexSearcher
 import org.apache.lucene.store.ByteBuffersDirectory
-import org.mongodb.scala.Document
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.bson.BsonValue
+import org.mongodb.scala.Document
 
 class LuceneConformanceSuite extends munit.FunSuite {
 
@@ -216,7 +216,9 @@ class LuceneConformanceSuite extends munit.FunSuite {
     BooleanDAO
       .insertMany(booleanDocs.zipWithIndex.map {
         case (fields, index) =>
-          val elements: List[(String, BsonValue)] = ("id" -> (BsonInt32(index): BsonValue)) :: fields.toList.map { case (k, v) => k -> (BsonString(v): BsonValue) }
+          val elements: List[(String, BsonValue)] = ("id" -> (BsonInt32(index): BsonValue)) :: fields.toList.map {
+            case (k, v) => k -> (BsonString(v): BsonValue)
+          }
           Document(elements)
       })
       .result()
@@ -248,7 +250,9 @@ class LuceneConformanceSuite extends munit.FunSuite {
     b      <- List(Some("y"), None)
     c      <- List(Some("z"), None)
     status <- List("deleted", "active")
-  } yield List("a" -> a, "b" -> b, "c" -> c).collect { case (k, Some(v)) => k -> v }.toMap + ("status" -> status)
+  } yield List("a" -> a, "b" -> b, "c" -> c).collect {
+    case (k, Some(v)) => k -> v
+  }.toMap + ("status" -> status)
 
   private lazy val booleanIndex: ByteBuffersDirectory = {
     val directory = new ByteBuffersDirectory()
@@ -257,7 +261,9 @@ class LuceneConformanceSuite extends munit.FunSuite {
       case (fields, index) =>
         val document = new org.apache.lucene.document.Document()
         document.add(new StringField("id", index.toString, Field.Store.YES))
-        fields.foreach { case (k, v) => document.add(new StringField(k, v, Field.Store.NO)) }
+        fields.foreach {
+          case (k, v) => document.add(new StringField(k, v, Field.Store.NO))
+        }
         writer.addDocument(document)
     }
     writer.close()
@@ -271,7 +277,11 @@ class LuceneConformanceSuite extends munit.FunSuite {
       val searcher = new IndexSearcher(reader)
       val topDocs  = searcher.search(parser.parse(queryString), booleanDocs.size)
       val fields   = searcher.storedFields()
-      topDocs.scoreDocs.toList.map(scoreDoc => fields.document(scoreDoc.doc).get("id").toInt).sorted
+      topDocs.scoreDocs.toList
+        .map(
+          scoreDoc => fields.document(scoreDoc.doc).get("id").toInt
+        )
+        .sorted
     }
     finally reader.close()
   }

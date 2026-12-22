@@ -25,15 +25,16 @@ class MongoDatabaseMetaDataFixRound5Suite extends BaseJdbcSuite {
 
   private def readRows[A](resultSet: ResultSet)(read: ResultSet => A): List[A] = {
     val buffer = scala.collection.mutable.ListBuffer[A]()
-    try {
+    try
       while (resultSet.next()) buffer += read(resultSet)
-    }
     finally resultSet.close()
     buffer.toList
   }
 
   private def tables(types: Array[String]): List[(String, String)] =
-    readRows(connection.getMetaData.getTables(null, viewSchema, "%", types))(rs => (rs.getString("TABLE_NAME"), rs.getString("TABLE_TYPE")))
+    readRows(connection.getMetaData.getTables(null, viewSchema, "%", types))(
+      rs => (rs.getString("TABLE_NAME"), rs.getString("TABLE_TYPE"))
+    )
 
   private def serverMajorVersion: Int = {
     val buildInfo: Document = TestDatabase.provider.runCommand(Document("buildInfo" -> 1)).result()
@@ -84,7 +85,9 @@ class MongoDatabaseMetaDataFixRound5Suite extends BaseJdbcSuite {
 
   test("getColumns lists the columns of a view but nothing of system.*") {
     withViewSchema {
-      val rows = readRows(connection.getMetaData.getColumns(null, viewSchema, "%", null))(rs => (rs.getString("TABLE_NAME"), rs.getString("COLUMN_NAME")))
+      val rows = readRows(connection.getMetaData.getColumns(null, viewSchema, "%", null))(
+        rs => (rs.getString("TABLE_NAME"), rs.getString("COLUMN_NAME"))
+      )
       assert(!rows.exists(_._1.startsWith("system.")), rows.toString)
       assert(rows.contains(("fix5_view", "a")), rows.toString)
       assert(rows.contains(("fix5_base", "a")), rows.toString)

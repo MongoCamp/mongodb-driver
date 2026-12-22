@@ -8,9 +8,9 @@ import dev.mongocamp.driver.mongodb.server.LocalServer
 import dev.mongocamp.driver.mongodb.server.ServerConfig
 import dev.mongocamp.driver.mongodb.test.TestDatabase.PersonDAO
 import dev.mongocamp.driver.mongodb.test.TestDatabase.PersonDocumentDAO
-import org.mongodb.scala.Document
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import org.mongodb.scala.Document
 import scala.concurrent.duration._
 
 class RelationCacheSuite extends munit.FunSuite {
@@ -27,7 +27,8 @@ class RelationCacheSuite extends munit.FunSuite {
 
   test("deprecated DefaultRelationCache keeps its public cachedRelations map") {
     // DefaultRelationCache is deprecated, the test pins its behaviour until removal
-    @annotation.nowarn("cat=deprecation") val cache = new DefaultRelationCache()
+    @annotation.nowarn("cat=deprecation")
+    val cache = new DefaultRelationCache()
     cache.addCachedValue("k", "v")
     assert(cache.cachedRelations.contains("k"))
     assertEquals(cache.getCachedValue[String]("k"), "v")
@@ -37,7 +38,9 @@ class RelationCacheSuite extends munit.FunSuite {
 
   test("cache size stays bounded by maxEntries") {
     val cache = new BoundedTtlRelationCache(2, executor = sameThread)
-    (1 to 50).foreach(i => cache.addCachedValue("k" + i, "v" + i))
+    (1 to 50).foreach(
+      i => cache.addCachedValue("k" + i, "v" + i)
+    )
     cache.cleanUp()
     assert(cache.estimatedSize <= 2L, cache.estimatedSize)
   }
@@ -67,7 +70,11 @@ class RelationCacheSuite extends munit.FunSuite {
                 i =>
                   val key = "k" + ((i * t) % 500)
                   cache.addCachedValue(key, key)
-                  cache.getCachedValueOption[String](key).foreach(v => assertEquals(v, key))
+                  cache
+                    .getCachedValueOption[String](key)
+                    .foreach(
+                      v => assertEquals(v, key)
+                    )
                   if (i % 7 == 0) cache.removeCachedValue(key)
               }
             catch { case e: Throwable => errors.add(e) }
@@ -157,7 +164,7 @@ class RelationCacheSuite extends munit.FunSuite {
     val out      = new java.io.ObjectOutputStream(bytes)
     out.writeObject(original)
     out.close()
-    val copy = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray)).readObject().asInstanceOf[DatabaseProvider]
+    val copy  = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray)).readObject().asInstanceOf[DatabaseProvider]
     val local = DatabaseProvider(MongoConfig("relation_id_serialization_local"))
     try {
       assertNotEquals(copy.relationId, original.relationId)
@@ -208,9 +215,9 @@ class RelationCacheSuite extends munit.FunSuite {
   test("the relationship id follows setDefaultDatabaseName") {
     val p = DatabaseProvider(MongoConfig("relation_id_default_a"))
     try {
-      val dao = new MongoDAO[Document](p, "people") {}
-      val one = OneToOneRelationship(dao, "id")
-      val many = OneToManyRelationship(dao, "id")
+      val dao        = new MongoDAO[Document](p, "people") {}
+      val one        = OneToOneRelationship(dao, "id")
+      val many       = OneToManyRelationship(dao, "id")
       val oneBefore  = one.id
       val manyBefore = many.id
       assert(oneBefore.contains(":relation_id_default_a:"), oneBefore)
@@ -248,8 +255,8 @@ class RelationCacheSuite extends munit.FunSuite {
     try {
       val dao = new MongoDAO[Document](p, "removable") {}
       dao.insertOne(Document("id" -> 1L, "name" -> "old")).result()
-      val one  = OneToOneRelationship(dao, "id", useCache = true)
-      val many = OneToManyRelationship(dao, "id", useCache = true)
+      val one      = OneToOneRelationship(dao, "id", useCache = true)
+      val many     = OneToManyRelationship(dao, "id", useCache = true)
       def oneName  = one.relatedRecord(1L).get.toBsonDocument.getString("name").getValue
       def manyName = many.relatedRecords(1L).head.toBsonDocument.getString("name").getValue
       assertEquals(oneName, "old")

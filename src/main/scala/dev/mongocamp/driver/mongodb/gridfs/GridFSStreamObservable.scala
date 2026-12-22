@@ -3,35 +3,35 @@ package dev.mongocamp.driver.mongodb.gridfs
 import com.typesafe.scalalogging.LazyLogging
 import java.io.InputStream
 import java.nio.ByteBuffer
-import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 import scala.util.control.NonFatal
 
-/** Publishes the content of an InputStream as ByteBuffers of at most `bufferSize` bytes (must be positive). The observable can be subscribed more than once: the
-  * lazy variant opens a fresh stream for every subscription, the eager variant (stream passed by the caller) signals onError to a second subscriber because the
-  * stream cannot be read twice. The stream is closed once when the subscription completes, fails or is cancelled (a cancel closes it on a pool thread).
+/** Publishes the content of an InputStream as ByteBuffers of at most `bufferSize` bytes (must be positive). The observable can be subscribed more than once:
+  * the lazy variant opens a fresh stream for every subscription, the eager variant (stream passed by the caller) signals onError to a second subscriber because
+  * the stream cannot be read twice. The stream is closed once when the subscription completes, fails or is cancelled (a cancel closes it on a pool thread).
   *
   * The stream is read and the subscriber is signalled (`onNext`, `onComplete`, `onError`) on a thread of the shared I/O pool (`mongocamp-gridfs-io-N`), not on
   * the thread that calls `request(n)`: `request` only records the demand and returns. Signals are serialized, so the subscriber never sees two of them at the
-  * same time, and none of them starts before `onSubscribe` has returned. Consequently `isPublishing` and the closing of the stream change asynchronously after a
-  * `request`. A NonFatal exception thrown by `onNext` is signalled as onError, as before. A fatal error (e.g. a `LinkageError`) thrown by `onNext` or `onComplete`
-  * closes the stream and ends on the pool thread (its uncaught exception handler); it does not reach the caller of `request` and is not signalled as onError.
-  * An error while reading (also a fatal one) is signalled as onError. onError runs on the pool thread, except for the second subscriber of the eager variant
-  * (synchronously in `subscribe`) and a rejected execution (on the thread of `request` or `subscribe`, after `onSubscribe` has returned). A fatal error thrown by
-  * `onSubscribe` cancels the subscription and is rethrown to the caller of `subscribe`. Thread locals, MDC and the context class loader of the caller are not transferred to the pool
-  * thread, which matters for the InputStream and for a lazy `open()`.
+  * same time, and none of them starts before `onSubscribe` has returned. Consequently `isPublishing` and the closing of the stream change asynchronously after
+  * a `request`. A NonFatal exception thrown by `onNext` is signalled as onError, as before. A fatal error (e.g. a `LinkageError`) thrown by `onNext` or
+  * `onComplete` closes the stream and ends on the pool thread (its uncaught exception handler); it does not reach the caller of `request` and is not signalled
+  * as onError. An error while reading (also a fatal one) is signalled as onError. onError runs on the pool thread, except for the second subscriber of the
+  * eager variant (synchronously in `subscribe`) and a rejected execution (on the thread of `request` or `subscribe`, after `onSubscribe` has returned). A fatal
+  * error thrown by `onSubscribe` cancels the subscription and is rethrown to the caller of `subscribe`. Thread locals, MDC and the context class loader of the
+  * caller are not transferred to the pool thread, which matters for the InputStream and for a lazy `open()`.
   *
   * A cancel (`unsubscribe()`) closes the stream at once as a task of its own on the I/O pool, never on the calling (driver) thread, because closing can block
   * (e.g. an HTTP response stream drains its body). It also happens while a read is blocked: closing is the way to release a blocked read of a socket or pipe.
-  * If the pool rejects the task, the stream is closed on the calling thread. The interrupted read fails with an IOException, which is swallowed (no onNext, no onError after a cancel). On a read error the stream is closed
-  * before onError is signalled, as it is before onComplete.
+  * If the pool rejects the task, the stream is closed on the calling thread. The interrupted read fails with an IOException, which is swallowed (no onNext, no
+  * onError after a cancel). On a read error the stream is closed before onError is signalled, as it is before onComplete.
   *
   * A plain class with identity `equals` and `hashCode` (no `copy` of the case class generated, no `unapply`); the companion `apply` creates instances.
   *
@@ -65,8 +65,10 @@ import scala.util.control.NonFatal
 class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int = 1024 * 64) extends Observable[ByteBuffer] with LazyLogging {
   require(bufferSize > 0, "bufferSize must be positive, was " + bufferSize)
 
-  /** true while at least one subscription of this observable is active (subscribed and not yet completed, failed or cancelled). It is false again after completion, so do not use it as a completed flag. */
-  val isPublishing = new AtomicBoolean(false)
+  /** true while at least one subscription of this observable is active (subscribed and not yet completed, failed or cancelled). It is false again after
+    * completion, so do not use it as a completed flag.
+    */
+  val isPublishing                = new AtomicBoolean(false)
   private val activeSubscriptions = new AtomicInteger(0)
 
   // counter and flag change together, so isPublishing never reflects an outdated count
@@ -76,9 +78,8 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
     isPublishing.set(activeSubscriptions.addAndGet(delta) > 0)
   }
 
-  /**
-    * Same as the generated copy, but a lazy observable stays lazy: when the stream is not replaced, the copy opens its own stream per subscription as well.
-    * The copy of an eager observable with the same stream shares that one stream with the original, so only one of them can consume it.
+  /** Same as the generated copy, but a lazy observable stays lazy: when the stream is not replaced, the copy opens its own stream per subscription as well. The
+    * copy of an eager observable with the same stream shares that one stream with the original, so only one of them can consume it.
     */
   def copy(inputStream: InputStream = this.inputStream, bufferSize: Int = this.bufferSize): GridFSStreamObservable = {
     val copied = new GridFSStreamObservable(inputStream, bufferSize)
@@ -100,7 +101,9 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
   override def subscribe(subscriber: Observer[? >: ByteBuffer]): Unit = {
     val subscription = GridFSSubscription(subscriber)
     if (openStream.isEmpty && !eagerClaimed.compareAndSet(false, true)) {
-      subscription.reject(new IllegalStateException("The input stream of this GridFSStreamObservable is already consumed, create a new observable for every upload"))
+      subscription.reject(
+        new IllegalStateException("The input stream of this GridFSStreamObservable is already consumed, create a new observable for every upload")
+      )
     }
     else {
       adjustSubscriptions(1)
@@ -121,17 +124,21 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
   }
 
   case class GridFSSubscription(subscriber: Observer[? >: ByteBuffer]) extends Subscription {
-    private val terminated                  = new AtomicBoolean(false)
-    private val streamClosed                = new AtomicBoolean(false)
-    private val demand                      = new AtomicLong(0)
+    private val terminated   = new AtomicBoolean(false)
+    private val streamClosed = new AtomicBoolean(false)
+    private val demand       = new AtomicLong(0)
     // starts with one token that is held until onSubscribe has returned, so no signal can overtake it
-    private val wip                         = new AtomicInteger(1)
-    private val pendingError                = new AtomicReference[Throwable](null)
+    private val wip          = new AtomicInteger(1)
+    private val pendingError = new AtomicReference[Throwable](null)
     // the eager stream is owned by the subscription from the start, so cancelling before the first request closes it
     @volatile private var opened: Option[InputStream] = if (openStream.isEmpty) Some(inputStream) else None
 
     private def source: InputStream = opened.getOrElse {
-      val stream = openStream.map(open => open()).getOrElse(inputStream)
+      val stream = openStream
+        .map(
+          open => open()
+        )
+        .getOrElse(inputStream)
       opened = Some(stream)
       // cancelled while the stream was being opened: nobody else will close it
       if (terminated.get()) closeNow()
@@ -195,7 +202,9 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
         schedule()
       }
       else {
-        demand.getAndUpdate(current => if (Long.MaxValue - current < n) Long.MaxValue else current + n)
+        demand.getAndUpdate(
+          current => if (Long.MaxValue - current < n) Long.MaxValue else current + n
+        )
         schedule()
       }
 
@@ -208,7 +217,10 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
       if (!wip.compareAndSet(1, 0)) startDrain()
 
     private def startDrain(): Unit =
-      try executor.execute(() => drain())
+      try
+        executor.execute(
+          () => drain()
+        )
       catch {
         case NonFatal(e) => fail(e)
       }
@@ -264,7 +276,9 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
         case (chunk, len) =>
           if (len < 0) complete()
           else if (!terminated.get()) {
-            demand.getAndUpdate(current => if (current == Long.MaxValue) current else current - 1)
+            demand.getAndUpdate(
+              current => if (current == Long.MaxValue) current else current - 1
+            )
             try subscriber.onNext(ByteBuffer.wrap(chunk, 0, len))
             catch {
               case e: InterruptedException =>
@@ -281,7 +295,10 @@ class GridFSStreamObservable(val inputStream: InputStream, val bufferSize: Int =
     // I/O pool, which runs at once on the unbounded default pool and still unblocks a blocked read (the executor of the reads, so a direct executor closes inline). A rejected task closes on the calling thread.
     override def unsubscribe(): Unit =
       if (terminate(closeStream = false) && opened.isDefined) {
-        try executor.execute(() => closeNow())
+        try
+          executor.execute(
+            () => closeNow()
+          )
         catch {
           case _: RejectedExecutionException => closeNow()
         }
@@ -296,7 +313,9 @@ object GridFSStreamObservable {
   /** Creates an observable for the stream (eager variant). */
   def apply(inputStream: InputStream, bufferSize: Int = 1024 * 64): GridFSStreamObservable = new GridFSStreamObservable(inputStream, bufferSize)
 
-  /** Creates an observable that opens its stream not before the first request of a subscription, so an unused or immediately cancelled observable never holds a file handle. Every subscription opens its own stream. */
+  /** Creates an observable that opens its stream not before the first request of a subscription, so an unused or immediately cancelled observable never holds a
+    * file handle. Every subscription opens its own stream.
+    */
   def apply(open: () => InputStream, bufferSize: Int): GridFSStreamObservable = {
     val observable = new GridFSStreamObservable(new LazyInputStream(open), bufferSize)
     observable.openStream = Some(open)
@@ -311,7 +330,7 @@ object GridFSStreamObservable {
       if (closed) throw new java.io.IOException("Stream closed")
       underlying match {
         case Some(s) => s
-        case None =>
+        case None    =>
           val s = open()
           underlying = Some(s)
           s

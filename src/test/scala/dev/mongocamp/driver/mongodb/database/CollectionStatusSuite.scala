@@ -6,7 +6,7 @@ import org.mongodb.scala.bson.Document
 class CollectionStatusSuite extends munit.FunSuite {
 
   test("sizes over Int.MaxValue") {
-    val status = CollectionStatus(Document("count" -> 3000000000L, "totalIndexSize" -> 3000000000L, "avgObjSize" -> 3000000000L))
+    val status               = CollectionStatus(Document("count" -> 3000000000L, "totalIndexSize" -> 3000000000L, "avgObjSize" -> 3000000000L))
     val count: Long          = status.count
     val totalIndexSize: Long = status.totalIndexSize
     val avgObjSize: Long     = status.avgObjSize

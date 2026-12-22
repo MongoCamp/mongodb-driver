@@ -33,12 +33,9 @@ abstract class Base[A](implicit classTag: ClassTag[A]) extends LazyLogging {
     }
     else {
       decoder.decodeJson(BsonJson.toJson(document.toBsonDocument)) match {
-        case Right(value) => value
+        case Right(value)  => value
         case Left(failure) =>
-          throw new MongoCampDecodingException(
-            s"Error decoding document to ${classTag.runtimeClass.getSimpleName}: ${failure.getMessage}",
-            failure
-          )
+          throw new MongoCampDecodingException(s"Error decoding document to ${classTag.runtimeClass.getSimpleName}: ${failure.getMessage}", failure)
       }
     }
   }
@@ -96,7 +93,8 @@ abstract class Base[A](implicit classTag: ClassTag[A]) extends LazyLogging {
   }
 
   // the index documents keep the order of `key` and `weights` (the default codec decodes them into a hash ordered `Map`)
-  def listIndexes: ListIndexesObservable[Map[String, Any]] = coll.withCodecRegistry(MongoIndex.orderedMapCodecRegistry(coll.codecRegistry)).listIndexes[Map[String, Any]]()
+  def listIndexes: ListIndexesObservable[Map[String, Any]] =
+    coll.withCodecRegistry(MongoIndex.orderedMapCodecRegistry(coll.codecRegistry)).listIndexes[Map[String, Any]]()
 
   def indexList(): List[MongoIndex] = MongoIndex.convertIndexesObservable(coll.listIndexes[Document]())
 

@@ -1,18 +1,18 @@
 package dev.mongocamp.driver.mongodb.dao
 
-import dev.mongocamp.driver.MongoImplicits
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.database.Secret
 import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase.PersonDAO
+import dev.mongocamp.driver.MongoImplicits
 import java.util.concurrent.TimeUnit
 import org.mongodb.scala.Document
+import scala.concurrent.duration.Duration
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
-import scala.concurrent.duration.Duration
 
 class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
 

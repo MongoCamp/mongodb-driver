@@ -1,12 +1,12 @@
 package dev.mongocamp.driver.mongodb.schema
 
-import dev.mongocamp.driver.mongodb._
-import dev.mongocamp.driver.mongodb.test.TestDatabase
 import com.mongodb.event.CommandFailedEvent
 import com.mongodb.event.CommandListener
 import com.mongodb.event.CommandStartedEvent
 import com.mongodb.event.CommandSucceededEvent
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.bson.BsonArray
 import org.bson.BsonDocument
@@ -14,17 +14,23 @@ import org.bson.BsonDouble
 import org.bson.BsonInt32
 import org.bson.BsonString
 import org.bson.BsonValue
-import scala.jdk.CollectionConverters._
 import org.mongodb.scala.Document
+import scala.jdk.CollectionConverters._
 
 class SchemaSampleSuite extends munit.FunSuite {
 
-  private val suffix = System.nanoTime().toString
-  private def newDao(name: String): MongoDAO[Document] = new MongoDAO[Document](TestDatabase.provider, s"schema_sample_${name}_$suffix") {}
+  private val suffix                                      = System.nanoTime().toString
+  private def newDao(name: String): MongoDAO[Document]    = new MongoDAO[Document](TestDatabase.provider, s"schema_sample_${name}_$suffix") {}
   private def fill(dao: MongoDAO[Document], n: Int): Unit = {
     dao.drop().result()
     if (n > 0) {
-      dao.insertMany((1 to n).map(i => Document("i" -> i, "name" -> s"name$i"))).result()
+      dao
+        .insertMany(
+          (1 to n).map(
+            i => Document("i" -> i, "name" -> s"name$i")
+          )
+        )
+        .result()
     }
   }
 
@@ -76,7 +82,7 @@ class SchemaSampleSuite extends munit.FunSuite {
   test("analyzeSchema sends one aggregate and no count aggregation, analyzeFields sends no count at all") {
     val commands = new ConcurrentLinkedQueue[(String, BsonDocument)]()
     val listener = new CommandListener {
-      override def commandStarted(event: CommandStartedEvent): Unit = commands.add(event.getCommandName -> event.getCommand.clone())
+      override def commandStarted(event: CommandStartedEvent): Unit     = commands.add(event.getCommandName -> event.getCommand.clone())
       override def commandSucceeded(event: CommandSucceededEvent): Unit = {}
       override def commandFailed(event: CommandFailedEvent): Unit       = {}
     }
@@ -98,9 +104,11 @@ class SchemaSampleSuite extends munit.FunSuite {
       assertEquals(aggregates().size, 1, commands.asScala.map(_._1).toString)
       assert(aggregates().forall(isFieldsPipeline), aggregates().toString)
       // a filterless estimatedDocumentCount may be a count command, a count with a filter would not be an estimate
-      commands.asScala.filter(_._1 == "count").foreach(
-        c => assert(!c._2.containsKey("query") || c._2.getDocument("query").isEmpty, c._2.toString)
-      )
+      commands.asScala
+        .filter(_._1 == "count")
+        .foreach(
+          c => assert(!c._2.containsKey("query") || c._2.getDocument("query").isEmpty, c._2.toString)
+        )
 
       commands.clear()
       explorer.analyzeFields(dao, sample = Some(100))
@@ -125,9 +133,9 @@ class SchemaSampleSuite extends munit.FunSuite {
 
   private def detect(dao: MongoDAO[Document], deepth: Int = 10): String = new SchemaExplorer().detectSchema(dao, deepth).toJson
 
-  private def arr(values: BsonValue*): BsonArray = new BsonArray(values.asJava)
+  private def arr(values: BsonValue*): BsonArray                                  = new BsonArray(values.asJava)
   private def detectSchema(dao: MongoDAO[Document], deepth: Int = 10): JsonSchema = new SchemaExplorer().detectSchema(dao, deepth)
-  private def rootProperties(schema: JsonSchema): Map[String, Map[String, Any]] = schema.`$defs`(schema.`$ref`.stripPrefix("#/$defs/")).properties
+  private def rootProperties(schema: JsonSchema): Map[String, Map[String, Any]]   = schema.`$defs`(schema.`$ref`.stripPrefix("#/$defs/")).properties
   private def withDocuments(name: String, documents: Seq[Document])(body: MongoDAO[Document] => Unit): Unit = {
     val dao = newDao(name)
     try {
@@ -140,7 +148,12 @@ class SchemaSampleSuite extends munit.FunSuite {
   private def refNames(json: String): List[String] = "\"\\$ref\":\"#/\\$defs/([^\"]+)\"".r.findAllMatchIn(json).map(_.group(1)).toList
 
   test("empty array field: detectSchema returns without exception and the array has no items") {
-    withDocuments("emptyarray", (1 to 3).map(i => Document("i" -> i, "tags" -> new BsonArray()))) {
+    withDocuments(
+      "emptyarray",
+      (1 to 3).map(
+        i => Document("i" -> i, "tags" -> new BsonArray())
+      )
+    ) {
       dao =>
         val tags = rootProperties(detectSchema(dao))("tags")
         assertEquals(tags, Map[String, Any]("type" -> "array"))
@@ -148,7 +161,12 @@ class SchemaSampleSuite extends munit.FunSuite {
   }
 
   test("depth 0 with array: detectSchema returns without exception and describes the array without items") {
-    withDocuments("depth0", (1 to 3).map(i => Document("i" -> i, "tags" -> Seq("a", "b")))) {
+    withDocuments(
+      "depth0",
+      (1 to 3).map(
+        i => Document("i" -> i, "tags" -> Seq("a", "b"))
+      )
+    ) {
       dao =>
         val schema = detectSchema(dao, deepth = 0)
         assert(schema.`$ref`.startsWith("#/$defs/"))
@@ -175,10 +193,13 @@ class SchemaSampleSuite extends munit.FunSuite {
   }
 
   test("a definition named like its parent field does not overwrite the object definition") {
-    withDocuments("collision", Seq(Document("node" -> Document("a" -> 1)), Document("node" -> arr(new BsonDocument("node", new BsonDocument("b", new BsonInt32(1))))))) {
+    withDocuments(
+      "collision",
+      Seq(Document("node" -> Document("a" -> 1)), Document("node" -> arr(new BsonDocument("node", new BsonDocument("b", new BsonInt32(1))))))
+    ) {
       dao =>
-        val schema = detectSchema(dao)
-        val anyOf  = rootProperties(schema)("node")("anyOf").asInstanceOf[List[Map[String, Any]]]
+        val schema    = detectSchema(dao)
+        val anyOf     = rootProperties(schema)("node")("anyOf").asInstanceOf[List[Map[String, Any]]]
         val objectRef = anyOf.flatMap(_.get("$ref")).head.toString.stripPrefix("#/$defs/")
         val itemsRef  = anyOf.flatMap(_.get("items")).head.asInstanceOf[Map[String, Any]]("$ref").toString.stripPrefix("#/$defs/")
         assert(objectRef != itemsRef)
@@ -188,7 +209,9 @@ class SchemaSampleSuite extends munit.FunSuite {
         val innerRef = itemProperties("node")("$ref").toString.stripPrefix("#/$defs/")
         assert(innerRef != objectRef && innerRef != itemsRef)
         assertEquals(schema.`$defs`(innerRef).properties.keySet, Set("b"))
-        refNames(schema.toJson).foreach(name => assert(schema.`$defs`.contains(name), name))
+        refNames(schema.toJson).foreach(
+          name => assert(schema.`$defs`.contains(name), name)
+        )
     }
   }
 
@@ -200,7 +223,9 @@ class SchemaSampleSuite extends munit.FunSuite {
         assertEquals(anyOf.size, 2)
         assert(anyOf.exists(_.get("type").contains("string")), anyOf.toString)
         assert(anyOf.exists(_.contains("$ref")), anyOf.toString)
-        refNames(schema.toJson).foreach(name => assert(schema.`$defs`.contains(name), name))
+        refNames(schema.toJson).foreach(
+          name => assert(schema.`$defs`.contains(name), name)
+        )
     }
   }
 
@@ -233,12 +258,19 @@ class SchemaSampleSuite extends munit.FunSuite {
         val schema = detectSchema(dao)
         val names  = refNames(schema.toJson)
         assert(names.size >= 3, names.toString)
-        names.foreach(name => assert(schema.`$defs`.contains(name), name))
+        names.foreach(
+          name => assert(schema.`$defs`.contains(name), name)
+        )
     }
   }
 
   test("percentageOfAnalysed is between 0 and 1 and above 0 for a sampled analysis") {
-    withDocuments("percentage", (1 to 10).map(i => Document("i" -> i))) {
+    withDocuments(
+      "percentage",
+      (1 to 10).map(
+        i => Document("i" -> i)
+      )
+    ) {
       dao =>
         val analysis = new SchemaExplorer().analyzeSchema(dao, sample = Some(5))
         assert(analysis.percentageOfAnalysed > 0.0 && analysis.percentageOfAnalysed <= 1.0, analysis.percentageOfAnalysed.toString)

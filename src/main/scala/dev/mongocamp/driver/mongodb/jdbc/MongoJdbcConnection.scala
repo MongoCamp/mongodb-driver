@@ -1,8 +1,8 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
-import dev.mongocamp.driver.mongodb.GenericObservable
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
+import dev.mongocamp.driver.mongodb.GenericObservable
 import java.sql
 import java.sql.Blob
 import java.sql.CallableStatement
@@ -40,7 +40,9 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   /** The server's `buildInfo`, read once per connection by `DatabaseMetaData` (the server version does not change while connected). */
   @volatile private[jdbc] var serverBuildInfo: Option[org.mongodb.scala.bson.collection.immutable.Document] = None
 
-  /** Milliseconds a `getColumns` analysis stays cached on this connection (connection property / URL option `columnCacheSeconds`, `0` = off is the default); every write clears the cache. */
+  /** Milliseconds a `getColumns` analysis stays cached on this connection (connection property / URL option `columnCacheSeconds`, `0` = off is the default);
+    * every write clears the cache.
+    */
   @volatile private[jdbc] var columnCacheMillis: Long = 0L
 
   /** Counts the invalidations: an analysis that started before an invalidation must not be put into the cache. */
@@ -186,10 +188,11 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     firstWarning = None
   }
 
-  def createMongoStatement(sqlOption: Option[String] = None): MongoPreparedStatement = createMongoStatementWith(sqlOption, ResultSet.CONCUR_READ_ONLY, explicitConcurrency = false)
+  def createMongoStatement(sqlOption: Option[String] = None): MongoPreparedStatement =
+    createMongoStatementWith(sqlOption, ResultSet.CONCUR_READ_ONLY, explicitConcurrency = false)
 
-  /** `explicitConcurrency`: the concurrency was requested by the caller; an explicit CONCUR_READ_ONLY makes the result sets read-only, the default keeps
-    * them updatable where the query allows it.
+  /** `explicitConcurrency`: the concurrency was requested by the caller; an explicit CONCUR_READ_ONLY makes the result sets read-only, the default keeps them
+    * updatable where the query allows it.
     */
   private[jdbc] def createMongoStatementWith(sqlOption: Option[String], resultSetConcurrency: Int, explicitConcurrency: Boolean): MongoPreparedStatement = {
     checkClosed()
@@ -328,8 +331,8 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   private def isApplicationNameKey(name: String): Boolean =
     "ApplicationName".equalsIgnoreCase(name) || "appName".equalsIgnoreCase(name) || "name".equalsIgnoreCase(name)
 
-  /** Sets the `ApplicationName` for the next client: the open client (and its streaming cursors) stays untouched and keeps the old name until it is
-    * recreated. Other keys are only remembered for `getClientInfo`.
+  /** Sets the `ApplicationName` for the next client: the open client (and its streaming cursors) stays untouched and keeps the old name until it is recreated.
+    * Other keys are only remembered for `getClientInfo`.
     */
   override def setClientInfo(name: String, value: String): Unit = {
     if (isClosed) {
@@ -368,14 +371,23 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     // the properties replace the whole set: keys that are not part of them are removed
     val keys = properties.stringPropertyNames().asScala
     // validate first, then change: an invalid value leaves the client info untouched
-    keys.filter(isApplicationNameKey).foreach(
-      key => Option(properties.getProperty(key)).foreach(value => validateApplicationName(key, value))
-    )
+    keys
+      .filter(isApplicationNameKey)
+      .foreach(
+        key =>
+          Option(properties.getProperty(key)).foreach(
+            value => validateApplicationName(key, value)
+          )
+      )
     // a missing ApplicationName is cleared, i.e. reset to the default
     if (!keys.exists(isApplicationNameKey)) {
       databaseProvider.config.applicationName = dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultApplicationName
     }
-    extraClientInfo.keySet().removeIf(key => !keys.contains(key))
+    extraClientInfo
+      .keySet()
+      .removeIf(
+        key => !keys.contains(key)
+      )
     keys.foreach(
       key => setClientInfo(key, properties.getProperty(key))
     )
@@ -398,7 +410,9 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
     checkClosed()
     val properties = new Properties()
     properties.setProperty("ApplicationName", databaseProvider.config.applicationName)
-    extraClientInfo.forEach((k, v) => properties.setProperty(k, v))
+    extraClientInfo.forEach(
+      (k, v) => properties.setProperty(k, v)
+    )
     properties
   }
 
