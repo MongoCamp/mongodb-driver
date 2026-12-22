@@ -111,7 +111,9 @@ private[sql] trait SqlValues {
         // LOCALTIME is parsed as a column too and is no supported time key
         if (name == raw && raw.equalsIgnoreCase("LOCALTIME")) throw new SqlCommandNotSupportedException("LOCALTIME is not supported, use CURRENT_TIMESTAMP, NOW() or CURRENT_DATE")
         // a quoted value stays text, only a bare word is converted to a number or boolean
-        if (name != raw) name else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
+        // LOCALTIMESTAMP is parsed as a column and is the current time
+        if (name == raw && raw.equalsIgnoreCase("LOCALTIMESTAMP")) new Date()
+        else if (name != raw) name else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
       case e: SignedExpression =>
         val inner = convertValue(unwrapSingle(e.getExpression))
         e.getSign match {
