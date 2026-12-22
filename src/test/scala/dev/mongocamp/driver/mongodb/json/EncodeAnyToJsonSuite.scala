@@ -37,6 +37,11 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(encodeAnyToJson(Map("s" -> Status.ACTIVE)), Json.obj("s" -> Json.fromString("ACTIVE")))
   }
 
+  test("encodeAnyToJson converts arrays and binary data to JSON arrays") {
+    assertEquals(encodeAnyToJson(Array[Byte](1, -2)), Json.arr(Json.fromInt(1), Json.fromInt(-2)))
+    assertEquals(encodeAnyToJson(Array("a", "b")), Json.arr(Json.fromString("a"), Json.fromString("b")))
+  }
+
   test("encodeAnyToJson converts unknown types with toString") {
     val unknown = new Object {
       override def toString: String = "unknown value"
