@@ -61,7 +61,8 @@ import net.sf.jsqlparser.statement.ShowStatement
 import net.sf.jsqlparser.statement.Statement
 import org.bson.conversions.Bson
 import org.mongodb.scala.model.IndexOptions
-import org.mongodb.scala.model.Sorts.ascending
+import org.mongodb.scala.model.Indexes
+import org.mongodb.scala.model.Sorts
 import org.mongodb.scala.Document
 import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
@@ -263,13 +264,27 @@ private[sql] trait DmlConverter {
     val mongoIndexOptions = IndexOptions()
     val indexToCreate     = Option(createIndex.getIndex).getOrElse(throw new IllegalArgumentException("index must be defined"))
     mongoIndexOptions.name(Option(indexToCreate.getName).map(unquoteParts).orNull)
-    indexToCreate.getType match {
-      case "UNIQUE" =>
-        mongoIndexOptions.unique(true)
-      case _ =>
-        ()
+    // only the plain and the UNIQUE index exist in MongoDB: other types (FULLTEXT, SPATIAL, ...) and a USING method (HASH, BTREE) are not silently ignored
+    Option(indexToCreate.getType).map(_.trim).filter(_.nonEmpty).map(_.toUpperCase(java.util.Locale.ROOT)) match {
+      case Some("UNIQUE") => mongoIndexOptions.unique(true)
+      case Some(other)    => throw new SqlCommandNotSupportedException(s"CREATE $other INDEX is not supported, only INDEX and UNIQUE INDEX")
+      case None           => ()
+    }
+    Option(indexToCreate.getUsing).map(_.trim).filter(_.nonEmpty).foreach {
+      using => throw new SqlCommandNotSupportedException(s"CREATE INDEX ... USING $using is not supported")
+    }
+    // a trailing `USING HASH` is parsed as tail parameter of the statement
+    Option(createIndex.getTailParameters).filter(!_.isEmpty).foreach {
+      tail => throw new SqlCommandNotSupportedException(s"CREATE INDEX ... ${tail.asScala.mkString(" ")} is not supported")
     }
     indexOptions = Some(mongoIndexOptions)
-    setElement = Some(ascending(indexToCreate.getColumns.asScala.map(c => unquoteParts(c.getColumnName)).toSeq*))
+    // every column is ascending or, with DESC, descending
+    val keys = indexToCreate.getColumns.asScala.map {
+      c =>
+        val descending = Option(c.getSortOrder).exists(_.toString.equalsIgnoreCase("DESC")) ||
+          Option(c.getParams).exists(_.asScala.exists(_.equalsIgnoreCase("DESC")))
+        if (descending) Sorts.descending(unquoteParts(c.getColumnName)) else Sorts.ascending(unquoteParts(c.getColumnName))
+    }
+    setElement = Some(Indexes.compoundIndex(keys.toSeq*))
   }
 }

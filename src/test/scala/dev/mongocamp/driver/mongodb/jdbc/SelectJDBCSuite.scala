@@ -1111,4 +1111,37 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("M10 SELECT 1 is one row, the validation query of connection pools") {
+    val rs = connection.createStatement().executeQuery("SELECT 1")
+    assert(rs.next())
+    assertEquals(rs.getInt(1), 1)
+    assert(!rs.next())
+  }
+
+  test("M10 SELECT of literals without FROM is one row with the alias or the text as label") {
+    val rs = connection.createStatement().executeQuery("SELECT 1 AS one, 'a' AS text, true AS flag, NULL AS nothing, -2.5 AS negative")
+    assert(rs.next())
+    assertEquals(rs.getInt("one"), 1)
+    assertEquals(rs.getString("text"), "a")
+    assertEquals(rs.getBoolean("flag"), true)
+    assertEquals(rs.getObject("nothing"), null)
+    assertEquals(rs.getDouble("negative"), -2.5)
+    assert(!rs.next())
+    assertEquals(connection.createStatement().executeQuery("SELECT 1").getMetaData.getColumnLabel(1), "1")
+  }
+
+  test("M10 any other SELECT without FROM is a SQLException, not an internal error") {
+    List("SELECT NOW()", "SELECT 1 + 1", "SELECT 1 WHERE 1 = 1", "SELECT 1, 1").foreach {
+      sql =>
+        val e = intercept[java.sql.SQLException](connection.createStatement().executeQuery(sql))
+        assert(!e.getMessage.contains("NullPointer"), e.getMessage)
+    }
+  }
+
+  test("H3 a parameter bound with setNull in an equality is rejected instead of matching the documents without the field") {
+    val statement = connection.prepareStatement("DELETE FROM people WHERE tenant = ?")
+    statement.setNull(1, java.sql.Types.VARCHAR)
+    val e = intercept[java.sql.SQLException](statement.executeUpdate())
+    assert(e.getMessage.contains("IS NULL"), e.getMessage)
+  }
 }

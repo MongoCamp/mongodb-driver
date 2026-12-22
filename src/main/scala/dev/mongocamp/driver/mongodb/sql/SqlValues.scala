@@ -92,17 +92,24 @@ private[sql] trait SqlValues {
       case _: NullValue => null
       case e: Concat                                 => Map("$concat" -> List(convertValue(e.getLeftExpression), convertValue(e.getRightExpression)))
       case t: TimeKeyExpression =>
-        t.getStringValue.toUpperCase(java.util.Locale.ROOT) match {
-          case "CURRENT_TIMESTAMP" => new Date()
-          case "NOW"               => new Date()
-          case _                   => t.getStringValue
+        // CURRENT_DATE is the start of the current day in the default time zone, like a DATE literal (dateTimeLiteralToDate)
+        t.getStringValue.trim.toUpperCase(java.util.Locale.ROOT).stripSuffix("()").trim match {
+          case "CURRENT_TIMESTAMP" | "NOW" | "LOCALTIMESTAMP" => new Date()
+          case "CURRENT_DATE"                                 => Date.from(LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant)
+          case other =>
+            throw new SqlCommandNotSupportedException(s"$other is not supported, use CURRENT_TIMESTAMP, NOW() or CURRENT_DATE")
         }
+      case f: net.sf.jsqlparser.expression.Function if isNowFunction(f) => new Date()
       case e: net.sf.jsqlparser.schema.Column =>
         // the parser splits a quoted "x.y" at the dot: the whole quoted text is the value, a bare b.c keeps the last part
         val raw    = e.getColumnName
         val full   = e.getFullyQualifiedName
         val quoted = full.nonEmpty && "\"`[".contains(full.head)
         val name   = if (quoted) unquoteParts(full) else unquoteName(raw)
+        // a bare DEFAULT is the column default, which does not exist in MongoDB: it must not become the text "DEFAULT"
+        if (name == raw && raw.equalsIgnoreCase("DEFAULT")) throw new SqlCommandNotSupportedException("DEFAULT is not supported, omit the column or use a value")
+        // LOCALTIME is parsed as a column too and is no supported time key
+        if (name == raw && raw.equalsIgnoreCase("LOCALTIME")) throw new SqlCommandNotSupportedException("LOCALTIME is not supported, use CURRENT_TIMESTAMP, NOW() or CURRENT_DATE")
         // a quoted value stays text, only a bare word is converted to a number or boolean
         if (name != raw) name else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
       case e: SignedExpression =>
@@ -123,6 +130,10 @@ private[sql] trait SqlValues {
         throw new IllegalArgumentException("not supported value type")
     }
   }
+
+  // NOW() and CURRENT_TIMESTAMP() without a column or argument are the current time
+  private def isNowFunction(f: net.sf.jsqlparser.expression.Function): Boolean =
+    f.getName != null && f.getName.equalsIgnoreCase("now") && (f.getParameters == null || f.getParameters.isEmpty)
 
   // the sign of a number literal (`-5`) is a SignedExpression around the number; a value that is no number keeps its old behaviour (the sign is ignored)
   private[sql] def negate(value: Any): Any = value match {

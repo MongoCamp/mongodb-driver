@@ -91,8 +91,8 @@ class DeleteSqlSuite extends munit.FunSuite {
   }
 
   test("delete where a NULL concatenation is rejected, NULL itself compares with null") {
-    // `$eq: null` matches a missing field: x = NULL still does, a concatenation with a NULL argument would match by accident, so it is rejected
-    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name = NULL"), 1L)
+    // `$eq: null` matches a missing field: IS NULL does that on purpose, a concatenation with a NULL argument would match by accident, so it is rejected
+    assertEquals(deletedCount("DELETE FROM delete_concat WHERE name IS NULL"), 1L)
     assertInvalid("DELETE FROM delete_concat WHERE name = 'a' || NULL", "evaluates to NULL")
     assertInvalid("DELETE FROM delete_concat WHERE name LIKE 'a' || NULL", "evaluates to NULL")
   }
@@ -314,4 +314,19 @@ class DeleteSqlSuite extends munit.FunSuite {
 
   private def deletedCount(sql: String, collection: String): Long =
     MongoSqlQueryHolder(sql).run(TestDatabase.provider).resultList().head.getLong("deletedCount").toLong
+
+  test("H3 a comparison with NULL is rejected, IS NULL is the way to match missing fields") {
+    List(
+      "DELETE FROM delete_concat WHERE name = NULL",
+      "DELETE FROM delete_concat WHERE name <> NULL",
+      "DELETE FROM delete_concat WHERE name != NULL",
+      "DELETE FROM delete_concat WHERE name IN ('a', NULL)",
+      "DELETE FROM delete_concat WHERE name NOT IN ('a', NULL)",
+      "UPDATE delete_concat SET x = 1 WHERE name = NULL"
+    ).foreach(sql => assertInvalid(sql, "IS NULL"))
+  }
+
+  test("N14 a row of conditions in parentheses is rejected") {
+    assertInvalid("DELETE FROM delete_concat WHERE (name = 'a', name = 'b')", "not supported")
+  }
 }
