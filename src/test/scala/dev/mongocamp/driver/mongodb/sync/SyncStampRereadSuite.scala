@@ -25,11 +25,13 @@ class SyncStampRereadSuite extends FunSuite {
   override def beforeAll(): Unit =
     UniversityDatabase.LocalTestServer = LocalServer.fromPath("unit.test.local.mongo.server")
 
-  override def afterAll(): Unit = {
-    reset(syncer, IdCollection, CustomCollection)
-    syncer.terminate()
-    UniversityDatabase.LocalTestServer.shutdown()
-  }
+  override def afterAll(): Unit =
+    // the server is shut down even if the syncer fails to start, otherwise the port stays bound for the next suite
+    try {
+      reset(syncer, IdCollection, CustomCollection)
+      syncer.terminate()
+    }
+    finally UniversityDatabase.LocalTestServer.shutdown()
 
   private class Recorded(operation: MongoSyncOperation) {
     val stamps = new ConcurrentLinkedQueue[Int]()
