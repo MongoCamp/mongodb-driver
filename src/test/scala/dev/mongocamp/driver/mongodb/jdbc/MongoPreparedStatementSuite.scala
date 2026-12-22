@@ -443,6 +443,21 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(stored(preparedStatement).getURL(1), java.net.URI.create("http://example.com").toURL)
   }
 
+  test("setObject should store AtomicInteger, AtomicLong and BigInteger as numbers") {
+    preparedStatement.setObject(1, new java.util.concurrent.atomic.AtomicInteger(5))
+    assertEquals(stored(preparedStatement).getString(1), "5")
+    preparedStatement.setObject(1, new java.util.concurrent.atomic.AtomicLong(6))
+    assertEquals(stored(preparedStatement).getString(1), "6")
+    preparedStatement.setObject(1, new java.math.BigInteger("12345678901234567890"))
+    assertEquals(stored(preparedStatement).getString(1), "12345678901234567890")
+  }
+
+  test("setFetchDirection accepts FETCH_FORWARD and rejects other directions") {
+    preparedStatement.setFetchDirection(java.sql.ResultSet.FETCH_FORWARD)
+    intercept[SQLException](preparedStatement.setFetchDirection(java.sql.ResultSet.FETCH_REVERSE))
+    intercept[SQLException](preparedStatement.setFetchDirection(java.sql.ResultSet.FETCH_UNKNOWN))
+  }
+
   test("setObject should return an string") {
     preparedStatement.setObject(1, "value")
     assertEquals(stored(preparedStatement).getString(1), "value")

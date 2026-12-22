@@ -178,11 +178,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getSQLKeywords: String = ""
 
-  override def getNumericFunctions: String = null
+  override def getNumericFunctions: String = ""
 
-  override def getStringFunctions: String = null
+  override def getStringFunctions: String = ""
 
-  override def getSystemFunctions: String = null
+  override def getSystemFunctions: String = ""
 
   override def getTimeDateFunctions: String = "date"
 
@@ -218,7 +218,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsLikeEscapeClause(): Boolean = true
 
-  override def supportsMultipleResultSets(): Boolean = true
+  override def supportsMultipleResultSets(): Boolean = false
 
   override def supportsMultipleTransactions(): Boolean = false
 
@@ -238,11 +238,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsIntegrityEnhancementFacility(): Boolean = false
 
-  override def supportsOuterJoins(): Boolean = false
+  override def supportsOuterJoins(): Boolean = true
 
   override def supportsFullOuterJoins(): Boolean = false
 
-  override def supportsLimitedOuterJoins(): Boolean = false
+  override def supportsLimitedOuterJoins(): Boolean = true
 
   override def getSchemaTerm: String = "database"
 
@@ -753,7 +753,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def insertsAreDetected(`type`: Int): Boolean = false
 
-  override def supportsBatchUpdates(): Boolean = false
+  override def supportsBatchUpdates(): Boolean = true
 
   override def getUDTs(catalog: String, schemaPattern: String, typeNamePattern: String, types: Array[Int]): ResultSet = emptyResultSet(MongoDatabaseMetaData.UdtsColumns)
 

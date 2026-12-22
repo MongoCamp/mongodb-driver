@@ -369,6 +369,19 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     assertEquals(resultSet.getRow, 1)
   }
 
+  test("setFetchDirection accepts FETCH_FORWARD and rejects other directions") {
+    val resultSet = initializeResultSet()
+    resultSet.setFetchDirection(ResultSet.FETCH_FORWARD)
+    intercept[SQLException](resultSet.setFetchDirection(ResultSet.FETCH_REVERSE))
+  }
+
+  test("getURL throws SQLException for a value that is not a URL") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    intercept[SQLException](resultSet.getURL("name"))
+    intercept[SQLException](resultSet.getURL(2))
+  }
+
   test("getFetchDirection() should return FETCH_FORWARD") {
     val resultSet = initializeResultSet()
     assertEquals(resultSet.getFetchDirection, ResultSet.FETCH_FORWARD)

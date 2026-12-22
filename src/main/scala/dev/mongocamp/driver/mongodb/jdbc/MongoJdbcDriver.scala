@@ -29,6 +29,30 @@ class MongoJdbcDriver extends java.sql.Driver {
     if (url == null || !acceptsURL(url)) {
       return null
     }
+    try connectInternal(url, Option(info).getOrElse(new Properties()))
+    catch {
+      case e: java.sql.SQLException => throw e
+      case e: Exception             => throw new java.sql.SQLException(s"Could not connect to '${url.replaceFirst("//[^/@]*@", "//")}': ${e.getMessage}", e)
+    }
+  }
+
+  private def connectInternal(url: String, info: Properties): Connection = {
+    try connectInternal(url, Option(info).getOrElse(new Properties()))
+    catch {
+      case e: java.sql.SQLException => throw e
+      case e: Exception             => throw new java.sql.SQLException(s"Could not connect to '${url.replaceFirst("//[^/@]*@", "//")}': ${e.getMessage}", e)
+    }
+  }
+
+  private def connectInternal(url: String, info: Properties): Connection = {
+    try connectInternal(url, Option(info).getOrElse(new Properties()))
+    catch {
+      case e: java.sql.SQLException => throw e
+      case e: Exception             => throw new java.sql.SQLException(s"Could not connect to '${url.replaceFirst("//[^/@]*@", "//")}': ${e.getMessage}", e)
+    }
+  }
+
+  private def connectInternal(url: String, info: Properties): Connection = {
 
     val connectionUrl = url.replaceFirst("^jdbc:", "")
     val username      = Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.AuthUser)).filter(_.trim.nonEmpty)
@@ -91,6 +115,9 @@ class MongoJdbcDriver extends java.sql.Driver {
   }
 
   override def acceptsURL(url: String): Boolean = {
+    if (url == null) return false
+    if (url == null) return false
+    if (url == null) return false
     val internalUrl = url.replaceFirst("^jdbc:", "")
     internalUrl.startsWith("mongodb://") || internalUrl.startsWith("mongodb+srv://")
   }
