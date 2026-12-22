@@ -288,8 +288,10 @@ private[sql] trait WhereConverter {
       }
       ex match {
         case e: EqualsTo =>
+          rejectNullComparison(e.getRightExpression, "=")
           queryMap.put(path(e.getLeftExpression), Map("$eq" -> convertFilterValue(e.getRightExpression)))
         case e: NotEqualsTo =>
+          rejectNullComparison(e.getRightExpression, "<>")
           queryMap.put(path(e.getLeftExpression), Map("$ne" -> convertFilterValue(e.getRightExpression)))
         case e: GreaterThan =>
           queryMap.put(path(e.getLeftExpression), Map("$gt" -> convertFilterValue(e.getRightExpression)))
@@ -335,13 +337,14 @@ private[sql] trait WhereConverter {
           }
         case e: AndExpression =>
           queryMap.put("$and", flattenChain(e, _.isInstanceOf[AndExpression], statementToIgnore).map(parseOperand(_, statementToIgnore, path)))
-        case e: ParenthesedExpressionList[?] =>
-          e.asInstanceOf[java.util.List[Expression]].asScala.foreach(
-            ex => parseWhere(ex, queryMap, statementToIgnore, path)
-          )
+        case _: ParenthesedExpressionList[?] =>
+          // a single condition in parentheses is unwrapped before; a list (`WHERE (a = 1, b = 2)`) is a row value, of which only the last condition would count
+          throw new InvalidStatementException("a row value or a list of conditions in parentheses is not supported in WHERE, combine the conditions with AND or OR")
         case e: InExpression =>
           val value = e.getRightExpression match {
-            case l: ParenthesedExpressionList[?] => l.asInstanceOf[java.util.List[Expression]].asScala.map(convertFilterValue)
+            case l: ParenthesedExpressionList[?] =>
+              l.asInstanceOf[java.util.List[Expression]].asScala.foreach(rejectNullComparison(_, if (e.isNot) "NOT IN" else "IN"))
+              l.asInstanceOf[java.util.List[Expression]].asScala.map(convertFilterValue)
             case i: Any                                   => throw new IllegalArgumentException(s"${i.getClass.getSimpleName} not supported")
           }
           val functionName = if (e.isNot) "$nin" else "$in"
@@ -377,6 +380,13 @@ private[sql] trait WhereConverter {
           throw new IllegalArgumentException("not supported where expression")
       }
     }
+  }
+
+  // `= NULL` is never true in SQL, but `{col: null}` in MongoDB matches the documents without the field: a NULL (also a parameter bound with setNull) is rejected
+  private[sql] def rejectNullComparison(value: Expression, operator: String): Unit = unwrapSingle(value) match {
+    case _: NullValue =>
+      throw new InvalidStatementException(s"a comparison with NULL ($operator NULL) is not supported, use IS NULL or IS NOT NULL")
+    case _ =>
   }
 
   // the left side of a comparison in the WHERE of UPDATE and DELETE: a column is resolved like the target of SET, every other expression keeps its text

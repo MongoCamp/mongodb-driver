@@ -114,6 +114,21 @@ private[sql] trait SelectPlanner {
       )
       .getOrElse(expression)
 
+  // the $skip and $limit stages of OFFSET and LIMIT: `LIMIT n`, `LIMIT n OFFSET m`, the MySQL form `LIMIT m, n`, `OFFSET m ROWS FETCH FIRST n ROWS ONLY` and `SELECT TOP n`
+  // (the combinations of LIMIT, FETCH and TOP are rejected after parsing); `LIMIT ALL` and `LIMIT NULL` have no limit
+  private[sql] def skipLimitStages(plainSelect: PlainSelect): List[Map[String, Any]] = {
+    val limit = Option(plainSelect.getLimit)
+    val skip: Option[Expression] =
+      limit.flatMap(l => Option(l.getOffset)).orElse(Option(plainSelect.getOffset).map(_.getOffset))
+    val count: Option[Expression] =
+      limit
+        .filter(l => !l.isLimitAll && !l.isLimitNull)
+        .flatMap(l => Option(l.getRowCount))
+        .orElse(Option(plainSelect.getTop).flatMap(t => Option(t.getExpression)))
+        .orElse(Option(plainSelect.getFetch).flatMap(f => Option(f.getExpression)))
+    skip.map(e => Map[String, Any]("$skip" -> convertScalarValue(unwrapSingle(e)))).toList ++ count.map(e => limitStage(unwrapSingle(e))).toList
+  }
+
   // SQL LIMIT 0 returns no rows, MongoDB rejects $limit 0
   private[sql] def limitStage(rowCount: Expression): Map[String, Any] =
     convertScalarValue(rowCount) match {
@@ -236,8 +251,40 @@ private[sql] trait SelectPlanner {
     }
   }
 
+  // a SELECT without FROM of literals (`SELECT 1`, the validation query of connection pools) is one row with these values; it needs no collection
+  private[sql] def convertConstantSelect(plainSelect: PlainSelect): Unit = {
+    def notSupported(clause: String): Nothing = throw new SqlCommandNotSupportedException(s"$clause is not supported in a SELECT without FROM")
+    if (plainSelect.getWhere != null) notSupported("WHERE")
+    if (plainSelect.getGroupBy != null) notSupported("GROUP BY")
+    if (plainSelect.getHaving != null) notSupported("HAVING")
+    if (plainSelect.getDistinct != null) notSupported("DISTINCT")
+    if (plainSelect.getJoins != null && !plainSelect.getJoins.isEmpty) notSupported("JOIN")
+    if (plainSelect.getOrderByElements != null && !plainSelect.getOrderByElements.isEmpty) notSupported("ORDER BY")
+    if (plainSelect.getLimit != null || plainSelect.getOffset != null || plainSelect.getFetch != null || plainSelect.getTop != null) notSupported("LIMIT, OFFSET, FETCH and TOP")
+    val row = mutable.LinkedHashMap[String, Any]()
+    Option(plainSelect.getSelectItems).map(_.asScala.toList).getOrElse(List.empty).foreach {
+      item =>
+        val expression = unwrapSingle(item.getExpression.asInstanceOf[Expression])
+        val value: Any = expression match {
+          case _: LongValue | _: DoubleValue | _: StringValue | _: BooleanValue | _: NullValue => convertValue(expression)
+          case s: SignedExpression if unwrapSingle(s.getExpression).isInstanceOf[LongValue] || unwrapSingle(s.getExpression).isInstanceOf[DoubleValue] => convertValue(expression)
+          case other =>
+            throw new SqlCommandNotSupportedException(s"a SELECT without FROM supports only literals (numbers, text, true, false, NULL), not <$other>")
+        }
+        val label = Option(item.getAlias).map(a => unquoteName(a.getName)).getOrElse(expression.toString)
+        if (row.contains(label)) notSupported(s"the label <$label> twice")
+        row.put(label, value)
+        keysFromSelect += label
+        selectColumns += label
+    }
+    if (row.isEmpty) notSupported("an empty select list")
+    constantRow = Some(Converter.toDocument(row))
+    sqlCommandType = SQLCommandType.Select
+  }
+
   private[sql] def convertSelectStatement(select: Select): Unit = {
     select match {
+      case plainSelect: PlainSelect if plainSelect.getFromItem == null => convertConstantSelect(plainSelect)
       case plainSelect: PlainSelect =>
         val selectItems   = Option(plainSelect.getSelectItems).map(_.asScala).getOrElse(List.empty)
         val maybeDistinct = Option(plainSelect.getDistinct)
@@ -949,8 +996,7 @@ private[sql] trait SelectPlanner {
             if (keys.nonEmpty) aggregatePipeline += Map("$sort" -> ListMap.from(keys.distinctBy(_._1)))
         }
         if (lateComputed) {
-          Option(plainSelect.getOffset).foreach(offset => aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset)))
-          Option(plainSelect.getLimit).foreach(limit => aggregatePipeline += limitStage(limit.getRowCount))
+          skipLimitStages(plainSelect).foreach(stage => aggregatePipeline += stage)
           computedStage.foreach(stage => aggregatePipeline += stage)
         }
         val seenLabels = mutable.Map[String, String]()
@@ -1066,14 +1112,7 @@ private[sql] trait SelectPlanner {
           )
         }
         if (!lateComputed) {
-          Option(plainSelect.getOffset).foreach {
-            offset =>
-              aggregatePipeline += Map("$skip" -> convertScalarValue(offset.getOffset))
-          }
-          Option(plainSelect.getLimit).foreach {
-            limit =>
-              aggregatePipeline += limitStage(limit.getRowCount)
-          }
+          skipLimitStages(plainSelect).foreach(stage => aggregatePipeline += stage)
         }
       case _ => throw new IllegalArgumentException("not supported sql command type")
     }

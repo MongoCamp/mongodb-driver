@@ -2553,4 +2553,40 @@ class SelectSqlSuite extends BasePersonSuite {
       assertEquals(keyRows(keyOn.format("left", "on l.k = r.k", "")), List(("a", Some("r1")), ("b", None), ("e", None), ("m", None), ("n", None)))
     }
   }
+
+  private def idsOf(sql: String): List[Int] = rows(sql).map(_.getLong("id").toInt)
+
+  test("H2 MySQL LIMIT offset, count skips the offset") {
+    val expected = idsOf("select id from people order by id limit 3 offset 2")
+    assertEquals(expected.size, 3)
+    assertEquals(idsOf("select id from people order by id limit 2, 3"), expected)
+    assertEquals(idsOf("select id from people order by id limit 2,3"), expected)
+  }
+
+  test("H2 FETCH FIRST n ROWS ONLY, OFFSET with FETCH NEXT and TOP n limit the rows") {
+    val firstThree = idsOf("select id from people order by id limit 3")
+    assertEquals(idsOf("select id from people order by id fetch first 3 rows only"), firstThree)
+    assertEquals(idsOf("select top 3 id from people order by id"), firstThree)
+    assertEquals(idsOf("select id from people order by id offset 2 rows fetch next 3 rows only"), idsOf("select id from people order by id limit 3 offset 2"))
+  }
+
+  test("H2 clauses that were ignored are rejected with their name") {
+    List(
+      "with a as (select id from people) select id from a"                    -> "WITH",
+      "select id from (select id from people) s"                              -> "subquery in FROM",
+      "select first 2 id from people"                                         -> "FIRST",
+      "select id from people qualify id > 1"                                  -> "QUALIFY",
+      "select id from people for update"                                      -> "FOR UPDATE",
+      "select id into copy_of_people from people"                             -> "INTO",
+      "select id from people order by id nulls first"                         -> "NULLS FIRST",
+      "select distinct on (name) name from people"                            -> "DISTINCT ON",
+      "select name from people group by rollup (name)"                        -> "ROLLUP",
+      "select name from people group by grouping sets ((name))"               -> "GROUPING SETS",
+      "select top 5 percent id from people"                                   -> "PERCENT",
+      "select top 5 with ties id from people order by id"                     -> "WITH TIES",
+      "select top 5 id from people limit 2"                                   -> "combination"
+    ).foreach {
+      case (sql, fragment) => assert(notSupported(sql).getMessage.contains(fragment), sql)
+    }
+  }
 }

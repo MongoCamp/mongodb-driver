@@ -302,6 +302,12 @@ GridFS uploads (`GridFSStreamObservable`), GridFS downloads (`OutputStream` writ
 * A `JOIN ... ON` condition that is not a single equality (`AND`, `OR`, `>`, ...) throws `SqlCommandNotSupportedException` ("JOIN ON supports only a single equality ...") when the statement is created (3.3.7: `ClassCastException`).
 * An unknown `SHOW` command (`SHOW FOO`) throws `SqlCommandNotSupportedException` when the statement is created (3.3.7: it was created and failed with the same exception only when run).
 
+* **Breaking:** `CREATE UNIQUE INDEX` is case insensitive (`create unique index` created a non-unique index in 3.3.7), `DESC` makes a column of `CREATE INDEX` descending (every column was ascending), and other index types (`FULLTEXT`, `SPATIAL`, ...) and `USING` methods are rejected with `SqlCommandNotSupportedException`.
+* **Breaking:** clauses that 3.3.7 silently ignored are rejected with `SqlCommandNotSupportedException`: `WITH`, a subquery in `FROM`, `SELECT FIRST n` / `SKIP`, `QUALIFY`, `FOR UPDATE`, `SELECT ... INTO`, `NULLS FIRST` / `LAST`, `DISTINCT ON`, `GROUPING SETS` / `ROLLUP` / `CUBE`, `INSERT ... ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `INSERT IGNORE`, `RETURNING`, `TRUNCATE` of several tables (only the last was emptied) and `CREATE TABLE ... AS SELECT`. `LIMIT offset, count`, `FETCH FIRST n ROWS ONLY` and `SELECT TOP n` are supported now (3.3.7 lost the offset of `LIMIT a, b` and ignored `FETCH` and `TOP`); `TOP ... PERCENT`, `WITH TIES` and a combination of `LIMIT`, `FETCH` and `TOP` are rejected.
+* **Breaking:** a comparison with `NULL` in `WHERE` and `HAVING` (`x = NULL`, `x <> NULL`, `IN (..., NULL)`, a parameter bound with `setNull`) is rejected, use `IS NULL` / `IS NOT NULL`. `DELETE FROM t WHERE tenant = ?` with `setNull` deleted every document without `tenant`. A row value `WHERE (a = 1, b = 2)` is rejected (only the last condition counted).
+* **Breaking:** `CURRENT_DATE` stores the start of the current day as a date, `LOCALTIMESTAMP` the current time (both were stored as text); `DEFAULT`, `LOCALTIME` and `CURRENT_TIME` are rejected.
+* `SELECT 1` and other selects of literals without `FROM` return one row (3.3.7 failed with an internal error); every other select without `FROM` is rejected.
+
 ### SQL: column names, select lists and joins
 
 The column rule itself (which table an unqualified or qualified name belongs to, nested fields, comma joins, value comparison) is described under [Column names](sql/index.md#column-names) and is not repeated here. What changed against 3.3.7:

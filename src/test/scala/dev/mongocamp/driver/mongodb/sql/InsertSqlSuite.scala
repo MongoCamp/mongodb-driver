@@ -361,4 +361,39 @@ class InsertSqlSuite extends BasePersonSuite {
     assertEquals(MongoSqlQueryHolder("SELECT * FROM \"db.t\"").getCollection, "db:t")
     assertEquals(MongoSqlQueryHolder("SELECT * FROM `db.t`").getCollection, "db:t")
   }
+
+  private def notSupported(sql: String) =
+    intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder(sql))
+
+  test("H2 INSERT, UPDATE and DELETE clauses that were ignored are rejected") {
+    List(
+      "insert into t (a) values (1) on conflict (a) do nothing"          -> "ON CONFLICT",
+      "insert into t (a) values (1) on duplicate key update a = 2"       -> "ON DUPLICATE KEY UPDATE",
+      "insert ignore into t (a) values (1)"                              -> "INSERT IGNORE",
+      "insert into t (a) values (1) returning a"                         -> "RETURNING",
+      "update t set a = 1 returning a"                                   -> "RETURNING",
+      "delete from t returning a"                                        -> "RETURNING"
+    ).foreach {
+      case (sql, fragment) => assert(notSupported(sql).getMessage.contains(fragment), sql)
+    }
+  }
+
+  test("M3 CURRENT_DATE is the start of the day, CURRENT_TIMESTAMP and NOW() are the current time") {
+    val dao = TestDatabase.provider.dao("insert_time_keys")
+    dao.drop().resultList()
+    val before = System.currentTimeMillis()
+    MongoSqlQueryHolder("INSERT INTO insert_time_keys (d, ts, n, lts) VALUES (CURRENT_DATE, CURRENT_TIMESTAMP(), NOW(), LOCALTIMESTAMP)").run(TestDatabase.provider).resultList()
+    val document = dao.find().resultList().head
+    val today    = java.time.LocalDate.now(java.time.ZoneId.systemDefault()).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli
+    assertEquals(document("d").asDateTime().getValue, today)
+    List("ts", "n", "lts").foreach(key => assert(document(key).asDateTime().getValue >= before - 1000, key))
+    dao.drop().resultList()
+  }
+
+  test("M3 DEFAULT, LOCALTIME and CURRENT_TIME are rejected instead of stored as text") {
+    List("default", "localtime", "current_time").foreach {
+      value =>
+        assert(scala.util.Try(MongoSqlQueryHolder(s"INSERT INTO insert_time_keys (a) VALUES ($value)")).isFailure, value)
+    }
+  }
 }
