@@ -18,3 +18,32 @@ The [JSON Schema](https://json-schema.org) format can be use to validate or gene
 :::
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/schema/SchemaSuite.scala#schema-explorer
+
+### BSON types in the JSON Schema
+Every BSON type becomes a valid JSON Schema type (`string`, `number`, `integer`, `boolean`, `object`, `array`, `null`). A BSON type that has no JSON equivalent keeps its name in the annotation `x-bsonType`:
+
+| BSON type | JSON Schema |
+|---|---|
+| `int`, `long` | `integer` |
+| `double` | `number` |
+| `decimal` | `number`, `x-bsonType: decimal` |
+| `string`, `bool`, `null` | `string`, `boolean`, `null` |
+| `objectId` | `string` with `pattern`, `x-bsonType: objectId` |
+| `date` | `string` with `format: date-time`, `x-bsonType: date` |
+| `binData` | `string` with `contentEncoding: base64`, `x-bsonType: binData` |
+| `timestamp`, `minKey`, `maxKey` | `object`, `x-bsonType` is the BSON type |
+| `regex`, `javascript`, `javascriptWithScope`, `symbol`, `dbPointer` | `string`, `x-bsonType` is the BSON type |
+| `undefined` | `null`, `x-bsonType: undefined` |
+
+A field without any detected type is `{}` (any value). A field with several types is an `anyOf` over their schemas (several BSON types share one JSON type, so `oneOf` would reject a value that matches two). Number types that are mixed (integer, double, decimal) are merged to a plain `number`, the `x-bsonType` of a decimal is lost then.
+
+### Schema for a MongoDB validator
+The `$jsonSchema` validator of MongoDB supports neither `$ref` nor `$defs`, and it rejects the keywords `$schema`, `format`, `contentEncoding` and `x-bsonType`. `JsonSchema.inlined` returns the schema with every `$ref` replaced by its definition and without `$defs`; it is finite because the definition names are unique per path and the analysis depth is limited. `JsonSchema.toValidatorSchema` converts the inlined schema further for a validator: `x-bsonType` becomes `bsonType`, `integer` becomes `bsonType` `["int", "long"]` and the unsupported keywords are removed.
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/schema/SchemaBsonTypesSuite.scala#schema-validator
+
+`validator` is the `validator` option of `createCollection` (or of `collMod`).
+
+:::warning
+The validator is strict and built from the sampled documents: `additionalProperties` is `false` and `required` lists the fields every sampled document has. Documents with other fields or without a required field are rejected, so analyse a representative (or the full) collection and review the schema before you enable it with `validationAction: error`.
+:::
