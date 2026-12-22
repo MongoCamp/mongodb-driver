@@ -42,13 +42,21 @@ class MongoJdbcConnection(databaseProvider: DatabaseProvider) extends Connection
   /** The server's `buildInfo`, read once per connection by `DatabaseMetaData` (the server version does not change while connected). */
   @volatile private[jdbc] var serverBuildInfo: Option[org.mongodb.scala.bson.collection.immutable.Document] = None
 
-  /** Milliseconds a `getColumns` analysis stays cached on this connection (`0` turns the cache off); every statement that is not a query clears the cache. */
-  @volatile private[jdbc] var columnCacheMillis: Long = 60000L
+  /** Milliseconds a `getColumns` analysis stays cached on this connection (connection property / URL option `columnCacheSeconds`, `0` = off is the default); every write clears the cache. */
+  @volatile private[jdbc] var columnCacheMillis: Long = 0L
+
+  /** Counts the invalidations: an analysis that started before an invalidation must not be put into the cache. */
+  private[jdbc] val columnCacheGeneration = new java.util.concurrent.atomic.AtomicLong(0L)
 
   private[jdbc] val columnCache =
     new java.util.concurrent.ConcurrentHashMap[String, (Long, List[dev.mongocamp.driver.mongodb.schema.SchemaAnalysisField])]()
 
-  private[jdbc] def invalidateColumnCache(): Unit = columnCache.clear()
+  private[jdbc] def invalidateColumnCache(): Unit = {
+    columnCache.synchronized {
+      columnCacheGeneration.incrementAndGet()
+      columnCache.clear()
+    }
+  }
 
   def getDatabaseProvider: DatabaseProvider = databaseProvider
 

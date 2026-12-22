@@ -486,6 +486,37 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
+  test("the getters of the insert row return the values set with update*, a column that was not set is NULL") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name, age from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.moveToInsertRow()
+      assertEquals(resultSet.getString("name"), null)
+      assert(resultSet.wasNull())
+      resultSet.updateString("name", "typed")
+      resultSet.updateInt("age", 7)
+      assertEquals(resultSet.getString("name"), "typed")
+      assertEquals(resultSet.getInt("age"), 7)
+      assertEquals(resultSet.getString(2), "typed")
+      assert(!resultSet.wasNull())
+      assertEquals(resultSet.getObject("_id"), null)
+      assert(resultSet.wasNull())
+      resultSet.moveToCurrentRow()
+      assertEquals(resultSet.getString("name"), "a")
+    }
+  }
+
+  test("cancelRowUpdates throws on the insert row") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.moveToInsertRow()
+      resultSet.updateString("name", "x")
+      intercept[SQLException](resultSet.cancelRowUpdates())
+      resultSet.moveToCurrentRow()
+    }
+  }
+
   test("updateRow() should update the current row") {
     val resultSet = connection.createStatement().executeQuery("select _id, id, name, age from people where age < 30 order by id asc")
     resultSet.next()

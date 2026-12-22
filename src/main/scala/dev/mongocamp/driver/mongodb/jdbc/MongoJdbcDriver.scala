@@ -32,7 +32,7 @@ class MongoJdbcDriver extends java.sql.Driver {
     try connectInternal(url, Option(info).getOrElse(new Properties()))
     catch {
       case e: java.sql.SQLException => throw e
-      case e: Exception             => throw new java.sql.SQLException(s"Could not connect to '${url.replaceFirst("//[^/@]*@", "//")}': ${e.getMessage}", e)
+      case e: Exception             => throw new java.sql.SQLException(s"Could not connect to '${MongoJdbcDriver.maskCredentials(url)}': ${e.getMessage}", e)
     }
   }
 
@@ -46,7 +46,16 @@ class MongoJdbcDriver extends java.sql.Driver {
       MongoJdbcDriver.queryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.Transactions).filter(_.trim.nonEmpty).orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.Transactions)))
     )
 
-    val connectionString = new ConnectionString(MongoJdbcDriver.removeQueryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.Transactions))
+    val columnCacheMillis = MongoJdbcDriver.parseColumnCacheSeconds(
+      MongoJdbcDriver.queryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds).filter(_.trim.nonEmpty).orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds)))
+    )
+
+    val connectionString = new ConnectionString(
+      MongoJdbcDriver.removeQueryOption(
+        MongoJdbcDriver.removeQueryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.Transactions),
+        MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds
+      )
+    )
     val database = Option(connectionString.getDatabase).getOrElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.Database)).getOrElse("admin"))
     val authDb   = Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.AuthDatabase)).getOrElse("admin")
 
@@ -74,6 +83,10 @@ class MongoJdbcDriver extends java.sql.Driver {
     }
     val urlCredential = Option(connectionString.getCredential)
     if (urlCredential.isEmpty) {
+      // customClientSettings bypass the MongoConfig check: only one of user and password must not connect without credentials
+      if (username.isDefined != password.isDefined) {
+        throw new java.sql.SQLException(s"The connection properties '${MongodbJdbcDriverPropertyInfoHelper.AuthUser}' and '${MongodbJdbcDriverPropertyInfoHelper.AuthPassword}' must be set together")
+      }
       for (user <- username; pw <- password) {
         settingsBuilder.credential(MongoCredential.createCredential(user, effectiveAuthDb, pw.toCharArray))
       }
@@ -95,12 +108,11 @@ class MongoJdbcDriver extends java.sql.Driver {
     val connection = new MongoJdbcConnection(provider)
     connection.sourceUrl = Some(connectionUrl)
     connection.strictTransactions = strictTransactions
+    connection.columnCacheMillis = columnCacheMillis
     connection
   }
 
   override def acceptsURL(url: String): Boolean = {
-    if (url == null) return false
-    if (url == null) return false
     if (url == null) return false
     val internalUrl = url.replaceFirst("^jdbc:", "")
     internalUrl.startsWith("mongodb://") || internalUrl.startsWith("mongodb+srv://")
@@ -129,6 +141,28 @@ object MongoJdbcDriver {
           s"Invalid value '$v' for the connection property 'transactions', allowed values are '${MongodbJdbcDriverPropertyInfoHelper.TransactionsLenient}' and '${MongodbJdbcDriverPropertyInfoHelper.TransactionsStrict}'"
         )
     }
+  }
+
+  /** The `columnCacheSeconds` option as milliseconds: no value is `0` (cache off), a negative or non-numeric value is an `SQLException`. */
+  private[jdbc] def parseColumnCacheSeconds(value: Option[String]): Long = {
+    value.map(_.trim).filter(_.nonEmpty) match {
+      case None => 0L
+      case Some(v) =>
+        scala.util.Try(v.toLong).toOption.filter(_ >= 0).map(_ * 1000L).getOrElse(
+          throw new java.sql.SQLException(s"Invalid value '$v' for the connection property '${MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds}', allowed is a number of seconds (0 turns the cache off)")
+        )
+    }
+  }
+
+  /** Replaces the user info (everything between `//` and the last `@` before the query) with nothing, also when the password contains a `/` or `@`. */
+  private[jdbc] def maskCredentials(url: String): String = {
+    val queryStart = url.indexOf('?') match {
+      case -1 => url.length
+      case i  => i
+    }
+    val slashes = url.indexOf("//")
+    val at      = url.lastIndexOf('@', queryStart - 1)
+    if (slashes >= 0 && slashes + 2 <= at && at < queryStart) url.substring(0, slashes + 2) + url.substring(at + 1) else url
   }
 
   /** Removes the option from the URL query (driver-only options are unknown to the MongoDB connection string), other options keep their order. */
