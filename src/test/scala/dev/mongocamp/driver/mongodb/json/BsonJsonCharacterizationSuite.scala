@@ -2,7 +2,6 @@ package dev.mongocamp.driver.mongodb.json
 
 import io.circe.Json
 import java.time.Instant
-import java.util.UUID
 import org.bson.BsonValue
 import scala.jdk.CollectionConverters._
 

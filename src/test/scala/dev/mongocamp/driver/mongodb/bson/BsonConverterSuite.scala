@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.bson
 
-import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import java.time.Instant
 import java.time.ZoneId

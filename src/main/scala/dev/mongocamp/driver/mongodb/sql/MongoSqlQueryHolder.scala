@@ -7,41 +7,8 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.sql.SQLCommandType.SQLCommandType
-import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import java.sql.SQLException
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneId
 import java.util.concurrent.TimeUnit
-import java.util.Date
-import net.sf.jsqlparser.expression.operators.arithmetic.Addition
-import net.sf.jsqlparser.expression.operators.arithmetic.Concat
-import net.sf.jsqlparser.expression.operators.arithmetic.Division
-import net.sf.jsqlparser.expression.operators.arithmetic.Modulo
-import net.sf.jsqlparser.expression.operators.arithmetic.Multiplication
-import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction
-import net.sf.jsqlparser.expression.operators.conditional.AndExpression
-import net.sf.jsqlparser.expression.operators.conditional.OrExpression
-import net.sf.jsqlparser.expression.operators.relational._
-import net.sf.jsqlparser.expression.ArrayConstructor
-import net.sf.jsqlparser.expression.Expression
-import net.sf.jsqlparser.expression.LongValue
-import net.sf.jsqlparser.expression.DoubleValue
-import net.sf.jsqlparser.expression.StringValue
-import net.sf.jsqlparser.expression.BooleanValue
-import net.sf.jsqlparser.expression.DateValue
-import net.sf.jsqlparser.expression.TimeValue
-import net.sf.jsqlparser.expression.TimestampValue
-import net.sf.jsqlparser.expression.DateTimeLiteralExpression
-import net.sf.jsqlparser.expression.NullValue
-import net.sf.jsqlparser.expression.TimeKeyExpression
-import net.sf.jsqlparser.expression.JdbcNamedParameter
-import net.sf.jsqlparser.expression.BinaryExpression
-import net.sf.jsqlparser.expression.NotExpression
-import net.sf.jsqlparser.expression.SignedExpression
-import net.sf.jsqlparser.expression.TrimFunction
-import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.schema.Table
 import net.sf.jsqlparser.statement.alter.Alter
 import net.sf.jsqlparser.statement.create.index.CreateIndex
@@ -50,10 +17,7 @@ import net.sf.jsqlparser.statement.delete.Delete
 import net.sf.jsqlparser.statement.drop.Drop
 import net.sf.jsqlparser.statement.execute.Execute
 import net.sf.jsqlparser.statement.insert.Insert
-import net.sf.jsqlparser.statement.select.FromItem
-import net.sf.jsqlparser.statement.select.PlainSelect
 import net.sf.jsqlparser.statement.select.Select
-import net.sf.jsqlparser.statement.select.SelectItem
 import net.sf.jsqlparser.statement.show.ShowTablesStatement
 import net.sf.jsqlparser.statement.truncate.Truncate
 import net.sf.jsqlparser.statement.update.Update
@@ -61,17 +25,14 @@ import net.sf.jsqlparser.statement.ShowStatement
 import net.sf.jsqlparser.statement.Statement
 import org.bson.conversions.Bson
 import org.mongodb.scala.model.IndexOptions
-import org.mongodb.scala.model.Sorts.ascending
 import org.mongodb.scala.Document
 import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 import org.mongodb.scala.SingleObservable
-import scala.collection.immutable.ListMap
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
-import scala.util.Try
 
 /** A document or array parameter used where it is not supported, or a placeholder without a value. Not masked by the generic messages of the INSERT conversion. */
 private[mongodb] class StructuredParameterException(message: String) extends IllegalArgumentException(message)
@@ -80,10 +41,6 @@ private[mongodb] class StructuredParameterException(message: String) extends Ill
 private[mongodb] class InvalidStatementException(message: String) extends IllegalArgumentException(message)
 
 class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with WhereConverter with DmlConverter with SelectPlanner {
-  import ConcatText._
-  import SelectCalc._
-  import SelectPlanner._
-  import WhereConverter._
   import SqlNames._
   private[sql] val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
   // the WHERE stages (top level), which refreshRow drops: the row is selected by its _id

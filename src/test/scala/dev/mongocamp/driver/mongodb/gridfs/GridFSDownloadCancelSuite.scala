@@ -2,7 +2,6 @@ package dev.mongocamp.driver.mongodb.gridfs
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.{ Logger => LogbackLogger }
-import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
 import dev.mongocamp.driver.mongodb.test.TestDatabase.provider
 import dev.mongocamp.driver.mongodb.GridFSDAO
 import dev.mongocamp.driver.MongoImplicits
