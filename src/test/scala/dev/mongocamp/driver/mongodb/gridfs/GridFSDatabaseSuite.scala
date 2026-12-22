@@ -136,6 +136,19 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
     assertEquals(file.getMetadata.get("newKey").toString, "newEntryValue")
   }
 
+  test("deleteImage and dropIndexOnImages run their operation") {
+    val oid = insertImage(ImageDAOSourcePath + "scala-logo.png", ImageMetadata("to-delete", group = "delete-helper"))
+    val before = imagesCount
+    val indexName = createIndexOnImages("group")
+    def indexNames = ImageFilesDAO.Files.indexList().map(_.name)
+    assert(indexNames.contains(indexName))
+    dropIndexOnImages(indexName)
+    assert(!indexNames.contains(indexName))
+    deleteImage(oid)
+    assertEquals(imagesCount, before - 1)
+    assert(findImages("group", "delete-helper").isEmpty)
+  }
+
   test("find stats in file") {
     val fileStats  = ImageFilesDAO.fileCollectionStatus.result()
     val chunkStats = ImageFilesDAO.chunkCollectionStats.result()

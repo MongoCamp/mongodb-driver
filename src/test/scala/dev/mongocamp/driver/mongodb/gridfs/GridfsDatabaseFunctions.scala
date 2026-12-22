@@ -12,9 +12,9 @@ trait GridfsDatabaseFunctions extends MongoImplicits {
 
   def createIndexOnImages(key: String): String = ImageFilesDAO.createMetadataIndex(key).result()
 
-  def dropIndexOnImages(key: String): Unit = ImageFilesDAO.dropIndexForName(key)
+  def dropIndexOnImages(indexName: String): Unit = ImageFilesDAO.dropIndexForName(indexName).result()
 
-  def deleteImage(id: ObjectId): Unit = ImageFilesDAO.deleteOne(id)
+  def deleteImage(id: ObjectId): Unit = ImageFilesDAO.deleteOne(id).result()
 
   def dropImages(): Unit = ImageFilesDAO.drop().result(60)
 
