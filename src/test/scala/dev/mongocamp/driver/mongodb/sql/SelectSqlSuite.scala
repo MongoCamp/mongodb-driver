@@ -391,14 +391,19 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(withoutAliases(run("\"a.b\""), "a.b"), withoutAliases(run("p"), "p"))
   }
 
-  test("a quoted alias with a dot behaves the same with the Turkish default locale") {
+  test("identifiers, keywords and functions are folded without the default locale (Turkish)") {
+    val queries = List(
+      "SELECT MIN(age) AS lo, MAX(age) AS hi, COUNT(*) AS c, Avg(age) AS av FROM people",
+      "select count(*) as c, MIN(age) as lo from people where age > 30 group by gender order by gender",
+      "SELECT \"I.B\".name AS NAME, \"i.b\".age FROM people \"I.B\" WHERE \"I.B\".age > 30 ORDER BY \"I.B\".id",
+      "SELECT TRIM(BOTH ' ' FROM name) AS t, UPPER(name) AS u, LOWER(name) AS l FROM people ORDER BY id LIMIT 3"
+    )
+    val expected = queries.map(q => rows(q).map(_.toJson()))
+    assert(expected.forall(_.nonEmpty))
     val previous = java.util.Locale.getDefault
     try {
-      java.util.Locale.setDefault(new java.util.Locale("tr"))
-      def run(alias: String) = s"select $alias.name, $alias.age from people $alias where $alias.age > 30 order by $alias.id"
-      val plain  = renamedKeys(run("P"), "P" -> "I.B")
-      assert(plain.nonEmpty)
-      assertEquals(rows(run("\"I.B\"")).map(_.toJson()), plain)
+      java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr"))
+      queries.zip(expected).foreach { case (q, e) => assertEquals(rows(q).map(_.toJson()), e, q) }
     }
     finally java.util.Locale.setDefault(previous)
   }

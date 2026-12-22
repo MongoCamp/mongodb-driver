@@ -786,7 +786,7 @@ private[sql] trait SelectPlanner {
                 case f: net.sf.jsqlparser.expression.Function if computedField(f).isEmpty => f
               }).distinctBy(expressionKey)
         // only aggregate functions can be evaluated after grouping, other functions of HAVING and ORDER BY (lower(name), ...) are rejected
-        aggregates.find(f => !AggregateAccumulators.contains(f.getName.toLowerCase)).foreach {
+        aggregates.find(f => !AggregateAccumulators.contains(f.getName.toLowerCase(java.util.Locale.ROOT))).foreach {
           f => throw new IllegalArgumentException(s"function '$f' is not an aggregate function and is not supported with GROUP BY, DISTINCT, HAVING or aggregate functions")
         }
         val aggregateFields: Map[String, String] = aggregates.zipWithIndex.map {
@@ -803,7 +803,7 @@ private[sql] trait SelectPlanner {
         // an aggregate function as $group accumulator, plus the value computed from the collected set for DISTINCT (SQL: NULL is no value):
         // count(*) / count(1) count rows, count(x) the rows where x is not NULL, sum/avg/min/max/... are the accumulator of the same name
         def accumulator(f: net.sf.jsqlparser.expression.Function, field: String): (Any, Option[Any]) = {
-          val name = f.getName.toLowerCase
+          val name = f.getName.toLowerCase(java.util.Locale.ROOT)
           val arguments: List[Expression] = Option(f.getParameters).map(_.asScala.toList.map(e => unwrapSingle(e))).getOrElse(List.empty)
           arguments match {
             case Nil if name == "count" && !f.isDistinct                                                            => (Map("$sum" -> 1), None)

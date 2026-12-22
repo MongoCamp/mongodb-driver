@@ -97,7 +97,7 @@ private[sql] trait SelectCalc {
   private[sql] def selectReject(message: String): Nothing = throw new InvalidStatementException(message)
 
   private[sql] def isAggregateFunction(expression: Expression): Boolean = expression match {
-    case f: SqlFunction => f.getName != null && AggregateAccumulators.contains(f.getName.toLowerCase)
+    case f: SqlFunction => f.getName != null && AggregateAccumulators.contains(f.getName.toLowerCase(java.util.Locale.ROOT))
     case _              => false
   }
 
@@ -163,10 +163,10 @@ private[sql] trait SelectCalc {
         }
         else if (word.startsWith("'") || word.startsWith("\"") || word.startsWith("`")) out.append(word)
         else if (followedByParenthesis(text, m.end)) {
-          keywordFunction = MongoSqlQueryHolder.KeywordFunctions.contains(word.toLowerCase)
-          out.append(word.toLowerCase)
+          keywordFunction = MongoSqlQueryHolder.KeywordFunctions.contains(word.toLowerCase(java.util.Locale.ROOT))
+          out.append(word.toLowerCase(java.util.Locale.ROOT))
         }
-        else if (open.headOption.contains(true)) out.append(word.toLowerCase)
+        else if (open.headOption.contains(true)) out.append(word.toLowerCase(java.util.Locale.ROOT))
         else out.append(word)
     }
     out.append(text.substring(last))
@@ -258,7 +258,7 @@ private[sql] trait SelectCalc {
     // from start to start + length - 1 (`substring('Cheryl', 0, 3)` is 'Ch'); without a length the rest from the start (at least position 1). A negative
     // literal length is rejected, a computed negative length is 0.
     def substring(f: SqlFunction, arguments: List[Expression]): Calc = {
-      val names = Option(f.getNamedParameters).map(_.getNames.asScala.toList.map(n => Option(n).getOrElse("").toLowerCase)).getOrElse(List.empty)
+      val names = Option(f.getNamedParameters).map(_.getNames.asScala.toList.map(n => Option(n).getOrElse("").toLowerCase(java.util.Locale.ROOT))).getOrElse(List.empty)
       val (source, start, length) = (names, arguments) match {
         case (List("", "from"), List(s, a))         => (s, a, None)
         case (List("", "from", "for"), List(s, a, b)) => (s, a, Some(b))
@@ -289,7 +289,7 @@ private[sql] trait SelectCalc {
       Calc(parts.init.foldRight[Any](last)((part, rest) => Map("$ifNull" -> List(part.expression, rest))), if (kinds.size == 1) kinds.head else CalcOther, nullable)
     }
     def function(f: SqlFunction): Calc = {
-      val name      = f.getName.toLowerCase
+      val name      = f.getName.toLowerCase(java.util.Locale.ROOT)
       val arguments = functionArguments(f)
       def arity(min: Int, max: Int): Unit =
         if (arguments.size < min || arguments.size > max) {
@@ -343,7 +343,7 @@ private[sql] trait SelectCalc {
       case f: SqlFunction if isAggregateFunction(f)       => Calc("$" + aggregate(f), CalcOther, nullable = true)
       case f: SqlFunction                                 => function(f)
       case t: TrimFunction =>
-        val operator = Option(t.getTrimSpecification).map(_.toString.toUpperCase) match {
+        val operator = Option(t.getTrimSpecification).map(_.toString.toUpperCase(java.util.Locale.ROOT)) match {
           case Some("LEADING")  => "$ltrim"
           case Some("TRAILING") => "$rtrim"
           case _                => "$trim"
