@@ -2,13 +2,16 @@ package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
+import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import java.sql._
 import java.time.ZoneId
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import org.joda.time.DateTime
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.model.Updates
+import scala.concurrent.duration.Duration
 
 class MongoDbResultSetSuite extends BaseJdbcSuite {
 
@@ -1565,13 +1568,29 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("setQueryTimeout after the query does not change the timeouts of refreshRow") {
     withRefreshDocs {
-      val statement = connection.createStatement()
-      val resultSet = statement.executeQuery(s"select _id, name from $refreshCollection where _id = 1")
-      assert(resultSet.next())
-      statement.setQueryTimeout(1)
+      // without a timeout at execution: no server limit, the client wait stays the one of the execution
+      val plain       = connection.createStatement().asInstanceOf[MongoPreparedStatement]
+      val plainResult = plain.executeQuery(s"select _id, name from $refreshCollection where _id = 1")
+      assert(plainResult.next())
+      plain.setQueryTimeout(1)
       updateDao(refreshCollection).updateOne(Map("_id" -> 1), Updates.set("name", "z")).result()
-      resultSet.refreshRow()
-      assertEquals(resultSet.getString("name"), "z")
+      plainResult.refreshRow()
+      assertEquals(plainResult.getString("name"), "z")
+      val (plainServer, plainClient) = plain.lastRefreshTimeouts.get
+      assertEquals(plainServer, Duration.Inf)
+      // the default client wait of 10 seconds of the execution
+      assertEquals(plainClient, Duration(10, TimeUnit.SECONDS))
+
+      // with 30 seconds at execution, a later setQueryTimeout(1) is not used
+      val timed       = connection.createStatement().asInstanceOf[MongoPreparedStatement]
+      timed.setQueryTimeout(30)
+      val timedResult = timed.executeQuery(s"select _id, name from $refreshCollection where _id = 1")
+      assert(timedResult.next())
+      timed.setQueryTimeout(1)
+      timedResult.refreshRow()
+      val (timedServer, timedClient) = timed.lastRefreshTimeouts.get
+      assertEquals(timedServer, Duration(30, TimeUnit.SECONDS))
+      assertEquals(timedClient, Duration(30, TimeUnit.SECONDS) + timed.clientWaitGrace)
     }
   }
 
