@@ -7,7 +7,6 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.sync.SyncDirection.SyncDirection
 import java.util.Date
 import org.mongodb.scala.bson.BsonValue
-import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.ReplaceOneModel
 import org.mongodb.scala.model.ReplaceOptions

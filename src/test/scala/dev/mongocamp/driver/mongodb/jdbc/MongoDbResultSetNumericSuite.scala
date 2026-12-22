@@ -1,10 +1,8 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
-import java.sql.ResultSet
 import java.sql.SQLException
 import munit.FunSuite
-import org.bson.BsonBoolean
 import org.bson.BsonDecimal128
 import org.bson.BsonDocument
 import org.bson.BsonDouble

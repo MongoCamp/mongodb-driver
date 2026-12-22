@@ -2,9 +2,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSetMetaData
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
-import dev.mongocamp.driver.mongodb.MongoDAO
 import java.sql.ResultSetMetaData
-import munit.FunSuite
 import org.mongodb.scala.bson.BsonBoolean
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32

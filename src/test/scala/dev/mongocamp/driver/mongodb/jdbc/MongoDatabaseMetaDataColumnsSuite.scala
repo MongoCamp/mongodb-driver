@@ -12,7 +12,6 @@ import java.sql.ResultSet
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.bson.BsonDocument
 import org.bson.conversions.Bson
-import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.Document
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._

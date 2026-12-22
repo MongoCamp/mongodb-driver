@@ -1,7 +1,6 @@
 package dev.mongocamp.driver.mongodb.operation
 
 import com.typesafe.scalalogging.LazyLogging
-import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.MongoIndex
 import dev.mongocamp.driver.mongodb.exception.MongoCampDecodingException
 import dev.mongocamp.driver.mongodb.json.BsonJson

@@ -1,8 +1,7 @@
 package dev.mongocamp.driver.mongodb.bson
 
 import java.time.{ DayOfWeek, Instant, LocalDate, LocalDateTime, ZonedDateTime }
-import java.util.concurrent.{ CountDownLatch, Executors, TimeUnit }
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.TimeUnit
 import java.util.Date
 import org.bson.{ BsonDocument, BsonValue }
 import org.mongodb.scala.bson.{ BsonNull, BsonString }

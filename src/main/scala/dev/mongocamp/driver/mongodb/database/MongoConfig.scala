@@ -11,11 +11,7 @@ import dev.mongocamp.driver.mongodb.database.MongoConfig.CompressionSnappy
 import dev.mongocamp.driver.mongodb.database.MongoConfig.CompressionZlib
 import dev.mongocamp.driver.mongodb.database.MongoConfig.CompressionZstd
 import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultApplicationName
-import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultAuthenticationDatabaseName
-import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultHost
-import dev.mongocamp.driver.mongodb.database.MongoConfig.DefaultPort
 import java.util.concurrent.TimeUnit
-import org.mongodb.scala.connection._
 import org.mongodb.scala.MongoClientSettings
 import org.mongodb.scala.MongoCredential
 import org.mongodb.scala.ServerAddress
@@ -25,12 +21,12 @@ import scala.jdk.CollectionConverters._
 
 case class MongoConfig(
   database: String,
-  host: String = DefaultHost,
-  port: Int = DefaultPort,
+  host: String = MongoConfig.DefaultHost,
+  port: Int = MongoConfig.DefaultPort,
   var applicationName: String = DefaultApplicationName,
   userName: Option[String] = None,
   password: Option[Secret] = None,
-  authDatabase: String = DefaultAuthenticationDatabaseName,
+  authDatabase: String = MongoConfig.DefaultAuthenticationDatabaseName,
   poolOptions: MongoPoolOptions = MongoPoolOptions(),
   compressors: List[String] = List.empty,
   connectionPoolListener: List[ConnectionPoolListener] = List.empty,
