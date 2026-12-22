@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc.resultSet
 
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCatalog
 import java.sql.ResultSetMetaData
 import java.sql.SQLException
 import org.mongodb.scala.bson.BsonBoolean
@@ -166,7 +167,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   override def getTableName(column: Int): String = if (collectionDao == null) "" else collectionDao.name
 
-  override def getCatalogName(column: Int): String = if (collectionDao == null) "" else collectionDao.name
+  override def getCatalogName(column: Int): String = if (collectionDao == null) "" else MongoJdbcCatalog.Name
 
   override def getColumnType(column: Int): Int = {
     document.get(getColumnLabel(column)).orNull match {

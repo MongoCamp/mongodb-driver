@@ -951,6 +951,31 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     finally dao.drop().result()
   }
 
+  test("a close() during updateRow writes the update but does not hold the row again") {
+    val dao = TestDatabase.provider.dao("t11_close_during_update")
+    dao.drop().result()
+    dao.insertOne(Document("n" -> 1)).result()
+    try {
+      val rs = connection
+        .createStatement()
+        .executeQuery("select _id, n from t11_close_during_update")
+        .asInstanceOf[dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet]
+      assert(rs.next())
+      rs.updateInt("n", 5)
+      var calls = 0
+      // the hook runs before and after the write: the second call closes like a concurrent Statement.close()
+      rs.afterWrite = () => {
+        calls += 1
+        if (calls == 2) rs.close()
+      }
+      rs.updateRow()
+      assert(rs.isClosed)
+      assert(!rs.holdsUpdateState)
+      assertEquals(dao.find().resultList().head("n").asInt32().getValue, 5)
+    }
+    finally dao.drop().result()
+  }
+
   test("the ORDER BY of an aggregate query without GROUP BY is ignored") {
     List("select count(*) as cnt from people order by id, cnt", "select count(*) as cnt from people order by lower(name)").foreach {
       sql =>
