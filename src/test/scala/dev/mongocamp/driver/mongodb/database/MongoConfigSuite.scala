@@ -8,6 +8,13 @@ import scala.concurrent.duration.SECONDS
 
 class MongoConfigSuite extends FunSuite {
 
+  test("MongoConfig rejects userName without password and password without userName") {
+    val noPassword = intercept[IllegalArgumentException](MongoConfig("config_test", userName = Some("user")).clientSettings)
+    assert(noPassword.getMessage.contains("userName and password"))
+    intercept[IllegalArgumentException](MongoConfig("config_test", password = Some("secret")).clientSettings)
+    assert(MongoConfig("config_test", userName = Some("user"), password = Some("secret")).clientSettings.getCredential != null)
+  }
+
   test("MongoConfig should be created by database name") {
     val config = MongoConfig("config_test")
     assertEquals(config.database, "config_test")
