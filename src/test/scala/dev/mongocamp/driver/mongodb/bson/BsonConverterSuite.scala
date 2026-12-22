@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.bson
 
-import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import java.time.Instant
 import java.time.ZoneId
@@ -14,6 +13,56 @@ import scala.collection.mutable.ArrayBuffer
 
 class BsonConverterSuite extends munit.FunSuite {
   import BsonConverterSuite._
+
+  test("BsonConverter converts arrays to BsonArray and Array[Byte] to binary") {
+    assertEquals(BsonConverter.toBson(Array("a", "b")), BsonArray("a", "b"))
+    assertEquals(BsonConverter.toBson(Array(1, 2, 3)), BsonArray(1, 2, 3))
+    assertEquals(BsonConverter.toBson(Map("tags" -> Array("x", "y"))), BsonDocument("tags" -> BsonArray("x", "y")))
+    assertEquals(BsonConverter.toBson(Array[Byte](1, 2)), BsonBinary(Array[Byte](1, 2)))
+  }
+
+  test("BsonConverter converts a java.util.Set to a BsonArray") {
+    val set = new java.util.LinkedHashSet[String]()
+    set.add("a")
+    set.add("b")
+    assertEquals(BsonConverter.toBson(set), BsonArray("a", "b"))
+    assertEquals(BsonConverter.toBson(new java.util.ArrayDeque[Int](java.util.Arrays.asList(1, 2))), BsonArray(1, 2))
+  }
+
+  test("BsonConverter converts values of Enumeration subclasses like plain Enumeration values") {
+    assertEquals(BsonConverter.toBson(PlainEnum.First), BsonString("First"))
+    assertEquals(BsonConverter.toBson(CustomEnum.Custom), BsonString("Custom"))
+    assertEquals(BsonConverter.toBson(Map("e" -> CustomEnum.Custom)), BsonDocument("e" -> BsonString("Custom")))
+  }
+
+  test("BsonConverter throws an IllegalArgumentException for cyclic collections") {
+    val map = new java.util.HashMap[String, Any]()
+    map.put("self", map)
+    val ex = intercept[IllegalArgumentException](BsonConverter.toBson(map))
+    assert(ex.getMessage.contains("cyclic"))
+
+    val list = new java.util.ArrayList[Any]()
+    list.add(list)
+    intercept[IllegalArgumentException](BsonConverter.toBson(list))
+
+    val buffer = ArrayBuffer[Any]()
+    buffer += buffer
+    intercept[IllegalArgumentException](BsonConverter.toBson(buffer))
+
+    val a = new java.util.HashMap[String, Any]()
+    val b = new java.util.HashMap[String, Any]()
+    a.put("b", b)
+    b.put("a", a)
+    intercept[IllegalArgumentException](BsonConverter.toBson(a))
+  }
+
+  test("BsonConverter accepts the same collection instance used twice without a cycle") {
+    val shared = java.util.Arrays.asList(1, 2)
+    val map    = new java.util.HashMap[String, Any]()
+    map.put("x", shared)
+    map.put("y", shared)
+    assertEquals(BsonConverter.toBson(map), BsonDocument("x" -> BsonArray(1, 2), "y" -> BsonArray(1, 2)))
+  }
 
   test("BsonConverter convert values to BSON") {
     assertEquals(BsonConverter.toBson(3), BsonInt32(3))
@@ -279,7 +328,6 @@ class BsonConverterSuite extends munit.FunSuite {
     assert(java.lang.reflect.Modifier.isVolatile(field.getModifiers))
   }
 
-
   class CustomTestException(msg: String) extends Exception(msg)
 
   test("Throwable is converted to message and className") {
@@ -407,13 +455,14 @@ class BsonConverterSuite extends munit.FunSuite {
   }
 
   test("BigInt exactly representable as Decimal128 is stored") {
-    val value = "1" + "0" * 34
+    val value   = "1" + "0" * 34
     val results = Seq(BsonConverter.toBson(BigInt(value)), BsonConverter.toBson(new java.math.BigInteger(value)))
-    results.foreach { result =>
-      assert(result.isDecimal128)
-      val decimal = result.asDecimal128().getValue.bigDecimalValue()
-      assertEquals(decimal.compareTo(new java.math.BigDecimal("1E+34")), 0)
-      assertEquals(decimal.toBigIntegerExact, new java.math.BigInteger(value))
+    results.foreach {
+      result =>
+        assert(result.isDecimal128)
+        val decimal = result.asDecimal128().getValue.bigDecimalValue()
+        assertEquals(decimal.compareTo(new java.math.BigDecimal("1E+34")), 0)
+        assertEquals(decimal.toBigIntegerExact, new java.math.BigInteger(value))
     }
   }
 
@@ -424,10 +473,11 @@ class BsonConverterSuite extends munit.FunSuite {
 
   test("BigInt at the upper Decimal128 boundary 10^6144 is stored") {
     val results = Seq(BsonConverter.toBson(BigInt(10).pow(6144)), BsonConverter.toBson(java.math.BigInteger.TEN.pow(6144)))
-    results.foreach { result =>
-      assert(result.isDecimal128)
-      val decimal = result.asDecimal128().getValue.bigDecimalValue()
-      assertEquals(decimal.compareTo(new java.math.BigDecimal(java.math.BigInteger.TEN.pow(6144))), 0)
+    results.foreach {
+      result =>
+        assert(result.isDecimal128)
+        val decimal = result.asDecimal128().getValue.bigDecimalValue()
+        assertEquals(decimal.compareTo(new java.math.BigDecimal(java.math.BigInteger.TEN.pow(6144))), 0)
     }
   }
 
@@ -451,6 +501,17 @@ class BsonConverterSuite extends munit.FunSuite {
     assert(e.getMessage.toLowerCase.contains("cyclic"), e.getMessage)
   }
 
+  test("a cycle through a list field of an object is an IllegalArgumentException, not a StackOverflowError") {
+    val node = new CycNode
+    node.children = List(node)
+    val e = intercept[IllegalArgumentException](BsonConverter.toBson(node))
+    assert(e.getMessage.toLowerCase.contains("cyclic"), e.getMessage)
+    val bean = new CycBean
+    bean.children.add(bean)
+    val e2 = intercept[IllegalArgumentException](BsonConverter.toBson(bean))
+    assert(e2.getMessage.toLowerCase.contains("cyclic"), e2.getMessage)
+  }
+
   test("reflection fallback throws IllegalArgumentException for an inaccessible JDK class") {
     // ReentrantLock has no converter, so it reaches objectToBson; its private fields are in the encapsulated java.base module
     val e = intercept[IllegalArgumentException](BsonConverter.toBson(new java.util.concurrent.locks.ReentrantLock()))
@@ -460,7 +521,7 @@ class BsonConverterSuite extends munit.FunSuite {
 
 private object BsonConverterSuite {
   class ReflTask extends java.util.TimerTask {
-    val name = "x"
+    val name        = "x"
     def run(): Unit = ()
   }
 
@@ -479,4 +540,21 @@ private object BsonConverterSuite {
   class CycB {
     var a: CycA = null
   }
+
+  object PlainEnum extends Enumeration {
+    val First = Value("First")
+  }
+
+  object CustomEnum extends Enumeration {
+    protected class CustomVal(name: String) extends Val(name)
+    val Custom: Value = new CustomVal("Custom")
+  }
+}
+
+class CycNode {
+  var children: List[CycNode] = Nil
+}
+
+class CycBean {
+  val children = new java.util.ArrayList[CycBean]()
 }

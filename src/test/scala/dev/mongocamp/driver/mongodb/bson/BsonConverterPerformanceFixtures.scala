@@ -1,11 +1,16 @@
 package dev.mongocamp.driver.mongodb.bson
 
-import java.time.{ DayOfWeek, Instant, LocalDate, LocalDateTime, ZonedDateTime }
-import java.util.concurrent.{ CountDownLatch, Executors, TimeUnit }
-import java.util.concurrent.atomic.AtomicInteger
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZonedDateTime
+import java.util.concurrent.TimeUnit
 import java.util.Date
-import org.bson.{ BsonDocument, BsonValue }
-import org.mongodb.scala.bson.{ BsonNull, BsonString }
+import org.bson.BsonDocument
+import org.bson.BsonValue
+import org.mongodb.scala.bson.BsonNull
+import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.Document
 import scala.collection.mutable
 import scala.jdk.CollectionConverters._
@@ -16,12 +21,12 @@ private[bson] object BsonConverterPerformanceFixtures {
   final case class Address(city: String, zip: Option[String])
   final case class Nested(name: String, address: Address, nick: Option[String], missing: Option[Int], tags: List[String], attributes: Map[String, Int])
   final case class WithDates(
-      date: Date,
-      localDate: LocalDate,
-      localDateTime: LocalDateTime,
-      instant: Instant,
-      zoned: ZonedDateTime,
-      joda: org.joda.time.DateTime
+    date: Date,
+    localDate: LocalDate,
+    localDateTime: LocalDateTime,
+    instant: Instant,
+    zoned: ZonedDateTime,
+    joda: org.joda.time.DateTime
   )
 
   object Color extends Enumeration {
@@ -47,7 +52,20 @@ private[bson] object BsonConverterPerformanceFixtures {
   final case class WithJavaMap(name: String, values: java.util.Map[String, Any])
   final case class Mixed(items: List[Flat], byName: Map[String, Address], opt: Option[Option[Int]], arr: Vector[Option[String]])
 
-  final case class Twelve(f01: Int, f02: String, f03: Long, f04: Double, f05: Boolean, f06: String, f07: Int, f08: Long, f09: String, f10: Int, f11: Double, f12: String)
+  final case class Twelve(
+    f01: Int,
+    f02: String,
+    f03: Long,
+    f04: Double,
+    f05: Boolean,
+    f06: String,
+    f07: Int,
+    f08: Long,
+    f09: String,
+    f10: Int,
+    f11: Double,
+    f12: String
+  )
 
   object ObjectWithModule { val value = 1 }
   case object Singleton
@@ -196,7 +214,7 @@ private[bson] object BsonConverterReference extends munit.Assertions {
 
   private def referenceObjectToBson(value: AnyRef): BsonValue = {
     val rawMap: Map[String, Any] = referenceMembersToMap(value)
-    val map = rawMap.filter {
+    val map                      = rawMap.filter {
       // $outer is skipped since Task 17c (the new implementation skips it), everything else is the old behaviour
       case (k, v) => k != "MODULE$" && k != "$outer" && (v == null || !(v.asInstanceOf[AnyRef] eq value))
     }
@@ -214,9 +232,9 @@ private[bson] object BsonConverterReference extends munit.Assertions {
 
   def referenceToBson(value: Any): BsonValue =
     value match {
-      case null                  => BsonNull()
-      case bsonValue: BsonValue  => bsonValue
-      case option: Option[_]     => if (option.isDefined) referenceToBson(option.get) else BsonNull()
+      case null                            => BsonNull()
+      case bsonValue: BsonValue            => bsonValue
+      case option: Option[_]               => if (option.isDefined) referenceToBson(option.get) else BsonNull()
       case map: scala.collection.Map[_, _] =>
         var doc = Document()
         map.keys.foreach {
@@ -234,9 +252,17 @@ private[bson] object BsonConverterReference extends munit.Assertions {
         }
         org.mongodb.scala.bson.BsonDocument(doc)
       case it: Iterable[_] =>
-        org.mongodb.scala.bson.BsonArray.fromIterable(it.map(v => referenceToBson(v)))
+        org.mongodb.scala.bson.BsonArray.fromIterable(
+          it.map(
+            v => referenceToBson(v)
+          )
+        )
       case list: java.util.List[_] =>
-        org.mongodb.scala.bson.BsonArray.fromIterable(list.asScala.map(v => referenceToBson(v)))
+        org.mongodb.scala.bson.BsonArray.fromIterable(
+          list.asScala.map(
+            v => referenceToBson(v)
+          )
+        )
       case v: AnyRef if isReflected(v) => referenceObjectToBson(v)
       case other                       => BsonConverter.toBson(other)
     }
@@ -244,7 +270,10 @@ private[bson] object BsonConverterReference extends munit.Assertions {
   // key order independent view of a BsonValue
   def normalize(value: BsonValue): Any =
     value match {
-      case d: BsonDocument       => d.asScala.map { case (k, v) => k -> normalize(v) }.toMap
+      case d: BsonDocument =>
+        d.asScala.map {
+          case (k, v) => k -> normalize(v)
+        }.toMap
       case a: org.bson.BsonArray => a.getValues.asScala.map(normalize).toList
       case other                 => other
     }

@@ -9,7 +9,7 @@ trait ConfigHelper {
   val conf: Config = ConfigFactory.load()
 
   def stringConfig(configPath: String, key: String, default: String = ""): Option[String] = {
-    val path = "%s.%s".format(configPath, key)
+    val path  = "%s.%s".format(configPath, key)
     val value = if (conf.hasPath(path)) conf.getString(path) else ""
     if (value.nonEmpty) {
       Some(value)

@@ -8,8 +8,8 @@ import org.bson.BsonNull
 import org.bson.BsonValue
 import scala.jdk.CollectionConverters._
 
-/** The direct BSON to JSON conversion equals the old `asMap` + `encodeMapStringAny` path (documents in nested arrays and non-finite `Decimal128` values
-  * are the intended differences).
+/** The direct BSON to JSON conversion equals the old `asMap` + `encodeMapStringAny` path (documents in nested arrays and non-finite `Decimal128` values are the
+  * intended differences).
   */
 class BsonJsonSuite extends munit.FunSuite {
   import BsonJsonFixtures._
@@ -97,7 +97,10 @@ class BsonJsonSuite extends munit.FunSuite {
       case (_, value, text) =>
         val s = Json.fromString(text)
         assertEquals(BsonJson.toJson(bsonArrayOf(new BsonInt32(1), value)), Json.arr(Json.fromInt(1), s))
-        assertEquals(BsonJson.toJson(new BsonDocument("a", bsonArrayOf(bsonArrayOf(value, new BsonDocument("d", value))))), Json.obj("a" -> Json.arr(Json.arr(s, Json.obj("d" -> s)))))
+        assertEquals(
+          BsonJson.toJson(new BsonDocument("a", bsonArrayOf(bsonArrayOf(value, new BsonDocument("d", value))))),
+          Json.obj("a" -> Json.arr(Json.arr(s, Json.obj("d" -> s))))
+        )
     }
   }
 
@@ -116,7 +119,7 @@ class BsonJsonSuite extends munit.FunSuite {
     case (name, value, scale) =>
       test(s"BsonJson writes the Decimal128 negative zero $name as a JSON number zero of scale $scale, also in arrays and documents") {
         def zeroOf(json: Json): BigDecimal = json.asNumber.flatMap(_.toBigDecimal).getOrElse(fail(s"not a number: ${json.noSpaces}"))
-        val zero = zeroOf(BsonJson.toJson(value))
+        val zero                           = zeroOf(BsonJson.toJson(value))
         assertEquals(zero.signum, 0)
         assertEquals(zero.scale, scale)
         assertEquals(BsonJson.toJson(value), Json.fromBigDecimal(BigDecimal(0).setScale(scale)))
@@ -140,8 +143,8 @@ class BsonJsonSuite extends munit.FunSuite {
   }
 
   // a document inside a nested array is a JSON object (the old path encoded it as {"underlying": "<BsonDocument.toString>"})
-  private val xy    = Json.obj("x" -> Json.fromInt(1), "y" -> Json.fromString("s"))
-  private val xOnly = Json.obj("x" -> Json.fromInt(1))
+  private val xy                                              = Json.obj("x" -> Json.fromInt(1), "y" -> Json.fromString("s"))
+  private val xOnly                                           = Json.obj("x" -> Json.fromInt(1))
   private val quirkDocumentsByName: Map[String, BsonDocument] = quirkDocuments.toMap
 
   test("a document inside an array inside an array is a JSON object") {
@@ -163,7 +166,9 @@ class BsonJsonSuite extends munit.FunSuite {
 
   test("object keys are in document order for the documents inside nested arrays") {
     jsonShapeEqualsBsonShape(quirkDocument)
-    quirkDocuments.foreach(d => jsonShapeEqualsBsonShape(d._2))
+    quirkDocuments.foreach(
+      d => jsonShapeEqualsBsonShape(d._2)
+    )
     jsonShapeEqualsBsonShape(quirkArray)
     jsonShapeEqualsBsonShape(unorderedNested)
   }

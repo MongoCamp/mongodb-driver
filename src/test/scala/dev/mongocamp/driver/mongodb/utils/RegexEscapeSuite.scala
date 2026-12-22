@@ -3,8 +3,9 @@ package dev.mongocamp.driver.mongodb.utils
 class RegexEscapeSuite extends munit.FunSuite {
 
   test("literal escapes every regex metacharacter") {
-    RegexEscape.MetaChars.foreach { c =>
-      assertEquals(RegexEscape.literal(c), s"\\$c")
+    RegexEscape.MetaChars.foreach {
+      c =>
+        assertEquals(RegexEscape.literal(c), s"\\$c")
     }
     assertEquals(RegexEscape.literal("a.b(c)|d"), "a\\.b\\(c\\)\\|d")
   }

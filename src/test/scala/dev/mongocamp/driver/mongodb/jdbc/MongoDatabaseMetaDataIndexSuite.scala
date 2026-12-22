@@ -3,10 +3,10 @@ package dev.mongocamp.driver.mongodb.jdbc
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.MongoDAO
-import org.mongodb.scala.bson.collection.immutable.Document
 import java.sql.SQLException
 import java.util.concurrent.TimeoutException
 import munit.FunSuite
+import org.mongodb.scala.bson.collection.immutable.Document
 
 class MongoDatabaseMetaDataIndexSuite extends FunSuite {
 
@@ -29,9 +29,9 @@ class MongoDatabaseMetaDataIndexSuite extends FunSuite {
 
   test("metadata methods wrap provider failures in SQLException") {
     val failing = new DatabaseProvider(MongoConfig("unit-test")) {
-      override def databaseNames: List[String]                                = throw new TimeoutException("server selection timed out")
-      override def dao(collectionName: String): MongoDAO[Document] = throw new TimeoutException("server selection timed out")
-      override def collectionNames(databaseName: String): List[String]        = throw new TimeoutException("server selection timed out")
+      override def databaseNames: List[String]                         = throw new TimeoutException("server selection timed out")
+      override def dao(collectionName: String): MongoDAO[Document]     = throw new TimeoutException("server selection timed out")
+      override def collectionNames(databaseName: String): List[String] = throw new TimeoutException("server selection timed out")
     }
     val md = new MongoDatabaseMetaData(new MongoJdbcConnection(failing))
     intercept[SQLException](md.getSchemas("", "%"))

@@ -20,6 +20,19 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertEquals(BsonDocument.parse(toJson(query, defaultField)), BsonDocument.parse(expectedJson), query)
   }
 
+  test("values with a leading zero are text, quoted or not") {
+    assertQuery("plz:\"01067\"", """{"plz": {"$eq": "01067"}}""")
+    assertQuery("-plz:\"01067\"", """{"plz": {"$ne": "01067"}}""")
+    assertQuery("-plz:01067", """{"plz": {"$ne": "01067"}}""")
+  }
+
+  test("values with a leading zero stay text, plain numbers are converted") {
+    assertQuery("plz:01067", """{"plz": {"$eq": "01067"}}""")
+    assertQuery("plz:0", """{"plz": {"$eq": 0}}""")
+    assertQuery("n:0.5", """{"n": {"$eq": 0.5}}""")
+    assertQuery("n:5", """{"n": {"$eq": 5}}""")
+  }
+
   test("email address is one term") {
     assertQuery("email:john.doe@example.com", """{"email": {"$eq": "john.doe@example.com"}}""")
     assertQuery("email:\"john.doe@example.com\"", """{"email": {"$eq": "john.doe@example.com"}}""")
@@ -317,15 +330,14 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     (zoned.getYear, zoned.getMonthValue)
   }
 
-  test("a value with leading zeros is inferred as date in the year 1234") {
-    val value = eqValue(convertedDoc("zip:01234"), "zip")
-    assert(value.isDateTime, value.toString)
-    assertEquals(yearAndMonthInDefaultZone(value)._1, 1234)
+  test("a value with leading zeros is text") {
+    assertEquals(eqValue(convertedDoc("zip:01234"), "zip"), new org.bson.BsonString("01234"))
   }
 
   test("a quoted value is inferred like an unquoted value") {
-    val value = eqValue(convertedDoc("zip:\"01234\""), "zip")
-    assert(value.isDateTime, value.toString)
+    assertEquals(eqValue(convertedDoc("zip:\"01234\""), "zip"), new org.bson.BsonString("01234"))
+    assert(eqValue(convertedDoc("age:\"25\""), "age").isNumber)
+    assert(eqValue(convertedDoc("age:25"), "age").isNumber)
   }
 
   test("true is inferred as boolean") {
@@ -352,13 +364,13 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
   }
 
   test("searchWithValueAndString searches the inferred value and the string") {
-    val doc = convertedDoc("zip:01234", searchWithValueAndString = true)
+    val doc = convertedDoc("zip:2020-01", searchWithValueAndString = true)
     val or  = doc.getArray("$or")
     assertEquals(or.size(), 2)
     val first  = or.get(0).asDocument().getDocument("zip").get("$eq")
     val second = or.get(1).asDocument().getDocument("zip").get("$eq")
     assert(first.isDateTime, first.toString)
-    assertEquals(second, new org.bson.BsonString("01234"))
+    assertEquals(second, new org.bson.BsonString("2020-01"))
   }
 
   test("searchWithValueAndString adds no alternative for a plain string") {

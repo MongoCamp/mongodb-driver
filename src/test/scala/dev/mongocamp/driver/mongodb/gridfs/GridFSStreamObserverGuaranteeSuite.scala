@@ -2,14 +2,15 @@ package dev.mongocamp.driver.mongodb.gridfs
 
 import java.io.OutputStream
 import java.nio.ByteBuffer
-import java.util.concurrent.CancellationException
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
 import scala.concurrent.duration._
 
-/** Guarantees of the download observer that hold for a synchronous and for an asynchronous write. The tests wait for `done` or a latch and never assume the thread on which the observer writes. */
+/** Guarantees of the download observer that hold for a synchronous and for an asynchronous write. The tests wait for `done` or a latch and never assume the
+  * thread on which the observer writes.
+  */
 class GridFSStreamObserverGuaranteeSuite extends munit.FunSuite with GridFSObserverTestSupport {
 
   private def subscribed(out: OutputStream, sub: StubSubscription = new StubSubscription()): (GridFSStreamObserver, StubSubscription) = {
@@ -70,12 +71,12 @@ class GridFSStreamObserverGuaranteeSuite extends munit.FunSuite with GridFSObser
   }
 
   test("cancel from inside the write: the stream is closed once, after the write") {
-    val closes           = new AtomicInteger(0)
-    val closeDuringWrite = new AtomicBoolean(false)
-    val writing          = new AtomicBoolean(false)
-    val closed           = new CountDownLatch(1)
+    val closes                                   = new AtomicInteger(0)
+    val closeDuringWrite                         = new AtomicBoolean(false)
+    val writing                                  = new AtomicBoolean(false)
+    val closed                                   = new CountDownLatch(1)
     @volatile var observer: GridFSStreamObserver = null
-    val out = new OutputStream {
+    val out                                      = new OutputStream {
       def write(b: Int): Unit = {
         writing.set(true)
         observer.cancel()
@@ -147,7 +148,9 @@ class GridFSStreamObserverGuaranteeSuite extends munit.FunSuite with GridFSObser
     val out           = new TestOutput()
     val (observer, _) = subscribed(out)
     observer.cancel()
-    (1 to 3).foreach(i => observer.onNext(ByteBuffer.wrap(chunk(i))))
+    (1 to 3).foreach(
+      i => observer.onNext(ByteBuffer.wrap(chunk(i)))
+    )
     assert(doneFailure(observer).isInstanceOf[CancellationException])
     assertEquals(out.writes.get(), 0)
     assertEquals(out.closes.get(), 1)

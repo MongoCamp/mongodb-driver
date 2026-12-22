@@ -4,12 +4,12 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import org.mongodb.scala.Subscription
 import scala.concurrent.duration._
 import scala.concurrent.Await
@@ -27,20 +27,20 @@ trait GridFSObserverTestSupport { self: munit.FunSuite =>
 
   /** Records every write. The `blockAt`-th write (1-based) waits for `release`, the `failAt`-th write throws `failure`. */
   protected class TestOutput(blockAt: Int = 0, failAt: Int = 0) extends OutputStream {
-    val failure                         = new IOException("disk full")
-    val buffer                          = new ByteArrayOutputStream()
-    val writeThreads                    = new LinkedBlockingQueue[String]()
-    val writes                          = new AtomicInteger(0)
-    val finishedWrites                  = new AtomicInteger(0)
-    val closes                          = new AtomicInteger(0)
-    val inWrite                         = new CountDownLatch(1)
-    val release                         = new CountDownLatch(1)
-    val closed                          = new CountDownLatch(1)
-    val written                         = new CountDownLatch(1)
-    val interrupted                     = new AtomicBoolean(false)
-    @volatile var closedWhileWriting    = false
-    @volatile var sizeAtClose           = -1
-    private val writing                 = new AtomicBoolean(false)
+    val failure                      = new IOException("disk full")
+    val buffer                       = new ByteArrayOutputStream()
+    val writeThreads                 = new LinkedBlockingQueue[String]()
+    val writes                       = new AtomicInteger(0)
+    val finishedWrites               = new AtomicInteger(0)
+    val closes                       = new AtomicInteger(0)
+    val inWrite                      = new CountDownLatch(1)
+    val release                      = new CountDownLatch(1)
+    val closed                       = new CountDownLatch(1)
+    val written                      = new CountDownLatch(1)
+    val interrupted                  = new AtomicBoolean(false)
+    @volatile var closedWhileWriting = false
+    @volatile var sizeAtClose        = -1
+    private val writing              = new AtomicBoolean(false)
 
     override def write(b: Int): Unit = write(Array(b.toByte), 0, 1)
 
@@ -70,18 +70,20 @@ trait GridFSObserverTestSupport { self: munit.FunSuite =>
     }
   }
 
-  /** A subscription that records the demand: `requests` holds (n, snapshot()) for the test to consume, `allRequests` keeps n of every request.
-    * The `blockRequestAt`-th request (1-based) waits for `releaseRequest`. `duringRequest` (stub, number of the request) runs inside every request. `overlapped` is set when `request` and `unsubscribe` run at the same time (Reactive Streams 2.7).
+  /** A subscription that records the demand: `requests` holds (n, snapshot()) for the test to consume, `allRequests` keeps n of every request. The
+    * `blockRequestAt`-th request (1-based) waits for `releaseRequest`. `duringRequest` (stub, number of the request) runs inside every request. `overlapped` is
+    * set when `request` and `unsubscribe` run at the same time (Reactive Streams 2.7).
     */
-  protected class StubSubscription(snapshot: () => Int = () => 0, blockRequestAt: Int = 0, duringRequest: (StubSubscription, Int) => Unit = (_, _) => ()) extends Subscription {
-    val requests                     = new LinkedBlockingQueue[(Long, Int)]()
-    private val log                  = new ConcurrentLinkedQueue[Long]()
-    val unsubscribed                 = new CountDownLatch(1)
-    val unsubscribes                 = new AtomicInteger(0)
-    val inRequest                    = new CountDownLatch(1)
-    val releaseRequest               = new CountDownLatch(1)
-    @volatile var overlapped         = false
-    private val active               = new AtomicInteger(0)
+  protected class StubSubscription(snapshot: () => Int = () => 0, blockRequestAt: Int = 0, duringRequest: (StubSubscription, Int) => Unit = (_, _) => ())
+      extends Subscription {
+    val requests             = new LinkedBlockingQueue[(Long, Int)]()
+    private val log          = new ConcurrentLinkedQueue[Long]()
+    val unsubscribed         = new CountDownLatch(1)
+    val unsubscribes         = new AtomicInteger(0)
+    val inRequest            = new CountDownLatch(1)
+    val releaseRequest       = new CountDownLatch(1)
+    @volatile var overlapped = false
+    private val active       = new AtomicInteger(0)
 
     private def serial[T](body: => T): T = {
       if (active.incrementAndGet() > 1) overlapped = true
@@ -129,7 +131,11 @@ trait GridFSObserverTestSupport { self: munit.FunSuite =>
 
   protected def runInThread(body: => Unit): CountDownLatch = {
     val finished = new CountDownLatch(1)
-    val thread   = new Thread(() => try body finally finished.countDown())
+    val thread   = new Thread(
+      () =>
+        try body
+        finally finished.countDown()
+    )
     thread.setDaemon(true)
     thread.start()
     finished

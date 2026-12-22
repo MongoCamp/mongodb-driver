@@ -4,7 +4,6 @@ import dev.mongocamp.driver.mongodb.relation.RelationCache.addCachedValue
 import dev.mongocamp.driver.mongodb.relation.RelationCache.getCachedValueOption
 import dev.mongocamp.driver.mongodb.GenericObservable
 import dev.mongocamp.driver.mongodb.MongoDAO
-import io.circe.Decoder
 
 case class OneToOneRelationship[A](dao: MongoDAO[A], daoKey: String, useCache: Boolean = false) extends Relationship {
 

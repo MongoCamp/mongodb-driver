@@ -1,10 +1,10 @@
 package dev.mongocamp.driver.mongodb.pagination
 
 import dev.mongocamp.driver.mongodb.operation.ControlledObservable
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicReference
 import munit.FunSuite
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
@@ -20,9 +20,9 @@ class BlockingObservableIteratorSuite extends FunSuite {
   }
 
   private class Recording extends Observable[Int] {
-    val requested    = new java.util.concurrent.atomic.AtomicLong(0)
-    val unsubscribed = new java.util.concurrent.atomic.AtomicBoolean(false)
-    @volatile var observer: Observer[? >: Int] = null
+    val requested                                       = new java.util.concurrent.atomic.AtomicLong(0)
+    val unsubscribed                                    = new java.util.concurrent.atomic.AtomicBoolean(false)
+    @volatile var observer: Observer[? >: Int]          = null
     override def subscribe(o: Observer[? >: Int]): Unit = {
       observer = o
       o.onSubscribe(new Subscription {
@@ -37,8 +37,12 @@ class BlockingObservableIteratorSuite extends FunSuite {
     val source = new Recording
     val it     = new BlockingObservableIterator[Int](source, 10, 10.seconds)
     assertEquals(source.requested.get(), 10L)
-    (1 to 10).foreach(i => source.observer.onNext(i))
-    (1 to 10).foreach(_ => it.next())
+    (1 to 10).foreach(
+      i => source.observer.onNext(i)
+    )
+    (1 to 10).foreach(
+      _ => it.next()
+    )
     assertEquals(source.requested.get(), 20L)
     assert(!source.unsubscribed.get())
     it.close()
@@ -53,9 +57,9 @@ class BlockingObservableIteratorSuite extends FunSuite {
   }
 
   test("a subscription arriving after close is cancelled") {
-    val late = new java.util.concurrent.atomic.AtomicBoolean(false)
+    val late                    = new java.util.concurrent.atomic.AtomicBoolean(false)
     var obs: Observer[? >: Int] = null
-    val source = new Observable[Int] {
+    val source                  = new Observable[Int] {
       override def subscribe(o: Observer[? >: Int]): Unit = obs = o
     }
     val it = new BlockingObservableIterator[Int](source, 10, 10.seconds)
@@ -72,8 +76,8 @@ class BlockingObservableIteratorSuite extends FunSuite {
     val failing = new Observable[Int] {
       override def subscribe(observer: Observer[? >: Int]): Unit =
         observer.onSubscribe(new Subscription {
-          override def request(n: Long): Unit = observer.onError(new IllegalStateException("boom"))
-          override def unsubscribe(): Unit    = ()
+          override def request(n: Long): Unit  = observer.onError(new IllegalStateException("boom"))
+          override def unsubscribe(): Unit     = ()
           override def isUnsubscribed: Boolean = false
         })
     }
@@ -101,11 +105,13 @@ class BlockingObservableIteratorSuite extends FunSuite {
     val thrown = new AtomicReference[Throwable](null)
     val done   = new CountDownLatch(1)
     val flag   = new AtomicReference[java.lang.Boolean](null)
-    val worker = new Thread(new Runnable { override def run(): Unit = {
-      try { it.hasNext; () }
-      catch { case e: Throwable => thrown.set(e); flag.set(Thread.currentThread().isInterrupted) }
-      finally done.countDown()
-    }})
+    val worker = new Thread(new Runnable {
+      override def run(): Unit = {
+        try { it.hasNext; () }
+        catch { case e: Throwable => thrown.set(e); flag.set(Thread.currentThread().isInterrupted) }
+        finally done.countDown()
+      }
+    })
     worker.setDaemon(true)
     worker.start()
     assert(silent.requestedLatch.await(5, TimeUnit.SECONDS), "no demand was requested")

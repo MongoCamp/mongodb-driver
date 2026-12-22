@@ -62,9 +62,18 @@ case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syn
     .toList
 
   def terminate(): Unit = {
-    source.closeClient()
-    target.closeClient()
     terminatedFlag.set(true)
+    // close both clients even if closing one of them fails, the first error is rethrown with the second one attached
+    val sourceError = scala.util.Try(source.closeClient()).failed.toOption
+    val targetError = scala.util.Try(target.closeClient()).failed.toOption
+    (sourceError, targetError) match {
+      case (Some(first), Some(second)) =>
+        first.addSuppressed(second)
+        throw first
+      case (Some(error), None) => throw error
+      case (None, Some(error)) => throw error
+      case _                   =>
+    }
   }
 
 }

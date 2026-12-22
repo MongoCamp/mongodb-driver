@@ -2,9 +2,7 @@ package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSetMetaData
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
-import dev.mongocamp.driver.mongodb.MongoDAO
 import java.sql.ResultSetMetaData
-import munit.FunSuite
 import org.mongodb.scala.bson.BsonBoolean
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32
@@ -139,7 +137,9 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
   // builds a Document from pairs in order (the varargs Document.apply does not accept a pair sequence on Scala 3)
   private def bsonDocument(pairs: Seq[(String, BsonValue)]): Document = {
     val bson = new org.bson.BsonDocument()
-    pairs.foreach { case (key, value) => bson.put(key, value) }
+    pairs.foreach {
+      case (key, value) => bson.put(key, value)
+    }
     Document(bson)
   }
 
@@ -147,12 +147,15 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     // the first non-null value of a key, null only for a key without any value
     if (data.isEmpty) throw new java.sql.SQLException("No data in ResultSet")
     val bson = new org.bson.BsonDocument()
-    data.flatMap(_.keys).distinct.foreach(
-      key => {
-        val values = data.flatMap(_.get(key))
-        bson.put(key, values.find(!_.isNull).getOrElse(values.head))
-      }
-    )
+    data
+      .flatMap(_.keys)
+      .distinct
+      .foreach(
+        key => {
+          val values = data.flatMap(_.get(key))
+          bson.put(key, values.find(!_.isNull).getOrElse(values.head))
+        }
+      )
     Document(bson)
   }
 
@@ -167,7 +170,11 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
 
   test("metadata of random row lists equals the reference union") {
     val random = new scala.util.Random(42)
-    val names  = (1 to 15).map(i => "key" + i).toList
+    val names  = (1 to 15)
+      .map(
+        i => "key" + i
+      )
+      .toList
     def randomValue(): BsonValue = random.nextInt(6) match {
       case 0 => BsonInt32(random.nextInt())
       case 1 => BsonInt64(random.nextLong())
@@ -178,9 +185,19 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     }
     (1 to 200).foreach(
       _ => {
-        val rows = (1 to (1 + random.nextInt(30))).map(
-          _ => bsonDocument(random.shuffle(names).take(1 + random.nextInt(15)).map(n => n -> randomValue()))
-        ).toList
+        val rows = (1 to (1 + random.nextInt(30)))
+          .map(
+            _ =>
+              bsonDocument(
+                random
+                  .shuffle(names)
+                  .take(1 + random.nextInt(15))
+                  .map(
+                    n => n -> randomValue()
+                  )
+              )
+          )
+          .toList
         val expected = referenceUnion(rows)
         val actual   = new MongoDbResultSetMetaData(null, rows)
         // the same columns and types as the old union; the order is the order of first appearance in the rows
@@ -188,14 +205,29 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
         val labels = (1 to actual.getColumnCount).map(actual.getColumnLabel).toList
         assertEquals(labels, rows.flatMap(_.iterator.map(_._1)).distinct)
         assertEquals(labels.toSet, expected.keys.toSet)
-        assertEquals(labels.map(l => l -> actual.getColumnType(labels.indexOf(l) + 1)).toMap, expected.keys.map(k => k -> referenceType(expected.get(k))).toMap)
+        assertEquals(
+          labels
+            .map(
+              l => l -> actual.getColumnType(labels.indexOf(l) + 1)
+            )
+            .toMap,
+          expected.keys
+            .map(
+              k => k -> referenceType(expected.get(k))
+            )
+            .toMap
+        )
       }
     )
   }
 
   test("a metadata with 2000 columns resolves labels and indexes") {
-    val doc = bsonDocument((1 to 2000).map(i => "c" + i -> (BsonInt32(i): BsonValue)))
-    val md  = new MongoDbResultSetMetaData(null, doc)
+    val doc = bsonDocument(
+      (1 to 2000).map(
+        i => "c" + i -> (BsonInt32(i): BsonValue)
+      )
+    )
+    val md = new MongoDbResultSetMetaData(null, doc)
     assertEquals(md.getColumnCount, 2000)
     assertEquals(md.getColumnIndex("c1"), 1)
     assertEquals(md.getColumnIndex("c2000"), 2000)

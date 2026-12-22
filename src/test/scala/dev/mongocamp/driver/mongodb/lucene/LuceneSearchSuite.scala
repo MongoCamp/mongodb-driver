@@ -20,7 +20,7 @@ class LuceneSearchSuite extends BasePersonSuite {
   }
 
   test("negated match all query matches nothing") {
-    val all     = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("*:*", "id"))).resultList()
+    val all = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("*:*", "id"))).resultList()
     assert(all.nonEmpty)
     val none = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("-*:*", "id"))).resultList()
     assertEquals(none.size, 0)

@@ -35,7 +35,13 @@ class QueryTimeoutSuite extends BaseJdbcSuite {
     super.beforeAll()
     val dao = TestDatabase.provider.dao(table)
     dao.drop().result()
-    dao.insertMany((1 to 400).map(i => Document("i" -> i, "g" -> (i % 2)))).result()
+    dao
+      .insertMany(
+        (1 to 400).map(
+          i => Document("i" -> i, "g" -> (i % 2))
+        )
+      )
+      .result()
   }
 
   override def afterAll(): Unit = {
@@ -47,7 +53,9 @@ class QueryTimeoutSuite extends BaseJdbcSuite {
   private def sentCommands(body: => Unit): List[(String, Option[Long])] = {
     commands.clear()
     body
-    commands.asScala.toList.filter(c => Set("aggregate", "getMore", "insert", "update", "delete").contains(c._1))
+    commands.asScala.toList.filter(
+      c => Set("aggregate", "getMore", "insert", "update", "delete").contains(c._1)
+    )
   }
 
   test("a query timeout is sent to the server as maxTimeMS for select, insert, update and delete") {
@@ -61,7 +69,13 @@ class QueryTimeoutSuite extends BaseJdbcSuite {
     }
     assertEquals(sent.map(_._1).filterNot(_ == "getMore"), List("aggregate", "insert", "update", "delete"))
     sent.foreach {
-      case (name, maxTime) => assert(maxTime.exists(t => t > 0 && t <= 5000), s"$name: $maxTime")
+      case (name, maxTime) =>
+        assert(
+          maxTime.exists(
+            t => t > 0 && t <= 5000
+          ),
+          s"$name: $maxTime"
+        )
     }
   }
 
@@ -103,11 +117,11 @@ class QueryTimeoutSuite extends BaseJdbcSuite {
     statement.setQueryTimeout(1)
     val started = System.nanoTime()
     // a three-way cross join over 400 rows: 64 million rows, far longer than one second
-    val e       = intercept[SQLTimeoutException](statement.executeQuery(s"select count(*) as c from $table a, $table b, $table c"))
+    val e = intercept[SQLTimeoutException](statement.executeQuery(s"select count(*) as c from $table a, $table b, $table c"))
     assert((System.nanoTime() - started) / 1000000L < 10000L, "returned in time")
     assert(e.getCause != null, "keeps the driver exception as cause")
     // the server stopped the operation: no aggregate on the collection is still running
-    val namespace = s"${TestDatabase.provider.DefaultDatabaseName}.$table"
+    val namespace    = s"${TestDatabase.provider.DefaultDatabaseName}.$table"
     def running: Int = {
       val current = TestDatabase.provider.client
         .getDatabase("admin")
@@ -127,7 +141,11 @@ class QueryTimeoutSuite extends BaseJdbcSuite {
         .runCommand(Document("currentOp" -> 1, "active" -> true, "ns" -> namespace))
         .result()
         .get("inprog")
-        .foreach(_.asArray().asScala.foreach(op => TestDatabase.provider.client.getDatabase("admin").runCommand(Document("killOp" -> 1, "op" -> op.asDocument().get("opid"))).result()))
+        .foreach(
+          _.asArray().asScala.foreach(
+            op => TestDatabase.provider.client.getDatabase("admin").runCommand(Document("killOp" -> 1, "op" -> op.asDocument().get("opid"))).result()
+          )
+        )
     }
     assertEquals(left, 0, "the server still runs the query")
   }

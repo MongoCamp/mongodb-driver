@@ -20,11 +20,11 @@ import scala.util.Try
   *
   * The `ref...` functions are a COPY of the old (3.3.7) code of `BsonConverter.asMap`, `CirceConverter.encodeMapStringAny` and the container cases of
   * `CirceConverter.encodeAnyToJson` (hash order `keySet`, `indexOf` for products). They never call the code under change. Leaf conversions that Task 10 does
-  * not touch use the production code: `BsonConverter.fromBson` and `CirceConverter.encodeAnyToJson` for every value that is not an `Option`, `Map`,
-  * `Seq`, `Set`, product or `Document` (strings, numbers, `Date`, `ObjectId`, `UUID`, arrays of bytes, `BsonValue` fallbacks ...).
+  * not touch use the production code: `BsonConverter.fromBson` and `CirceConverter.encodeAnyToJson` for every value that is not an `Option`, `Map`, `Seq`,
+  * `Set`, product or `Document` (strings, numbers, `Date`, `ObjectId`, `UUID`, arrays of bytes, `BsonValue` fallbacks ...).
   *
-  * Note: `BsonConverter.fromBson` reads a `Decimal128` negative zero as a zero `BigDecimal` since 4.0.0 (3.3.7 threw an `ArithmeticException`); the
-  * references call it live and follow that.
+  * Note: `BsonConverter.fromBson` reads a `Decimal128` negative zero as a zero `BigDecimal` since 4.0.0 (3.3.7 threw an `ArithmeticException`); the references
+  * call it live and follow that.
   */
 private[mongodb] object BsonJsonFixtures {
 
@@ -83,7 +83,7 @@ private[mongodb] object BsonJsonFixtures {
           )
           .getOrElse(Json.Null)
       case m: Map[_, _] => refEncodeMapStringAny(m.asInstanceOf[Map[String, Any]])
-      case seq: Seq[_] =>
+      case seq: Seq[_]  =>
         Json.arr(
           seq.map(
             e => refEncodeAnyToJson(e)
@@ -99,9 +99,9 @@ private[mongodb] object BsonJsonFixtures {
         )
       case _: Enumeration#Value                                 => CirceConverter.encodeAnyToJson(a)
       case e: Product if EnumValues.isValueWithoutParameters(e) => CirceConverter.encodeAnyToJson(a)
-      case product: Product =>
+      case product: Product                                     =>
         val productElementKeys = product.productElementNames.toList
-        val fieldMap = productElementKeys
+        val fieldMap           = productElementKeys
           .map(
             key => {
               val index = productElementKeys.indexOf(key)
@@ -111,6 +111,15 @@ private[mongodb] object BsonJsonFixtures {
           .toMap
         refEncodeAnyToJson(fieldMap)
       case r: Document => refEncodeAnyToJson(r.toMap)
+      // binary is a JSON array of numbers since 4.0.0 (the old code wrote the toString of the byte array)
+      case b: Array[Byte] =>
+        Json.fromValues(
+          b.iterator
+            .map(
+              x => Json.fromInt(x.toInt)
+            )
+            .toVector
+        )
       // the old code had no case for raw BSON values, java collections, arrays and Decimal128: they fell back to toString (the production code converts them since 4.0.0)
       case old @ (_: org.bson.BsonValue | _: java.util.Map[?, ?] | _: java.util.Collection[?] | _: Array[?] | _: Decimal128) =>
         Json.fromString(old.toString)
@@ -137,7 +146,10 @@ private[mongodb] object BsonJsonFixtures {
     json.arrayOrObject(
       json,
       items => Json.fromValues(items.map(canonical)),
-      obj => Json.fromFields(obj.toList.sortBy(_._1).map { case (k, v) => (k, canonical(v)) })
+      obj =>
+        Json.fromFields(obj.toList.sortBy(_._1).map {
+          case (k, v) => (k, canonical(v))
+        })
     )
 
   sealed trait Shape
@@ -150,13 +162,36 @@ private[mongodb] object BsonJsonFixtures {
     json.arrayOrObject(
       LeafShape,
       items => ArrShape(items.toList.map(jsonShape)),
-      obj => ObjShape(obj.toList.map { case (k, v) => (k, jsonShape(v)) })
+      obj =>
+        ObjShape(obj.toList.map {
+          case (k, v) => (k, jsonShape(v))
+        })
     )
 
-  /** Keys in the order of the BSON documents (arrays and documents; everything else is a leaf). */
+  /** Keys in the order of the BSON documents (arrays and documents; binary data other than a UUID is a JSON number array (M2); everything else is a leaf). */
   def bsonShape(value: BsonValue): Shape =
-    if (value.isDocument) ObjShape(value.asDocument().entrySet().asScala.toList.map(e => (e.getKey, bsonShape(e.getValue))))
+    if (value.isDocument)
+      ObjShape(
+        value
+          .asDocument()
+          .entrySet()
+          .asScala
+          .toList
+          .map(
+            e => (e.getKey, bsonShape(e.getValue))
+          )
+      )
     else if (value.isArray) ArrShape(value.asArray().getValues.asScala.toList.map(bsonShape))
+    else if (value.isBinary && !Set(BsonBinarySubType.UUID_STANDARD.getValue, BsonBinarySubType.UUID_LEGACY.getValue).contains(value.asBinary().getType))
+      ArrShape(
+        value
+          .asBinary()
+          .getData
+          .toList
+          .map(
+            _ => LeafShape
+          )
+      )
     else LeafShape
 
   // ---------------------------------------------------------------- date decoding reference
@@ -172,12 +207,8 @@ private[mongodb] object BsonJsonFixtures {
   def refDecodeMessage(s: String): Option[String] = Try(refZonedFromString(s)).failed.toOption.map(_.getMessage)
 
   /** The four string formats of the plan. */
-  val dateFormats: List[(String, String)] = List(
-    "instant"         -> "2024-05-01T10:00:00Z",
-    "offset"          -> "2024-05-01T10:00:00+02:00",
-    "local date time" -> "2024-05-01T10:00:00",
-    "local date"      -> "2024-05-01"
-  )
+  val dateFormats: List[(String, String)] =
+    List("instant" -> "2024-05-01T10:00:00Z", "offset" -> "2024-05-01T10:00:00+02:00", "local date time" -> "2024-05-01T10:00:00", "local date" -> "2024-05-01")
 
   /** More valid strings (fractions, negative offsets, no seconds, other offsets). */
   val moreValidDates: List[String] = List(
@@ -199,31 +230,49 @@ private[mongodb] object BsonJsonFixtures {
 
   /** 20 fields in a declaration order that is neither alphabetical nor hash order friendly. */
   final case class TwentyFields(
-      zulu: Int,
-      alpha: String,
-      mike: Long,
-      bravo: Double,
-      yankee: Boolean,
-      charlie: Option[String],
-      xray: List[Int],
-      delta: String,
-      whiskey: Int,
-      echo: Long,
-      victor: Boolean,
-      foxtrot: Double,
-      uniform: Option[Int],
-      golf: String,
-      tango: List[String],
-      hotel: Int,
-      sierra: Long,
-      india: Boolean,
-      romeo: String,
-      juliet: Double
+    zulu: Int,
+    alpha: String,
+    mike: Long,
+    bravo: Double,
+    yankee: Boolean,
+    charlie: Option[String],
+    xray: List[Int],
+    delta: String,
+    whiskey: Int,
+    echo: Long,
+    victor: Boolean,
+    foxtrot: Double,
+    uniform: Option[Int],
+    golf: String,
+    tango: List[String],
+    hotel: Int,
+    sierra: Long,
+    india: Boolean,
+    romeo: String,
+    juliet: Double
   )
 
   val twentyFieldNames: List[String] = List(
-    "zulu", "alpha", "mike", "bravo", "yankee", "charlie", "xray", "delta", "whiskey", "echo", "victor", "foxtrot", "uniform", "golf", "tango", "hotel",
-    "sierra", "india", "romeo", "juliet"
+    "zulu",
+    "alpha",
+    "mike",
+    "bravo",
+    "yankee",
+    "charlie",
+    "xray",
+    "delta",
+    "whiskey",
+    "echo",
+    "victor",
+    "foxtrot",
+    "uniform",
+    "golf",
+    "tango",
+    "hotel",
+    "sierra",
+    "india",
+    "romeo",
+    "juliet"
   )
 
   def twentyFields(i: Int): TwentyFields = TwentyFields(
@@ -253,17 +302,19 @@ private[mongodb] object BsonJsonFixtures {
 
   private def doc(fields: (String, BsonValue)*): BsonDocument = {
     val d = new BsonDocument()
-    fields.foreach { case (k, v) => d.append(k, v) }
+    fields.foreach {
+      case (k, v) => d.append(k, v)
+    }
     d
   }
 
-  private def str(s: String)    = new org.bson.BsonString(s)
-  private def int(i: Int)       = new org.bson.BsonInt32(i)
-  private def long(l: Long)     = new org.bson.BsonInt64(l)
-  private def dbl(d: Double)    = new org.bson.BsonDouble(d)
-  private def bool(b: Boolean)  = new org.bson.BsonBoolean(b)
-  private def date(ms: Long)    = new org.bson.BsonDateTime(ms)
-  private def dec(s: String)    = new org.bson.BsonDecimal128(Decimal128.parse(s))
+  private def str(s: String)     = new org.bson.BsonString(s)
+  private def int(i: Int)        = new org.bson.BsonInt32(i)
+  private def long(l: Long)      = new org.bson.BsonInt64(l)
+  private def dbl(d: Double)     = new org.bson.BsonDouble(d)
+  private def bool(b: Boolean)   = new org.bson.BsonBoolean(b)
+  private def date(ms: Long)     = new org.bson.BsonDateTime(ms)
+  private def dec(s: String)     = new org.bson.BsonDecimal128(Decimal128.parse(s))
   private def arr(v: BsonValue*) = new org.bson.BsonArray(v.asJava)
 
   val fixedUuid: UUID = UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
@@ -272,56 +323,123 @@ private[mongodb] object BsonJsonFixtures {
 
   /** 30 hand written documents, every type `BsonConverter.fromBson` handles plus the types that fall through to `BsonValue.toString`. */
   val corpus: Vector[(String, BsonDocument)] = Vector(
-    "01 empty document"   -> new BsonDocument(),
-    "02 strings"          -> doc("a" -> str(""), "b" -> str("hello"), "c" -> str("quote \" backslash \\ newline \n tab \t"), "d" -> str("umlaut \u00e4\u00f6\u00fc emoji \ud83d\ude00")),
-    "03 booleans"         -> doc("t" -> bool(true), "f" -> bool(false)),
-    "04 int32"            -> doc("zero" -> int(0), "neg" -> int(-1), "max" -> int(Int.MaxValue), "min" -> int(Int.MinValue)),
-    "05 int64"            -> doc("zero" -> long(0L), "small" -> long(42L), "max" -> long(Long.MaxValue), "min" -> long(Long.MinValue)),
-    "06 doubles"          -> doc("a" -> dbl(1.5), "b" -> dbl(-0.0), "c" -> dbl(0.1), "d" -> dbl(Double.MaxValue), "e" -> dbl(Double.MinValue), "f" -> dbl(Double.MinPositiveValue), "g" -> dbl(1e21)),
+    "01 empty document" -> new BsonDocument(),
+    "02 strings"        -> doc(
+      "a" -> str(""),
+      "b" -> str("hello"),
+      "c" -> str("quote \" backslash \\ newline \n tab \t"),
+      "d" -> str("umlaut \u00e4\u00f6\u00fc emoji \ud83d\ude00")
+    ),
+    "03 booleans" -> doc("t" -> bool(true), "f" -> bool(false)),
+    "04 int32"    -> doc("zero" -> int(0), "neg" -> int(-1), "max" -> int(Int.MaxValue), "min" -> int(Int.MinValue)),
+    "05 int64"    -> doc("zero" -> long(0L), "small" -> long(42L), "max" -> long(Long.MaxValue), "min" -> long(Long.MinValue)),
+    "06 doubles"  -> doc(
+      "a" -> dbl(1.5),
+      "b" -> dbl(-0.0),
+      "c" -> dbl(0.1),
+      "d" -> dbl(Double.MaxValue),
+      "e" -> dbl(Double.MinValue),
+      "f" -> dbl(Double.MinPositiveValue),
+      "g" -> dbl(1e21)
+    ),
     "07 NaN and Infinity" -> doc("nan" -> dbl(Double.NaN), "inf" -> dbl(Double.PositiveInfinity), "ninf" -> dbl(Double.NegativeInfinity)),
     "08 decimal128"       -> doc("a" -> dec("1.5"), "b" -> dec("-123456789.123456789"), "c" -> dec("0"), "d" -> dec("1E+3"), "e" -> dec("0.000001")),
-    "09 big decimal128"   -> doc("max" -> dec("9.999999999999999999999999999999999E+6144"), "min" -> dec("-9.999999999999999999999999999999999E+6144"), "tiny" -> dec("1E-6176"), "digits" -> dec("1234567890123456789012345678901234")),
-    "10 object id"        -> doc("_id" -> new org.bson.BsonObjectId(fixedObjectId), "other" -> new org.bson.BsonObjectId(new ObjectId("000000000000000000000000"))),
-    "11 dates around epoch" -> doc("epoch" -> date(0L), "minus1" -> date(-1L), "plus1" -> date(1L), "minusDay" -> date(-86400000L), "y2k" -> date(946684800000L), "fraction" -> date(1714557600123L)),
-    "12 dates extreme"    -> doc("min" -> date(Long.MinValue), "max" -> date(Long.MaxValue), "old" -> date(-62135596800000L)),
-    "13 timestamp"        -> doc("a" -> new org.bson.BsonTimestamp(1700000000, 5), "b" -> new org.bson.BsonTimestamp(0, 1), "c" -> new org.bson.BsonTimestamp(Int.MaxValue, 0)),
-    "14 null"             -> doc("n" -> new org.bson.BsonNull(), "x" -> int(1), "m" -> new org.bson.BsonNull()),
-    "15 binary generic"   -> doc("b" -> new BsonBinary(Array[Byte](1, 2, 3)), "empty" -> new BsonBinary(Array.empty[Byte])),
+    "09 big decimal128"   -> doc(
+      "max"    -> dec("9.999999999999999999999999999999999E+6144"),
+      "min"    -> dec("-9.999999999999999999999999999999999E+6144"),
+      "tiny"   -> dec("1E-6176"),
+      "digits" -> dec("1234567890123456789012345678901234")
+    ),
+    "10 object id" -> doc("_id" -> new org.bson.BsonObjectId(fixedObjectId), "other" -> new org.bson.BsonObjectId(new ObjectId("000000000000000000000000"))),
+    "11 dates around epoch" -> doc(
+      "epoch"    -> date(0L),
+      "minus1"   -> date(-1L),
+      "plus1"    -> date(1L),
+      "minusDay" -> date(-86400000L),
+      "y2k"      -> date(946684800000L),
+      "fraction" -> date(1714557600123L)
+    ),
+    "12 dates extreme" -> doc("min" -> date(Long.MinValue), "max" -> date(Long.MaxValue), "old" -> date(-62135596800000L)),
+    "13 timestamp"     -> doc(
+      "a" -> new org.bson.BsonTimestamp(1700000000, 5),
+      "b" -> new org.bson.BsonTimestamp(0, 1),
+      "c" -> new org.bson.BsonTimestamp(Int.MaxValue, 0)
+    ),
+    "14 null"                 -> doc("n" -> new org.bson.BsonNull(), "x" -> int(1), "m" -> new org.bson.BsonNull()),
+    "15 binary generic"       -> doc("b" -> new BsonBinary(Array[Byte](1, 2, 3)), "empty" -> new BsonBinary(Array.empty[Byte])),
     "16 binary uuid standard" -> doc("u" -> new BsonBinary(fixedUuid, UuidRepresentation.STANDARD)),
-    "17 binary uuid legacy"   -> doc("u" -> new BsonBinary(fixedUuid, UuidRepresentation.JAVA_LEGACY), "c" -> new BsonBinary(fixedUuid, UuidRepresentation.C_SHARP_LEGACY)),
-    "18 binary other subtypes" -> doc("md5" -> new BsonBinary(BsonBinarySubType.MD5, new Array[Byte](16)), "user" -> new BsonBinary(0x80.toByte, Array[Byte](9, 8, 7)), "old" -> new BsonBinary(BsonBinarySubType.OLD_BINARY, Array[Byte](5))),
-    "19 regex"            -> doc("r" -> new org.bson.BsonRegularExpression("^a.*b$", "i"), "plain" -> new org.bson.BsonRegularExpression("x")),
-    "20 symbol"           -> doc("s" -> new org.bson.BsonSymbol("sym")),
-    "21 min and max key"  -> doc("min" -> new org.bson.BsonMinKey(), "max" -> new org.bson.BsonMaxKey()),
-    "22 javascript"       -> doc("js" -> new org.bson.BsonJavaScript("function() { return 1; }"), "scope" -> new org.bson.BsonJavaScriptWithScope("x + 1", doc("x" -> int(1)))),
+    "17 binary uuid legacy"   -> doc(
+      "u" -> new BsonBinary(fixedUuid, UuidRepresentation.JAVA_LEGACY),
+      "c" -> new BsonBinary(fixedUuid, UuidRepresentation.C_SHARP_LEGACY)
+    ),
+    "18 binary other subtypes" -> doc(
+      "md5"  -> new BsonBinary(BsonBinarySubType.MD5, new Array[Byte](16)),
+      "user" -> new BsonBinary(0x80.toByte, Array[Byte](9, 8, 7)),
+      "old"  -> new BsonBinary(BsonBinarySubType.OLD_BINARY, Array[Byte](5))
+    ),
+    "19 regex"           -> doc("r" -> new org.bson.BsonRegularExpression("^a.*b$", "i"), "plain" -> new org.bson.BsonRegularExpression("x")),
+    "20 symbol"          -> doc("s" -> new org.bson.BsonSymbol("sym")),
+    "21 min and max key" -> doc("min" -> new org.bson.BsonMinKey(), "max" -> new org.bson.BsonMaxKey()),
+    "22 javascript"      -> doc(
+      "js"    -> new org.bson.BsonJavaScript("function() { return 1; }"),
+      "scope" -> new org.bson.BsonJavaScriptWithScope("x + 1", doc("x" -> int(1)))
+    ),
     "23 db pointer and undefined" -> doc("p" -> new org.bson.BsonDbPointer("ns.coll", fixedObjectId), "u" -> new org.bson.BsonUndefined()),
     "24 nested documents" -> doc("a" -> doc("b" -> doc("c" -> doc("d" -> int(1), "e" -> doc())), "f" -> str("x")), "g" -> doc("h" -> new org.bson.BsonNull())),
-    "25 array of scalars" -> doc("a" -> arr(int(1), str("two"), dbl(3.5), bool(true), new org.bson.BsonNull(), long(5L), date(0L), new org.bson.BsonObjectId(fixedObjectId))),
-    "26 array of documents" -> doc("a" -> arr(doc("x" -> int(1)), doc("y" -> arr(int(1), int(2))), doc(), doc("z" -> doc("w" -> str("deep"))))),
+    "25 array of scalars" -> doc(
+      "a" -> arr(int(1), str("two"), dbl(3.5), bool(true), new org.bson.BsonNull(), long(5L), date(0L), new org.bson.BsonObjectId(fixedObjectId))
+    ),
+    "26 array of documents"         -> doc("a" -> arr(doc("x" -> int(1)), doc("y" -> arr(int(1), int(2))), doc(), doc("z" -> doc("w" -> str("deep"))))),
     "27 array of arrays of scalars" -> doc("a" -> arr(arr(int(1), int(2)), arr(), arr(str("x"), new org.bson.BsonNull(), dbl(Double.NaN)))),
-    "28 empty array and keys" -> doc("empty" -> arr(), "" -> int(1), "dotted.key" -> int(2), "umlaut\u00e4" -> int(3), "$dollar" -> int(4), "z" -> int(5), "a" -> int(6), "m" -> int(7), "b" -> int(8), "y" -> int(9), "c" -> int(10), "x" -> int(11)),
+    "28 empty array and keys"       -> doc(
+      "empty"        -> arr(),
+      ""             -> int(1),
+      "dotted.key"   -> int(2),
+      "umlaut\u00e4" -> int(3),
+      "$dollar"      -> int(4),
+      "z"            -> int(5),
+      "a"            -> int(6),
+      "m"            -> int(7),
+      "b"            -> int(8),
+      "y"            -> int(9),
+      "c"            -> int(10),
+      "x"            -> int(11)
+    ),
     "29 realistic person" -> doc(
-      "_id"      -> new org.bson.BsonObjectId(fixedObjectId),
-      "name"     -> str("Jane Doe"),
-      "age"      -> int(31),
-      "balance"  -> dec("1234.56"),
-      "active"   -> bool(true),
-      "born"     -> date(-300000000000L),
-      "address"  -> doc("city" -> str("Wien"), "zip" -> str("1010"), "geo" -> arr(dbl(48.2), dbl(16.37))),
-      "tags"     -> arr(str("a"), str("b")),
-      "nick"     -> new org.bson.BsonNull(),
-      "friends"  -> arr(doc("name" -> str("John"), "since" -> date(0L)), doc("name" -> str("Max"), "since" -> date(1714557600000L)))
+      "_id"     -> new org.bson.BsonObjectId(fixedObjectId),
+      "name"    -> str("Jane Doe"),
+      "age"     -> int(31),
+      "balance" -> dec("1234.56"),
+      "active"  -> bool(true),
+      "born"    -> date(-300000000000L),
+      "address" -> doc("city" -> str("Wien"), "zip" -> str("1010"), "geo" -> arr(dbl(48.2), dbl(16.37))),
+      "tags"    -> arr(str("a"), str("b")),
+      "nick"    -> new org.bson.BsonNull(),
+      "friends" -> arr(doc("name" -> str("John"), "since" -> date(0L)), doc("name" -> str("Max"), "since" -> date(1714557600000L)))
     ),
     "30 every type in one document" -> doc(
-      "string" -> str("s"), "bool" -> bool(false), "int" -> int(7), "long" -> long(8L), "double" -> dbl(9.5), "nan" -> dbl(Double.NaN), "decimal" -> dec("10.25"),
-      "oid" -> new org.bson.BsonObjectId(fixedObjectId), "date" -> date(0L), "ts" -> new org.bson.BsonTimestamp(10, 1), "null" -> new org.bson.BsonNull(),
-      "uuid" -> new BsonBinary(fixedUuid, UuidRepresentation.STANDARD), "regex" -> new org.bson.BsonRegularExpression("r", "m"), "symbol" -> new org.bson.BsonSymbol("sy"),
-      "array" -> arr(int(1), doc("k" -> arr(int(2), arr(int(3))))), "doc" -> doc("n" -> doc("m" -> long(1L)))
+      "string"  -> str("s"),
+      "bool"    -> bool(false),
+      "int"     -> int(7),
+      "long"    -> long(8L),
+      "double"  -> dbl(9.5),
+      "nan"     -> dbl(Double.NaN),
+      "decimal" -> dec("10.25"),
+      "oid"     -> new org.bson.BsonObjectId(fixedObjectId),
+      "date"    -> date(0L),
+      "ts"      -> new org.bson.BsonTimestamp(10, 1),
+      "null"    -> new org.bson.BsonNull(),
+      "uuid"    -> new BsonBinary(fixedUuid, UuidRepresentation.STANDARD),
+      "regex"   -> new org.bson.BsonRegularExpression("r", "m"),
+      "symbol"  -> new org.bson.BsonSymbol("sy"),
+      "array"   -> arr(int(1), doc("k" -> arr(int(2), arr(int(3))))),
+      "doc"     -> doc("n" -> doc("m" -> long(1L)))
     )
   )
 
   /** Documents that the old `asMap` does not convert completely: a document inside an array inside an array stays a `Document`, which the old encoder turns
-    * into `{"underlying": "<BsonDocument.toString>"}`. Kept out of the corpus on purpose: the reference path keeps this bug, `BsonJson` does not (see `BsonJsonSuite`).
+    * into `{"underlying": "<BsonDocument.toString>"}`. Kept out of the corpus on purpose: the reference path keeps this bug, `BsonJson` does not (see
+    * `BsonJsonSuite`).
     */
   val quirkDocument: BsonDocument = doc("a" -> arr(arr(doc("x" -> int(1), "y" -> str("s")))))
 
@@ -342,9 +460,9 @@ private[mongodb] object BsonJsonFixtures {
 
   /** `Decimal128` values the old `fromBson` cannot convert (`bigDecimalValue` throws `ArithmeticException`). */
   val unconvertibleDecimals: List[(String, org.bson.BsonDecimal128)] = List(
-    "NaN"           -> new org.bson.BsonDecimal128(Decimal128.NaN),
-    "Infinity"      -> new org.bson.BsonDecimal128(Decimal128.POSITIVE_INFINITY),
-    "-Infinity"     -> new org.bson.BsonDecimal128(Decimal128.NEGATIVE_INFINITY)
+    "NaN"       -> new org.bson.BsonDecimal128(Decimal128.NaN),
+    "Infinity"  -> new org.bson.BsonDecimal128(Decimal128.POSITIVE_INFINITY),
+    "-Infinity" -> new org.bson.BsonDecimal128(Decimal128.NEGATIVE_INFINITY)
   )
 
   /** Decimal128 negative zeros (name, value, expected scale of the zero BigDecimal): a `java.math.BigDecimal` has no negative zero, the sign is dropped. */
@@ -364,11 +482,17 @@ private[mongodb] object BsonJsonFixtures {
 
   private val alphabet = Array("a", "b", "Z", "\"", "\\", "\n", "\u00e4", "\ud83d\ude00", " ", "1", "-", ".")
 
-  private def genString(r: java.util.Random): String = (0 until r.nextInt(8)).map(_ => alphabet(r.nextInt(alphabet.length))).mkString
+  private def genString(r: java.util.Random): String = (0 until r.nextInt(8))
+    .map(
+      _ => alphabet(r.nextInt(alphabet.length))
+    )
+    .mkString
 
   private def genDocument(r: java.util.Random, depth: Int): BsonDocument = {
     val d = new BsonDocument()
-    (0 until (1 + r.nextInt(8))).foreach(_ => d.append("f" + r.nextInt(60), genValue(r, depth, inArray = false)))
+    (0 until (1 + r.nextInt(8))).foreach(
+      _ => d.append("f" + r.nextInt(60), genValue(r, depth, inArray = false))
+    )
     d
   }
 
@@ -400,7 +524,7 @@ private[mongodb] object BsonJsonFixtures {
       r.nextInt(6) match {
         case 0 | 1 | 2 => genScalar(r)
         case 3 | 4     => genDocument(r, depth + 1)
-        case _ =>
+        case _         =>
           // arrays nested in arrays hold scalars only
           val items: Vector[BsonValue] = Vector.fill(r.nextInt(5))(if (inArray) genScalar(r) else genValue(r, depth + 1, inArray = true))
           new org.bson.BsonArray(items.asJava)

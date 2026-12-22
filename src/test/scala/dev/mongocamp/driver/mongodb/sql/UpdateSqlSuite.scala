@@ -298,10 +298,7 @@ class UpdateSqlSuite extends FunSuite {
   private def insertAddress(): Unit = {
     TestDatabase.provider
       .dao("universityGrades")
-      .updateOne(
-        Map("studentId" -> 1),
-        Map("$set" -> Map("address" -> Map("city" -> "Old", "zip" -> "123"), "billing" -> Map("city" -> "B")))
-      )
+      .updateOne(Map("studentId" -> 1), Map("$set" -> Map("address" -> Map("city" -> "Old", "zip" -> "123"), "billing" -> Map("city" -> "B"))))
       .result()
   }
 
@@ -456,9 +453,14 @@ class UpdateSqlSuite extends FunSuite {
   test("update WHERE with OR, NOT and the other forms resolves the qualifier") {
     runUpdate("UPDATE universityGrades g SET label = 'a' WHERE g.studentId = 1 OR g.studentId = 99")
     assertEquals(storedStudent(1).getString("label").getValue, "a")
-    runUpdate("UPDATE universityGrades g SET label = 'b' WHERE NOT g.studentId = 2 AND g.studentId NOT IN (2, 3) AND g.label IS NOT NULL AND g.studentId NOT BETWEEN 5 AND 9")
+    runUpdate(
+      "UPDATE universityGrades g SET label = 'b' WHERE NOT g.studentId = 2 AND g.studentId NOT IN (2, 3) AND g.label IS NOT NULL AND g.studentId NOT BETWEEN 5 AND 9"
+    )
     assertEquals(storedStudent(1).getString("label").getValue, "b")
-    assertRejected("UPDATE universityGrades g SET label = 'x' WHERE g.studentId = 1 OR universityGrades.studentId = 2", "unknown table or alias universityGrades")
+    assertRejected(
+      "UPDATE universityGrades g SET label = 'x' WHERE g.studentId = 1 OR universityGrades.studentId = 2",
+      "unknown table or alias universityGrades"
+    )
   }
 
   test("update WHERE with a concatenation on the left side is still rejected") {
@@ -502,7 +504,7 @@ class UpdateSqlSuite extends FunSuite {
   }
 
   test("update stores a double-quoted value as text") {
-    val collection = TestDatabase.provider.collection("universityGrades")
+    val collection                   = TestDatabase.provider.collection("universityGrades")
     def stored(): org.bson.BsonValue = collection.find(org.mongodb.scala.model.Filters.equal("studentId", 1)).resultList().head.toBsonDocument.get("label")
     runUpdate("UPDATE universityGrades SET label = \"abc\" WHERE studentId = 1")
     assertEquals(stored().asString().getValue, "abc")
@@ -519,7 +521,9 @@ class UpdateSqlSuite extends FunSuite {
       "UPDATE universityGrades SET label = 'x' WHERE lower(label) = 'y'",
       "UPDATE universityGrades SET label = 'x' WHERE studentId + 1 = 2",
       "UPDATE universityGrades SET label = 'x' WHERE CAST(studentId AS VARCHAR) = '1'"
-    ).foreach(sql => assertRejected(sql, "in WHERE are not supported"))
+    ).foreach(
+      sql => assertRejected(sql, "in WHERE are not supported")
+    )
     assertEquals(storedStudent(1), before)
   }
 
@@ -528,13 +532,13 @@ class UpdateSqlSuite extends FunSuite {
     dao.drop().resultList()
     try {
       dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("x" -> 1, "y" -> 0)).result()
-      val result = MongoSqlQueryHolder("UPDATE db.update_schema SET db.update_schema.y = 5 WHERE DB.Update_Schema.x = 1").run(TestDatabase.provider).resultList().head
+      val result =
+        MongoSqlQueryHolder("UPDATE db.update_schema SET db.update_schema.y = 5 WHERE DB.Update_Schema.x = 1").run(TestDatabase.provider).resultList().head
       assertEquals(result.getLong("modifiedCount").toInt, 1)
       assertEquals(dao.find().result().toBsonDocument.getInt64("y").getValue, 5L)
     }
     finally dao.drop().resultList()
   }
-
 
   test("update where a literal or a parameter on the left is rejected and changes nothing") {
     assertRejected("UPDATE universityGrades SET classId = 1 WHERE 1 = studentId", "must be a column")

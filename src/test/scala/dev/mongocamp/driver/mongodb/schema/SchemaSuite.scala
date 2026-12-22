@@ -28,6 +28,24 @@ class SchemaSuite extends BasePersonSuite {
     }
   }
 
+  test("analyse a view without _id counts its documents and has finite percentages") {
+    import dev.mongocamp.driver.mongodb.test.TestDatabase
+    import org.mongodb.scala.Document
+    val viewName = "people_without_id_view"
+    TestDatabase.provider.database().getCollection(viewName).drop().result()
+    TestDatabase.provider.database().createView(viewName, "people", Seq(Document("$project" -> Document("_id" -> 0, "name" -> 1)))).result()
+    try {
+      val viewDao  = TestDatabase.provider.dao(viewName)
+      val analysis = new SchemaExplorer().analyzeSchema(viewDao)
+      assertEquals(analysis.count, 200L)
+      assertEquals(analysis.sample, 200L)
+      assert(!analysis.percentageOfAnalysed.isInfinity)
+      val nameField = analysis.fields.find(_.name == "name").get
+      assertEquals(nameField.percentageOfParent, 1.0)
+    }
+    finally TestDatabase.provider.database().getCollection(viewName).drop().result()
+  }
+
   test("analyse Json Schema from document dao") {
     // #region schema-analysis
     val schemaExplorer = new SchemaExplorer()

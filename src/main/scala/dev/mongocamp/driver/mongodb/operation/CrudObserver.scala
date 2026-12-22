@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.operation
 
-import com.typesafe.scalalogging.LazyLogging
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.result.DeleteResult
 import org.mongodb.scala.result.InsertManyResult

@@ -1,12 +1,10 @@
 package dev.mongocamp.driver.mongodb.transaction
 
 import com.mongodb.MongoClientException
-import com.mongodb.MongoCommandException
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
-import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.Filters.equal
@@ -14,18 +12,13 @@ import org.mongodb.scala.model.Updates.set
 
 class TransactionSuite extends BasePersonSuite with LazyLogging {
 
+  // transactions need a replica set: on a standalone server the tests are reported as skipped, every other failure fails the test
+  private lazy val isReplicaSet: Boolean =
+    provider.runCommand(org.mongodb.scala.bson.collection.immutable.Document("hello" -> 1)).result().contains("setName")
+
   private def assumeTransactionSupport(thunk: => Unit): Unit = {
-    try thunk
-    catch {
-      case e: MongoCommandException if e.getErrorCode == 20 =>
-        logger.warn(s"Skipping transaction test (requires replica set): ${e.getMessage}")
-      case e: MongoCommandException if e.getMessage.contains("Transaction") =>
-        logger.warn(s"Skipping transaction test: ${e.getMessage}")
-      case e: MongoClientException if e.getMessage.contains("retryable writes") =>
-        logger.warn(s"Skipping transaction test (requires retryable-writes support): ${e.getMessage}")
-      case e: MongoClientException =>
-        logger.warn(s"Skipping transaction test (MongoClientException): ${e.getMessage}")
-    }
+    assume(isReplicaSet, "transactions require a MongoDB replica set")
+    thunk
   }
 
   // characterization
@@ -112,7 +105,7 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
 
   test("runTransaction propagates commit failure and does not abort") {
     var aborted = 0
-    val ex = intercept[MongoClientException] {
+    val ex      = intercept[MongoClientException] {
       DatabaseProvider.runTransaction(
         1,
         throw new MongoClientException("commit failed"), {
@@ -147,6 +140,67 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
     assertEquals(result, 42)
     assertEquals(commits, 1)
     assertEquals(aborts, 0)
+  }
+
+  private def transientError(): com.mongodb.MongoException = {
+    val ex = new com.mongodb.MongoException("transient")
+    ex.addLabel("TransientTransactionError")
+    ex
+  }
+
+  test("retryTransient repeats the block after a TransientTransactionError") {
+    var attempts = 0
+    val result   = DatabaseProvider.retryTransient(2) {
+      attempts += 1
+      if (attempts < 3) throw transientError() else "done"
+    }
+    assertEquals(result, "done")
+    assertEquals(attempts, 3)
+  }
+
+  test("retryTransient does not retry by default (0 retries)") {
+    var attempts = 0
+    intercept[com.mongodb.MongoException] {
+      DatabaseProvider.retryTransient(0) {
+        attempts += 1
+        throw transientError()
+      }
+    }
+    assertEquals(attempts, 1)
+  }
+
+  test("retryTransient rethrows the last error when the retries are used up") {
+    var attempts = 0
+    val ex       = intercept[com.mongodb.MongoException] {
+      DatabaseProvider.retryTransient(2) {
+        attempts += 1
+        throw transientError()
+      }
+    }
+    assert(ex.hasErrorLabel("TransientTransactionError"))
+    assertEquals(attempts, 3)
+  }
+
+  test("retryTransient does not retry errors without the label or other exceptions") {
+    var attempts = 0
+    intercept[com.mongodb.MongoException] {
+      DatabaseProvider.retryTransient(3) {
+        attempts += 1
+        throw new com.mongodb.MongoException("other")
+      }
+    }
+    assertEquals(attempts, 1)
+    intercept[IllegalStateException] {
+      DatabaseProvider.retryTransient(3) {
+        attempts += 1
+        throw new IllegalStateException("x")
+      }
+    }
+    assertEquals(attempts, 2)
+  }
+
+  test("withTransaction does not retry transient errors by default") {
+    assertEquals(DatabaseProvider.configuredTransientRetries, 0)
   }
 
 }

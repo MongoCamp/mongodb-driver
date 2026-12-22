@@ -14,11 +14,11 @@ import java.util.Properties
 class ConnectionSuite extends BaseJdbcSuite {
 
   test("new MongoJdbcDriver should return the database provider") {
-    val driver = new MongoJdbcDriver()
+    val driver        = new MongoJdbcDriver()
     val connectionUrl =
       TestServer.jdbcUrl
     val propertiesInfo = driver.getPropertyInfo(connectionUrl, new Properties())
-    assertEquals(propertiesInfo.length, 6)
+    assertEquals(propertiesInfo.length, 7)
   }
 
   test("getDatabaseProvider should return the database provider") {
@@ -128,6 +128,42 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?a=1&Transactions=strict&b=2", "transactions"), "mongodb://h/db?a=1&b=2")
     assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db?a=1&transactions=", "transactions"), "mongodb://h/db?a=1")
     assertEquals(MongoJdbcDriver.removeQueryOption("mongodb://h/db", "transactions"), "mongodb://h/db")
+  }
+
+  test("only a user or only a password in the properties fails to connect instead of connecting without credentials") {
+    val url = "jdbc:mongodb://localhost:27017/db"
+    List("user", "password").foreach {
+      key =>
+        val properties = new Properties()
+        properties.setProperty(key, "x")
+        val e = intercept[java.sql.SQLException](new MongoJdbcDriver().connect(url, properties))
+        assert(e.getMessage.contains("together"), e.getMessage)
+    }
+  }
+
+  test("the credentials in a URL are masked up to the last @ before the query, also when the password contains a slash") {
+    assertEquals(MongoJdbcDriver.maskCredentials("jdbc:mongodb://u:pa/ss@host:27017/db?a=1"), "jdbc:mongodb://host:27017/db?a=1")
+    assertEquals(MongoJdbcDriver.maskCredentials("mongodb://u:p@a@host/db"), "mongodb://host/db")
+    assertEquals(MongoJdbcDriver.maskCredentials("mongodb://host/db?authSource=a@b"), "mongodb://host/db?authSource=a@b")
+    assertEquals(MongoJdbcDriver.maskCredentials("mongodb://host"), "mongodb://host")
+  }
+
+  test("the columnCacheSeconds option is read from the property and the URL, the URL wins, invalid values fail") {
+    assertEquals(MongoJdbcDriver.parseColumnCacheSeconds(None), 0L)
+    assertEquals(MongoJdbcDriver.parseColumnCacheSeconds(Some(" 30 ")), 30000L)
+    intercept[java.sql.SQLException](MongoJdbcDriver.parseColumnCacheSeconds(Some("-1")))
+    intercept[java.sql.SQLException](MongoJdbcDriver.parseColumnCacheSeconds(Some("abc")))
+    val off = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties()).asInstanceOf[MongoJdbcConnection]
+    try assertEquals(off.columnCacheMillis, 0L)
+    finally off.close()
+    val properties = new Properties()
+    properties.setProperty("columnCacheSeconds", "5")
+    val fromProperty = new MongoJdbcDriver().connect(TestServer.jdbcUrl, properties).asInstanceOf[MongoJdbcConnection]
+    try assertEquals(fromProperty.columnCacheMillis, 5000L)
+    finally fromProperty.close()
+    val fromUrl = new MongoJdbcDriver().connect(TestServer.jdbcUrl + "&columnCacheSeconds=7", properties).asInstanceOf[MongoJdbcConnection]
+    try assertEquals(fromUrl.columnCacheMillis, 7000L)
+    finally fromUrl.close()
   }
 
   test("an invalid transactions value fails to connect") {
@@ -246,10 +282,8 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("setSchema should switch the database of an already used dao") {
     // own connection (and provider): the shared connection must keep its schema
-    val own = DriverManager.getConnection(
-      "jdbc:mongodb://localhost:27017/mongocamp-unit-test?serverSelectionTimeoutMS=5000&connectTimeoutMS=10000",
-      new Properties()
-    )
+    val own =
+      DriverManager.getConnection("jdbc:mongodb://localhost:27017/mongocamp-unit-test?serverSelectionTimeoutMS=5000&connectTimeoutMS=10000", new Properties())
     try {
       val dao = own.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao("jdbc-schema-collection")
       assertEquals(dao.collection.namespace.getDatabaseName, "mongocamp-unit-test")
@@ -284,10 +318,7 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("closing a connection twice is a no-op") {
-    val c = new MongoJdbcDriver().connect(
-      TestServer.jdbcUrl,
-      new Properties()
-    )
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     c.close()
     c.close()
     assert(c.isClosed)
@@ -391,10 +422,7 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("closing a statement twice is a no-op") {
-    val c = new MongoJdbcDriver().connect(
-      TestServer.jdbcUrl,
-      new Properties()
-    )
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     try {
       val statement = c.createStatement()
       statement.close()
@@ -405,10 +433,7 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("using a closed statement still throws SQLException") {
-    val c = new MongoJdbcDriver().connect(
-      TestServer.jdbcUrl,
-      new Properties()
-    )
+    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     try {
       val statement = c.createStatement()
       statement.close()
@@ -448,8 +473,8 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", Some("p"))).getCredential.getSource, "admin")
   }
 
-  test("user property without password creates no credential") {
-    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", None)).getCredential, null)
+  test("user property without password is rejected") {
+    intercept[java.sql.SQLException](settingsOf("jdbc:mongodb://localhost/db", credProps("u", None)))
   }
 
   test("pool defaults are kept unless URL overrides them") {
@@ -542,7 +567,9 @@ class ConnectionSuite extends BaseJdbcSuite {
 
   test("getClientInfo should not expose credentials") {
     val own        = ownConnection()
-    val properties = try own.getClientInfo finally own.close()
+    val properties =
+      try own.getClientInfo
+      finally own.close()
     assert(!properties.containsKey("password"))
     assert(!properties.containsKey("userName"))
     assert(!properties.containsKey("customClientSettings"))
@@ -607,7 +634,7 @@ class ConnectionSuite extends BaseJdbcSuite {
   private val readOnlyCollection = "jdbc_readonly_connection"
 
   private def withReadOnlyConnection(test: Connection => Unit): Unit = {
-    val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    val c   = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     val dao = c.asInstanceOf[MongoJdbcConnection].getDatabaseProvider.dao(readOnlyCollection)
     dao.deleteMany(org.mongodb.scala.bson.collection.immutable.Document()).result()
     dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("_id" -> 1, "name" -> "a")).result()
@@ -648,125 +675,139 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("read-only connection rejects INSERT") {
-    withReadOnlyConnection { c =>
-      assertReadOnlyRejected(c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (2, 'b')"))
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        assertReadOnlyRejected(c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (2, 'b')"))
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects UPDATE") {
-    withReadOnlyConnection { c =>
-      assertReadOnlyRejected(c.createStatement().executeUpdate(s"update $readOnlyCollection set name = 'z' where _id = 1"))
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        assertReadOnlyRejected(c.createStatement().executeUpdate(s"update $readOnlyCollection set name = 'z' where _id = 1"))
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects DELETE") {
-    withReadOnlyConnection { c =>
-      assertReadOnlyRejected(c.createStatement().executeUpdate(s"delete from $readOnlyCollection where _id = 1"))
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        assertReadOnlyRejected(c.createStatement().executeUpdate(s"delete from $readOnlyCollection where _id = 1"))
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects CREATE TABLE") {
-    withReadOnlyConnection { c =>
-      assertReadOnlyRejected(c.createStatement().executeUpdate("create table jdbc_readonly_created (id int)"))
-      assert(!tableNames(c).contains("jdbc_readonly_created"))
+    withReadOnlyConnection {
+      c =>
+        assertReadOnlyRejected(c.createStatement().executeUpdate("create table jdbc_readonly_created (id int)"))
+        assert(!tableNames(c).contains("jdbc_readonly_created"))
     }
   }
 
   test("read-only connection rejects DROP TABLE") {
-    withReadOnlyConnection { c =>
-      assertReadOnlyRejected(c.createStatement().executeUpdate(s"drop table $readOnlyCollection"))
-      assertEquals(storedNames(c), List("a"))
-      assert(tableNames(c).contains(readOnlyCollection))
+    withReadOnlyConnection {
+      c =>
+        assertReadOnlyRejected(c.createStatement().executeUpdate(s"drop table $readOnlyCollection"))
+        assertEquals(storedNames(c), List("a"))
+        assert(tableNames(c).contains(readOnlyCollection))
     }
   }
 
   test("read-only connection rejects executeBatch with an INSERT with a BatchUpdateException") {
-    withReadOnlyConnection { c =>
-      val statement = c.prepareStatement(s"insert into $readOnlyCollection (_id, name) values (?, ?)")
-      statement.setInt(1, 5)
-      statement.setString(2, "e")
-      statement.addBatch()
-      val e = intercept[java.sql.BatchUpdateException](statement.executeBatch())
-      assertEquals(e.getSQLState, "25006")
-      assertEquals(e.getUpdateCounts.length, 0)
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        val statement = c.prepareStatement(s"insert into $readOnlyCollection (_id, name) values (?, ?)")
+        statement.setInt(1, 5)
+        statement.setString(2, "e")
+        statement.addBatch()
+        val e = intercept[java.sql.BatchUpdateException](statement.executeBatch())
+        assertEquals(e.getSQLState, "25006")
+        assertEquals(e.getUpdateCounts.length, 0)
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects update* on an updatable result set") {
-    withReadOnlyConnection { c =>
-      val resultSet = updatableResultSet(c)
-      assertReadOnlyRejected(resultSet.updateString("name", "b"))
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        val resultSet = updatableResultSet(c)
+        assertReadOnlyRejected(resultSet.updateString("name", "b"))
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects updateRow after update* was called while writable") {
-    withReadOnlyConnection { c =>
-      c.setReadOnly(false)
-      val resultSet = updatableResultSet(c)
-      resultSet.updateString("name", "b")
-      c.setReadOnly(true)
-      assertReadOnlyRejected(resultSet.updateRow())
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        c.setReadOnly(false)
+        val resultSet = updatableResultSet(c)
+        resultSet.updateString("name", "b")
+        c.setReadOnly(true)
+        assertReadOnlyRejected(resultSet.updateRow())
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects deleteRow") {
-    withReadOnlyConnection { c =>
-      val resultSet = updatableResultSet(c)
-      assertReadOnlyRejected(resultSet.deleteRow())
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        val resultSet = updatableResultSet(c)
+        assertReadOnlyRejected(resultSet.deleteRow())
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("read-only connection rejects insertRow") {
-    withReadOnlyConnection { c =>
-      val resultSet = updatableResultSet(c)
-      assertReadOnlyRejected(resultSet.insertRow())
-      assertEquals(storedNames(c), List("a"))
+    withReadOnlyConnection {
+      c =>
+        val resultSet = updatableResultSet(c)
+        assertReadOnlyRejected(resultSet.insertRow())
+        assertEquals(storedNames(c), List("a"))
     }
   }
 
   test("refreshRow and cancelRowUpdates work on a read-only connection") {
-    withReadOnlyConnection { c =>
-      val resultSet = updatableResultSet(c)
-      resultSet.refreshRow()
-      assertEquals(resultSet.getString("name"), "a")
-      resultSet.cancelRowUpdates()
-      assertEquals(resultSet.getString("name"), "a")
+    withReadOnlyConnection {
+      c =>
+        val resultSet = updatableResultSet(c)
+        resultSet.refreshRow()
+        assertEquals(resultSet.getString("name"), "a")
+        resultSet.cancelRowUpdates()
+        assertEquals(resultSet.getString("name"), "a")
     }
   }
 
   test("read-only connection still runs SELECT and reports isReadOnly") {
-    withReadOnlyConnection { c =>
-      assert(c.isReadOnly)
-      assert(c.getMetaData.isReadOnly)
-      val resultSet = c.createStatement().executeQuery(s"select _id, name from $readOnlyCollection")
-      assert(resultSet.next())
-      assertEquals(resultSet.getString("name"), "a")
+    withReadOnlyConnection {
+      c =>
+        assert(c.isReadOnly)
+        assert(c.getMetaData.isReadOnly)
+        val resultSet = c.createStatement().executeQuery(s"select _id, name from $readOnlyCollection")
+        assert(resultSet.next())
+        assertEquals(resultSet.getString("name"), "a")
     }
   }
 
   test("read-only connection still runs SHOW TABLES, SHOW DATABASES and CALL current_schema()") {
-    withReadOnlyConnection { c =>
-      assert(tableNames(c).contains(readOnlyCollection))
-      val databases = c.createStatement().executeQuery("show databases")
-      assert(databases.next())
-      val schema = c.createStatement().executeQuery("call current_schema()")
-      assert(schema.next())
+    withReadOnlyConnection {
+      c =>
+        assert(tableNames(c).contains(readOnlyCollection))
+        val databases = c.createStatement().executeQuery("show databases")
+        assert(databases.next())
+        val schema = c.createStatement().executeQuery("call current_schema()")
+        assert(schema.next())
     }
   }
 
   test("after setReadOnly(false) INSERT works again") {
-    withReadOnlyConnection { c =>
-      c.setReadOnly(false)
-      assert(!c.getMetaData.isReadOnly)
-      val count = c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (3, 'c')")
-      assertEquals(count, 1)
+    withReadOnlyConnection {
+      c =>
+        c.setReadOnly(false)
+        assert(!c.getMetaData.isReadOnly)
+        val count = c.createStatement().executeUpdate(s"insert into $readOnlyCollection (_id, name) values (3, 'c')")
+        assertEquals(count, 1)
     }
   }
 
@@ -809,7 +850,7 @@ class ConnectionSuite extends BaseJdbcSuite {
   }
 
   test("abort with an executor that throws a RuntimeException throws SQLException and still closes the client") {
-    val c        = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
+    val c       = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     val failing = new Executor {
       override def execute(command: Runnable): Unit = throw new IllegalStateException("broken executor")
     }
@@ -867,5 +908,16 @@ class ConnectionSuite extends BaseJdbcSuite {
     val c = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new Properties())
     c.close()
     assert(!c.isValid(1))
+  }
+
+  test("driver handles null and invalid arguments") {
+    val driver = new MongoJdbcDriver()
+    assertEquals(driver.acceptsURL(null), false)
+    assertEquals(driver.connect(null, new Properties()), null)
+    val c = driver.connect(TestServer.jdbcUrl, null)
+    c.close()
+    assert(driver.getPropertyInfo(TestServer.jdbcUrl, null).nonEmpty)
+    val e = intercept[java.sql.SQLException](driver.connect("jdbc:mongodb://", new Properties()))
+    assert(e.getCause != null)
   }
 }

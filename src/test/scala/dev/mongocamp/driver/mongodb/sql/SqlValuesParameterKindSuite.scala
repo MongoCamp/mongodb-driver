@@ -1,6 +1,8 @@
 package dev.mongocamp.driver.mongodb.sql
 
 import munit.FunSuite
+import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.bson.BsonArray
 import org.bson.BsonBinary
 import org.bson.BsonDecimal128
@@ -8,8 +10,6 @@ import org.bson.BsonDocument
 import org.bson.BsonDouble
 import org.bson.BsonObjectId
 import org.bson.BsonValue
-import org.bson.types.Decimal128
-import org.bson.types.ObjectId
 
 class SqlValuesParameterKindSuite extends FunSuite {
 
