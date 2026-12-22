@@ -1,7 +1,6 @@
 package dev.mongocamp.driver.mongodb.transaction
 
 import com.mongodb.MongoClientException
-import com.mongodb.MongoCommandException
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
@@ -14,18 +13,13 @@ import org.mongodb.scala.model.Updates.set
 
 class TransactionSuite extends BasePersonSuite with LazyLogging {
 
+  // transactions need a replica set: on a standalone server the tests are reported as skipped, every other failure fails the test
+  private lazy val isReplicaSet: Boolean =
+    provider.runCommand(org.mongodb.scala.bson.collection.immutable.Document("hello" -> 1)).result().contains("setName")
+
   private def assumeTransactionSupport(thunk: => Unit): Unit = {
-    try thunk
-    catch {
-      case e: MongoCommandException if e.getErrorCode == 20 =>
-        logger.warn(s"Skipping transaction test (requires replica set): ${e.getMessage}")
-      case e: MongoCommandException if e.getMessage.contains("Transaction") =>
-        logger.warn(s"Skipping transaction test: ${e.getMessage}")
-      case e: MongoClientException if e.getMessage.contains("retryable writes") =>
-        logger.warn(s"Skipping transaction test (requires retryable-writes support): ${e.getMessage}")
-      case e: MongoClientException =>
-        logger.warn(s"Skipping transaction test (MongoClientException): ${e.getMessage}")
-    }
+    assume(isReplicaSet, "transactions require a MongoDB replica set")
+    thunk
   }
 
   // characterization
