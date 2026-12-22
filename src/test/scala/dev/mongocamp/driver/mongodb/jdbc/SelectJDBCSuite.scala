@@ -901,6 +901,7 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     try {
       val rs = connection.createStatement().executeQuery("select address.city from t11_nested4")
       assert(rs.next())
+      rs.moveToInsertRow()
       rs.updateString("address.city", "Graz")
       rs.insertRow()
       val all = dao.find().resultList()

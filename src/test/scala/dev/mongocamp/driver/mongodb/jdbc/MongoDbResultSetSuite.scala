@@ -430,13 +430,59 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
   }
 
   test("insertRow() should insert a new row") {
-    intercept[SQLFeatureNotSupportedException] {
-      val resultSet = initializeResultSet()
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name, age from $updateCollection where _id = 1")
+      assert(resultSet.next())
       resultSet.moveToInsertRow()
-      resultSet.updateInt("id", 3)
       resultSet.updateString("name", "new_name")
-      resultSet.updateBoolean("active", true)
+      resultSet.updateInt("age", 3)
       resultSet.insertRow()
+      resultSet.moveToCurrentRow()
+      assertEquals(updateDao().count().result(), 3L)
+      val inserted = updateDao().find("name", "new_name").result()
+      assertEquals(inserted("age").asNumber().intValue(), 3)
+      assert(!inserted.contains("city"), inserted.toString)
+      // the current row is untouched
+      assertEquals(resultSet.getString("name"), "a")
+    }
+  }
+
+  test("insertRow with _id selected uses only the insert row values and lets the server generate the _id") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.moveToInsertRow()
+      resultSet.updateString("name", "generated")
+      resultSet.insertRow()
+      resultSet.updateString("name", "generated2")
+      resultSet.insertRow()
+      resultSet.moveToCurrentRow()
+      assertEquals(updateDao().count().result(), 4L)
+      val ids = updateDao().find().resultList().map(_("_id")).toSet
+      assertEquals(ids.size, 4)
+    }
+  }
+
+  test("insertRow with an explicit duplicate _id on the insert row throws a SQLException") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.moveToInsertRow()
+      resultSet.updateInt("_id", 1)
+      intercept[SQLException](resultSet.insertRow())
+    }
+  }
+
+  test("updateRow, deleteRow and refreshRow throw on the insert row") {
+    withUpdateDocs {
+      val resultSet = connection.createStatement().executeQuery(s"select _id, name from $updateCollection where _id = 1")
+      assert(resultSet.next())
+      resultSet.moveToInsertRow()
+      intercept[SQLException](resultSet.updateRow())
+      intercept[SQLException](resultSet.deleteRow())
+      intercept[SQLException](resultSet.refreshRow())
+      resultSet.moveToCurrentRow()
+      assertEquals(resultSet.getString("name"), "a")
     }
   }
 
@@ -963,7 +1009,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     finally typesDao.drop().result()
   }
 
-  test("insertRow with a duplicate _id throws a SQLException") {
+  test("insertRow outside the insert row throws a SQLException") {
     val rs = connection.createStatement().executeQuery("select _id, id, name, age from people order by id asc")
     assert(rs.next())
     intercept[SQLException](rs.insertRow())
@@ -1278,10 +1324,12 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
-  test("insertRow writes the row as selected, an alias label becomes the field name") {
+  test("insertRow writes the values of the insert row, an alias label becomes the field name") {
     withUpdateDocs {
       val resultSet = connection.createStatement().executeQuery(s"select name as n from $updateCollection where _id = 1")
       assert(resultSet.next())
+      resultSet.moveToInsertRow()
+      resultSet.updateString("n", "a")
       resultSet.insertRow()
       assertEquals(updateDao().count().result(), 3L)
       val inserted = updateDao().find("n", "a").result()
