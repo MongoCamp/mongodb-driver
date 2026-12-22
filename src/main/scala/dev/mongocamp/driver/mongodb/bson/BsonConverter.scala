@@ -122,19 +122,31 @@ object BsonConverter {
 
   @volatile var converterPlugin: AbstractConverterPlugin = new BaseConverterPlugin()
 
-  def toBson(value: Any): BsonValue =
+  def toBson(value: Any): BsonValue = convert(value, new java.util.IdentityHashMap[AnyRef, AnyRef]())
+
+  // containers that are currently being converted (identity based): meeting one of them again is a cycle, which would end in a StackOverflowError
+  private def guarded(container: AnyRef, visiting: java.util.IdentityHashMap[AnyRef, AnyRef])(body: => BsonValue): BsonValue = {
+    if (visiting.containsKey(container)) {
+      throw new IllegalArgumentException(s"Cannot convert a cyclic structure to BSON: a ${container.getClass.getName} contains itself (directly or indirectly)")
+    }
+    visiting.put(container, container)
+    try body
+    finally visiting.remove(container)
+  }
+
+  private def convert(value: Any, visiting: java.util.IdentityHashMap[AnyRef, AnyRef]): BsonValue =
     value match {
       case bsonValue: BsonValue => bsonValue
       case _: Secret            => BsonString(Secret.Mask)
       case option: Option[Any] =>
         if (option.isDefined) {
-          toBson(option.get)
+          convert(option.get, visiting)
         }
         else {
           BsonNull()
         }
       case v: Any if converterPlugin.hasCustomClass(v) =>
-        converterPlugin.toBson(v)
+        converterPlugin.convert(v, visiting)
       case b: Boolean                       => BsonBoolean(b)
       case s: String                        => BsonString(s)
       case c: Char                          => BsonString(c.toString)
@@ -188,39 +200,50 @@ object BsonConverter {
       case c: org.bson.types.Code       => new org.bson.BsonJavaScript(c.getCode)
       case doc: Document            => BsonDocument(doc)
       case e: java.lang.Enum[_]     => BsonString(e.name())
-      case v: AnyRef if Option(v.getClass.getSuperclass).map(_.getName).contains("scala.Enumeration$Value") =>
-        BsonString(v.toString)
+      // also values of Enumeration subclasses that extend Val
+      case v: Enumeration#Value => BsonString(v.toString)
       case map: scala.collection.Map[_, _] =>
-        val doc = new org.bson.BsonDocument()
-        map.foreach {
-          case (key, v) => doc.put(key.toString, toBson(v))
+        guarded(map, visiting) {
+          val doc = new org.bson.BsonDocument()
+          map.foreach {
+            case (key, v) => doc.put(key.toString, convert(v, visiting))
+          }
+          doc
         }
-        doc
       case map: java.util.Map[_, _] =>
-        val doc = new org.bson.BsonDocument()
-        map.entrySet().asScala.foreach {
-          entry => doc.put(entry.getKey.toString, toBson(entry.getValue))
+        guarded(map, visiting) {
+          val doc = new org.bson.BsonDocument()
+          map.entrySet().asScala.foreach {
+            entry => doc.put(entry.getKey.toString, convert(entry.getValue, visiting))
+          }
+          doc
         }
-        doc
       case it: Iterable[Any] =>
-        fromIterable(
-          it.map(
-            v => toBson(v)
+        guarded(it, visiting) {
+          fromIterable(
+            it.map(
+              v => convert(v, visiting)
+            )
           )
-        )
-      case list: java.util.List[_] =>
-        fromIterable(
-          list.asScala.map(
-            v => toBson(v)
+        }
+      // java.util.List, java.util.Set and every other java.util.Collection
+      case collection: java.util.Collection[_] =>
+        guarded(collection, visiting) {
+          fromIterable(
+            collection.asScala.map(
+              v => convert(v, visiting)
+            )
           )
-        )
+        }
       // Array[Byte] is handled above as binary, all other arrays are stored like a Seq
       case array: Array[_] =>
-        fromIterable(
-          array.toSeq.map(
-            v => toBson(v)
+        guarded(array, visiting) {
+          fromIterable(
+            array.toSeq.map(
+              v => convert(v, visiting)
+            )
           )
-        )
+        }
       case v: AnyRef => converterPlugin.objectToBson(v)
       case _ =>
         BsonNull()
