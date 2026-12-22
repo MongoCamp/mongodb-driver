@@ -155,10 +155,12 @@ private[mongodb] object BsonJsonFixtures {
       obj => ObjShape(obj.toList.map { case (k, v) => (k, jsonShape(v)) })
     )
 
-  /** Keys in the order of the BSON documents (arrays and documents; everything else is a leaf). */
+  /** Keys in the order of the BSON documents (arrays and documents; binary data other than a UUID is a JSON number array (M2); everything else is a leaf). */
   def bsonShape(value: BsonValue): Shape =
     if (value.isDocument) ObjShape(value.asDocument().entrySet().asScala.toList.map(e => (e.getKey, bsonShape(e.getValue))))
     else if (value.isArray) ArrShape(value.asArray().getValues.asScala.toList.map(bsonShape))
+    else if (value.isBinary && !Set(BsonBinarySubType.UUID_STANDARD.getValue, BsonBinarySubType.UUID_LEGACY.getValue).contains(value.asBinary().getType))
+      ArrShape(value.asBinary().getData.toList.map(_ => LeafShape))
     else LeafShape
 
   // ---------------------------------------------------------------- date decoding reference
