@@ -126,7 +126,12 @@ private[sql] trait SelectPlanner {
         .flatMap(l => Option(l.getRowCount))
         .orElse(Option(plainSelect.getTop).flatMap(t => Option(t.getExpression)))
         .orElse(Option(plainSelect.getFetch).flatMap(f => Option(f.getExpression)))
-    skip.map(e => Map[String, Any]("$skip" -> convertScalarValue(unwrapSingle(e)))).toList ++ count.map(e => limitStage(unwrapSingle(e))).toList
+    // `FETCH FIRST ROW ONLY` without a count is one row
+    val fetchWithoutCount = limit.isEmpty && Option(plainSelect.getTop).isEmpty && Option(plainSelect.getFetch).exists(f => f.getExpression == null)
+    val countStage =
+      if (fetchWithoutCount) List(Map[String, Any]("$limit" -> 1L))
+      else count.map(e => limitStage(unwrapSingle(e))).toList
+    skip.map(e => Map[String, Any]("$skip" -> convertScalarValue(unwrapSingle(e)))).toList ++ countStage
   }
 
   // SQL LIMIT 0 returns no rows, MongoDB rejects $limit 0
