@@ -84,8 +84,12 @@ class MongoDbResultSetMetaDataSuite extends BaseJdbcSuite {
     assertEquals(metaData.getTableName(1), "testCollection")
   }
 
-  test("getCatalogName should return the collection name") {
-    assertEquals(metaData.getCatalogName(1), "testCollection")
+  test("getCatalogName should return the catalog of the DatabaseMetaData") {
+    assertEquals(metaData.getCatalogName(1), "mongodb")
+    val catalogs = connection.getMetaData.getCatalogs
+    assert(catalogs.next())
+    assertEquals(metaData.getCatalogName(1), catalogs.getString("TABLE_CAT"))
+    catalogs.close()
   }
 
   test("getColumnType should return the correct SQL type") {

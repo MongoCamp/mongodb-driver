@@ -32,9 +32,11 @@ import scala.jdk.CollectionConverters._
 import scala.util.Try
 
 class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMetaData {
-  private lazy val semVer          = new Semver(BuildInfo.version)
-  private lazy val jdbcSemVer      = new Semver("4.2.0")
-  private lazy val DatabaseNameKey = "mongodb"
+  private lazy val semVer      = new Semver(BuildInfo.version)
+  private lazy val jdbcSemVer  = new Semver("4.2.0")
+  private lazy val CatalogName = MongoJdbcCatalog.Name
+  // the product name is not the catalog: both are "mongodb", but they may differ
+  private val ProductName = "mongodb"
 
   // the columns of the metadata result sets are in the order of the JDBC specification, a plain Map would list them in hash order
   private def ordered(entries: ListMap[String, Any]): Document = {
@@ -121,7 +123,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def nullsAreSortedAtEnd(): Boolean = false
 
-  override def getDatabaseProductName: String = DatabaseNameKey
+  override def getDatabaseProductName: String = ProductName
 
   // the server's buildInfo: `version` and `versionArray` (major, minor, patch, ...)
   // read once per connection and cached there
@@ -404,12 +406,12 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                   case (collName, tableTypeName) =>
                     val remarks = if (tableTypeName == "VIEW") "VIEW" else "COLLECTION"
                     Document(
-                      "TABLE_CAT"                 -> BsonString(DatabaseNameKey),
+                      "TABLE_CAT"                 -> BsonString(CatalogName),
                       "TABLE_SCHEM"               -> BsonString(dbName),
                       "TABLE_NAME"                -> BsonString(collName),
                       "TABLE_TYPE"                -> BsonString(tableTypeName),
                       "REMARKS"                   -> BsonString(remarks),
-                      "TYPE_CAT"                  -> BsonString(DatabaseNameKey),
+                      "TYPE_CAT"                  -> BsonString(CatalogName),
                       "TYPE_SCHEM"                -> BsonString(dbName),
                       "TYPE_NAME"                 -> BsonString(remarks),
                       "SELF_REFERENCING_COL_NAME" -> BsonNull(),
@@ -425,7 +427,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def getSchemas: ResultSet = getSchemas("", null)
 
   override def getCatalogs: ResultSet = {
-    val documents = List(Document("TABLE_CAT" -> DatabaseNameKey))
+    val documents = List(Document("TABLE_CAT" -> CatalogName))
     new MongoDbResultSet(null, documents, 10)
   }
 
@@ -567,7 +569,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                 }
                 documents += ordered(
                   ListMap(
-                    "TABLE_CAT"          -> DatabaseNameKey,
+                    "TABLE_CAT"          -> CatalogName,
                     "TABLE_SCHEM"        -> dbName,
                     "TABLE_NAME"         -> table,
                     "COLUMN_NAME"        -> schemaAnalysis.name,
@@ -652,7 +654,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
               collName =>
                 ordered(
                   ListMap[String, Any](
-                    "TABLE_CAT"   -> DatabaseNameKey,
+                    "TABLE_CAT"   -> CatalogName,
                     "TABLE_SCHEM" -> dbName,
                     "TABLE_NAME"  -> collName,
                     "COLUMN_NAME" -> "_id",
@@ -808,11 +810,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                       (
                         (!index.unique, indexType, index.name, i + 1),
                         ListMap[String, Any](
-                          "TABLE_CAT"        -> DatabaseNameKey,
+                          "TABLE_CAT"        -> CatalogName,
                           "TABLE_SCHEM"      -> dbName,
                           "TABLE_NAME"       -> collName,
                           "NON_UNIQUE"       -> !index.unique,
-                          "INDEX_QUALIFIER"  -> DatabaseNameKey,
+                          "INDEX_QUALIFIER"  -> CatalogName,
                           "INDEX_NAME"       -> index.name,
                           "TYPE"             -> indexType,
                           "ORDINAL_POSITION" -> (i + 1),
@@ -921,7 +923,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     val documents = connection.getDatabaseProvider.databaseNames
       .filter(patternMatcher(schemaPattern))
       .map(
-        dbName => Document("TABLE_SCHEM" -> dbName, "TABLE_CATALOG" -> DatabaseNameKey)
+        dbName => Document("TABLE_SCHEM" -> dbName, "TABLE_CATALOG" -> CatalogName)
       )
     resultSetOf(documents, List("TABLE_SCHEM", "TABLE_CATALOG"))
   }
