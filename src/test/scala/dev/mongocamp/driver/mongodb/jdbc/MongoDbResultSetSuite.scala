@@ -698,6 +698,101 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     intercept[SQLException](resultSet.updateCharacterStream("does_not_exist", chars, 1))
   }
 
+  test("updateCharacterStream with a length reads only that many chars of the reader") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val reader = new java.io.StringReader("abcdefghij")
+    resultSet.updateCharacterStream("name", reader, 4L)
+    assertEquals(resultSet.getString("name"), "abcd")
+    val rest = new scala.Array[Char](10)
+    val n    = reader.read(rest)
+    assertEquals(new String(rest, 0, n), "efghij")
+    // without a length the whole reader is stored
+    resultSet.updateCharacterStream("name", new java.io.StringReader("abcdefghij"))
+    assertEquals(resultSet.getString("name"), "abcdefghij")
+  }
+
+  test("close() releases the update state and later calls throw SQLException") {
+    val resultSet = initializeResultSet().asInstanceOf[MongoDbResultSet]
+    resultSet.next()
+    resultSet.updateString("name", "changed")
+    assert(resultSet.holdsUpdateState)
+    resultSet.close()
+    assert(resultSet.isClosed)
+    assert(!resultSet.holdsUpdateState)
+    intercept[SQLException](resultSet.getString("name"))
+    intercept[SQLException](resultSet.updateString("name", "again"))
+    intercept[SQLException](resultSet.cancelRowUpdates())
+    intercept[SQLException](resultSet.moveToInsertRow())
+    intercept[SQLException](resultSet.next())
+    // a repeated close is harmless
+    resultSet.close()
+  }
+
+  test("close() releases the insert row state") {
+    val resultSet = initializeResultSet().asInstanceOf[MongoDbResultSet]
+    resultSet.moveToInsertRow()
+    resultSet.updateString("name", "new")
+    assert(resultSet.holdsUpdateState)
+    resultSet.close()
+    assert(!resultSet.holdsUpdateState)
+  }
+
+  // a reader that returns only a few chars per read
+  private class TrickleReader(text: String, perRead: Int) extends java.io.Reader {
+    private var pos                                                       = 0
+    override def read(buffer: scala.Array[Char], off: Int, len: Int): Int =
+      if (pos >= text.length) -1
+      else {
+        val n = math.min(math.min(perRead, len), text.length - pos)
+        text.getChars(pos, pos + n, buffer, off)
+        pos += n
+        n
+      }
+    override def close(): Unit = ()
+    def rest: String           = text.substring(pos)
+  }
+
+  test("updateCharacterStream reads a reader that returns few chars per read up to the length") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val reader = new TrickleReader("abcdefghij", 2)
+    resultSet.updateCharacterStream("name", reader, 5L)
+    assertEquals(resultSet.getString("name"), "abcde")
+    assertEquals(reader.rest, "fghij")
+    val single = new TrickleReader("abcdefghij", 1)
+    resultSet.updateCharacterStream("name", single, 3L)
+    assertEquals(resultSet.getString("name"), "abc")
+    assertEquals(single.rest, "defghij")
+  }
+
+  test("updateCharacterStream with a length over several buffers reads exactly that length") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val text = (0 until 20000)
+      .map(
+        i => ('a' + i % 26).toChar
+      )
+      .mkString
+    val reader = new TrickleReader(text, 3000)
+    resultSet.updateCharacterStream("name", reader, 17000L)
+    assertEquals(resultSet.getString("name"), text.substring(0, 17000))
+    assertEquals(reader.rest, text.substring(17000))
+    val whole = new java.io.StringReader(text)
+    resultSet.updateCharacterStream("name", whole, 10000L)
+    assertEquals(resultSet.getString("name").length, 10000)
+    assertEquals(whole.read(), text.charAt(10000).toInt)
+  }
+
+  test("updateCharacterStream with length 0 stores an empty string and leaves the reader untouched") {
+    val resultSet = initializeResultSet()
+    resultSet.next()
+    val reader = new java.io.StringReader("abc")
+    resultSet.updateCharacterStream("name", reader, 0L)
+    assertEquals(resultSet.getString("name"), "")
+    assertEquals(reader.read(), 'a'.toInt)
+  }
+
   test("getUnicodeStream is not supported and getBinaryStream follows getBytes") {
     val resultSet = initializeResultSet()
     resultSet.next()
