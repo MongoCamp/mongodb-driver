@@ -2570,6 +2570,13 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(idsOf("select id from people order by id offset 2 rows fetch next 3 rows only"), idsOf("select id from people order by id limit 3 offset 2"))
   }
 
+  test("FETCH FIRST ROW ONLY and FETCH NEXT ROW ONLY without a count return one row") {
+    val first = idsOf("select id from people order by id limit 1")
+    assertEquals(idsOf("select id from people order by id fetch first row only"), first)
+    assertEquals(idsOf("select id from people order by id fetch next row only"), first)
+    assertEquals(idsOf("select id from people order by id offset 2 rows fetch next row only"), idsOf("select id from people order by id limit 1 offset 2"))
+  }
+
   test("H2 clauses that were ignored are rejected with their name") {
     List(
       "with a as (select id from people) select id from a"                    -> "WITH",
