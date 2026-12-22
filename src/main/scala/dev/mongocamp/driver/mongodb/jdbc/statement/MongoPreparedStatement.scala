@@ -538,7 +538,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         putParameter(parameterIndex, d.toString)
         structuredParameters.put(parameterIndex, bson)
       case n @ (_: java.lang.Byte | _: java.lang.Short | _: java.lang.Integer | _: java.lang.Long | _: java.lang.Float | _: java.lang.Double |
-          _: java.util.concurrent.atomic.AtomicLong | _: java.lang.Boolean) =>
+          _: java.util.concurrent.atomic.AtomicLong | _: java.util.concurrent.atomic.AtomicInteger | _: java.lang.Boolean) =>
         putParameter(parameterIndex, n.toString)
       case other =>
         putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
@@ -884,7 +884,10 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   override def setFetchDirection(direction: Int): Unit = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    if (direction != ResultSet.FETCH_FORWARD) {
+      sqlFeatureNotSupported(s"fetch direction $direction, only FETCH_FORWARD is supported")
+    }
   }
 
   override def getFetchDirection: Int = {

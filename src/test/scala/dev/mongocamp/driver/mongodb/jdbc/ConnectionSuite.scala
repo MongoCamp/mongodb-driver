@@ -868,4 +868,15 @@ class ConnectionSuite extends BaseJdbcSuite {
     c.close()
     assert(!c.isValid(1))
   }
+
+  test("driver handles null and invalid arguments") {
+    val driver = new MongoJdbcDriver()
+    assertEquals(driver.acceptsURL(null), false)
+    assertEquals(driver.connect(null, new Properties()), null)
+    val c = driver.connect(TestServer.jdbcUrl, null)
+    c.close()
+    assert(driver.getPropertyInfo(TestServer.jdbcUrl, null).nonEmpty)
+    val e = intercept[java.sql.SQLException](driver.connect("jdbc:mongodb://", new Properties()))
+    assert(e.getCause != null)
+  }
 }

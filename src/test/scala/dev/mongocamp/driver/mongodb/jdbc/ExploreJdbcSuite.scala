@@ -176,16 +176,16 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.getSQLKeywords, "")
   }
 
-  test("getNumericFunctions should return null") {
-    assertEquals(connection.getMetaData.getNumericFunctions, null)
+  test("getNumericFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getNumericFunctions, "")
   }
 
-  test("getStringFunctions should return null") {
-    assertEquals(connection.getMetaData.getStringFunctions, null)
+  test("getStringFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getStringFunctions, "")
   }
 
-  test("getSystemFunctions should return null") {
-    assertEquals(connection.getMetaData.getSystemFunctions, null)
+  test("getSystemFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getSystemFunctions, "")
   }
 
   test("getTimeDateFunctions should return date") {
@@ -256,8 +256,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsLikeEscapeClause(), true)
   }
 
-  test("supportsMultipleResultSets should return true") {
-    assertEquals(connection.getMetaData.supportsMultipleResultSets(), true)
+  test("supportsMultipleResultSets should return false") {
+    assertEquals(connection.getMetaData.supportsMultipleResultSets(), false)
   }
 
   test("supportsMultipleTransactions should return false") {
@@ -296,16 +296,16 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsIntegrityEnhancementFacility(), false)
   }
 
-  test("supportsOuterJoins should return false") {
-    assertEquals(connection.getMetaData.supportsOuterJoins(), false)
+  test("supportsOuterJoins should return true") {
+    assertEquals(connection.getMetaData.supportsOuterJoins(), true)
   }
 
   test("supportsFullOuterJoins should return false") {
     assertEquals(connection.getMetaData.supportsFullOuterJoins(), false)
   }
 
-  test("supportsLimitedOuterJoins should return false") {
-    assertEquals(connection.getMetaData.supportsLimitedOuterJoins(), false)
+  test("supportsLimitedOuterJoins should return true") {
+    assertEquals(connection.getMetaData.supportsLimitedOuterJoins(), true)
   }
 
   test("getSchemaTerm should return database") {
@@ -697,8 +697,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.insertsAreDetected(ResultSet.TYPE_FORWARD_ONLY), false)
   }
 
-  test("supportsBatchUpdates should return false") {
-    assertEquals(connection.getMetaData.supportsBatchUpdates(), false)
+  test("supportsBatchUpdates should return true") {
+    assertEquals(connection.getMetaData.supportsBatchUpdates(), true)
   }
 
   test("getUDTs should return empty ResultSet") {
