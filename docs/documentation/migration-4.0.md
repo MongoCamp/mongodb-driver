@@ -118,7 +118,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Config and TLS
 
-* **Breaking:** a `MongoConfig` with only one of `userName` and `password` throws an `IllegalArgumentException` when the client settings are built. 3.3.7 silently connected without credentials. Set both or none.
+* **Breaking:** a `MongoConfig` with only one of `userName` and `password` throws an `IllegalArgumentException` when the client settings are built. 3.3.7 silently connected without credentials. Set both or none. An empty value in the configuration file (`password = ""`) counts as not set.
 * `MongoConfig.extractServerAddressFromString` (used for `additionalServerAddresses` and JDBC URL hosts) parses IPv6 hosts such as `[::1]:27017` and `[::1]`. Before, they failed with an `IllegalArgumentException`.
 * `MongoConfig.fromPath` throws an `IllegalArgumentException` naming `<path>.database` when the database is missing. Before, it threw `NoSuchElementException: None.get`.
 * `MongoConfig` gained two fields (`tls`, `tlsAllowInvalidHostnames`). `apply`, `copy` and `unapply` changed (binary incompatible, recompile; fixed-arity pattern matches need two more patterns). Named and positional construction stays source compatible. `tls=false` never disables TLS that the connection string requests.
