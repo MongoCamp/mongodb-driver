@@ -9,6 +9,21 @@ on:
     types: [ build ]
 
 jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: sbt
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+      - name: Check formatting
+        run: sbt --server --batch -Dsbt.server.autostart=false 'scalafmtCheckAll; scalafmtSbtCheck'
   test:
     runs-on: ubuntu-latest
     # a normal run takes under 10 minutes; without a reachable MongoDB every test waits for its timeout and the job would run for hours
@@ -81,7 +96,7 @@ jobs:
         run: |
           sbt --server --batch -Dsbt.server.autostart=false 'testOnly *TransactionSuite *ChangeStreamSuite'
   release:
-    needs: [ test, test-replica-set ]
+    needs: [ format, test, test-replica-set ]
     runs-on: ubuntu-latest
     steps:
       - name: Git Checkout
