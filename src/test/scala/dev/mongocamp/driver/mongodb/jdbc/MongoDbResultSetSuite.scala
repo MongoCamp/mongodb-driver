@@ -1324,17 +1324,17 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     }
   }
 
-  test("insertRow writes the values of the insert row, an alias label becomes the field name") {
+  test("insertRow writes the values of the insert row, an alias label is written to its source field") {
     withUpdateDocs {
       val resultSet = connection.createStatement().executeQuery(s"select name as n from $updateCollection where _id = 1")
       assert(resultSet.next())
       resultSet.moveToInsertRow()
-      resultSet.updateString("n", "a")
+      resultSet.updateString("n", "inserted")
       resultSet.insertRow()
       assertEquals(updateDao().count().result(), 3L)
-      val inserted = updateDao().find("n", "a").result()
-      assertEquals(inserted("n").asString().getValue, "a")
-      assert(!inserted.contains("name"), inserted.toString)
+      val inserted = updateDao().find("name", "inserted").result()
+      assertEquals(inserted("name").asString().getValue, "inserted")
+      assert(!inserted.contains("n"), inserted.toString)
     }
   }
 
