@@ -24,7 +24,9 @@ class MongoDatabaseMetaDataTypesSuite extends BaseJdbcSuite {
   // builds a Document from pairs in order (the varargs Document.apply does not accept a pair sequence on Scala 3)
   private def bsonDocument(pairs: Seq[(String, BsonValue)]): Document = {
     val bson = new org.bson.BsonDocument()
-    pairs.foreach { case (key, value) => bson.put(key, value) }
+    pairs.foreach {
+      case (key, value) => bson.put(key, value)
+    }
     Document(bson)
   }
 
@@ -129,7 +131,7 @@ class MongoDatabaseMetaDataTypesSuite extends BaseJdbcSuite {
   test("a Timestamp read with getObject can be written back with setObject and read as java.util.Date") {
     val collection = "typesSuiteDates"
     connection.createStatement().executeUpdate("drop table " + collection)
-    val source   = connection.prepareStatement("insert into " + collection + " (_id, d) values (1, ?)")
+    val source = connection.prepareStatement("insert into " + collection + " (_id, d) values (1, ?)")
     source.setTimestamp(1, new java.sql.Timestamp(1700000000000L))
     source.executeUpdate()
     val read = connection.createStatement().executeQuery("select d from " + collection)

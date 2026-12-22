@@ -6,6 +6,7 @@ import io.circe.DecodingFailure
 import io.circe.HCursor
 import io.circe.Json
 import java.time.Instant
+import org.bson.types.Decimal128
 import org.bson.BsonArray
 import org.bson.BsonBoolean
 import org.bson.BsonDecimal128
@@ -16,16 +17,15 @@ import org.bson.BsonInt64
 import org.bson.BsonNull
 import org.bson.BsonString
 import org.bson.BsonValue
-import org.bson.types.Decimal128
 import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
 import scala.util.Try
 
-/** Converts a [[org.bson.BsonValue]] directly to circe `Json`. The result equals `encodeAnyToJson(BsonConverter.fromBson(value))` (documents as
-  * `asMap` converts them), without the intermediate `Map` and `Document` objects. Object keys keep the order of the document.
+/** Converts a [[org.bson.BsonValue]] directly to circe `Json`. The result equals `encodeAnyToJson(BsonConverter.fromBson(value))` (documents as `asMap`
+  * converts them), without the intermediate `Map` and `Document` objects. Object keys keep the order of the document.
   *
-  * Documents and arrays are converted recursively, so a document inside nested arrays is a JSON object. All types without a direct conversion (binary,
-  * regex, symbol, ...) are delegated to the old encoder. A `Decimal128` of NaN or an infinity is written as a string (`"NaN"`, `"Infinity"`, `"-Infinity"`).
+  * Documents and arrays are converted recursively, so a document inside nested arrays is a JSON object. All types without a direct conversion (binary, regex,
+  * symbol, ...) are delegated to the old encoder. A `Decimal128` of NaN or an infinity is written as a string (`"NaN"`, `"Infinity"`, `"-Infinity"`).
   */
 private[mongodb] object BsonJson {
 
@@ -51,9 +51,7 @@ private[mongodb] object BsonJson {
   }
 
   private def arrayToJson(array: BsonArray): Json = {
-    Json.fromValues(
-      array.getValues.asScala.iterator.map(toJson).toVector
-    )
+    Json.fromValues(array.getValues.asScala.iterator.map(toJson).toVector)
   }
 
   // NaN and the infinities have no BigDecimal (fromBson throws an ArithmeticException), so they are written as strings
@@ -82,10 +80,10 @@ private[mongodb] object BsonJson {
   // MongoDB rejects documents nested deeper than 100 levels; documents and arrays both count
   private val MaxDepth = 100
 
-  /** Structural counterpart of [[toJson]] without type tags: `null`, boolean and string map directly, arrays to `BsonArray`, objects to `BsonDocument` in
-    * JSON order (keys such as `$oid` are plain keys, never extended JSON). Numbers by their text: with `.`, `e` or `E` a `BsonDouble` if
-    * `Double.toString` of the value is exactly that text, otherwise a `BsonDecimal128` (rounded to 34 digits, a `BsonDouble` if the exponent is out of
-    * range); without them `BsonInt32`, `BsonInt64`, or `BsonDecimal128` (rounded to 34 digits) beyond a `Long`.
+  /** Structural counterpart of [[toJson]] without type tags: `null`, boolean and string map directly, arrays to `BsonArray`, objects to `BsonDocument` in JSON
+    * order (keys such as `$oid` are plain keys, never extended JSON). Numbers by their text: with `.`, `e` or `E` a `BsonDouble` if `Double.toString` of the
+    * value is exactly that text, otherwise a `BsonDecimal128` (rounded to 34 digits, a `BsonDouble` if the exponent is out of range); without them `BsonInt32`,
+    * `BsonInt64`, or `BsonDecimal128` (rounded to 34 digits) beyond a `Long`.
     *
     * @throws IllegalArgumentException
     *   if the value is nested deeper than 100 levels or a number is out of the range of a `Double` (and a `Decimal128`)
@@ -120,7 +118,11 @@ private[mongodb] object BsonJson {
 
   private def numberFromJson(number: io.circe.JsonNumber): BsonValue = {
     val text = number.toString
-    if (text.exists(ch => ch == '.' || ch == 'e' || ch == 'E')) {
+    if (
+      text.exists(
+        ch => ch == '.' || ch == 'e' || ch == 'E'
+      )
+    ) {
       val double = checkedDouble(number, text)
       // JsonDouble.toString is Double.toString, so every BsonDouble written by toJson reads back as a BsonDouble
       if (java.lang.Double.toString(double) == text) new BsonDouble(double)

@@ -3,6 +3,8 @@ package dev.mongocamp.driver.mongodb.dao
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.exception.MongoCampDecodingException
 import dev.mongocamp.driver.mongodb.test.TestDatabase
+import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.bson.BsonArray
 import org.bson.BsonDateTime
 import org.bson.BsonDecimal128
@@ -13,8 +15,6 @@ import org.bson.BsonObjectId
 import org.bson.BsonString
 import org.bson.BsonType
 import org.bson.BsonValue
-import org.bson.types.Decimal128
-import org.bson.types.ObjectId
 import org.mongodb.scala.Document
 import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
@@ -39,7 +39,9 @@ class DocumentFieldDaoSuite extends munit.FunSuite {
     val raw = new MongoDAO[Document](TestDatabase.provider, collectionName) {}
     raw.drop().result(maxWait)
     try {
-      documents.foreach(d => raw.insertOne(d).result(maxWait))
+      documents.foreach(
+        d => raw.insertOne(d).result(maxWait)
+      )
       body(new MongoDAO[WithDocuments](TestDatabase.provider, collectionName) {})
     }
     finally raw.drop().result(maxWait)
@@ -102,8 +104,8 @@ class DocumentFieldDaoSuite extends munit.FunSuite {
     val written = Document(new BsonDocument("_id", new BsonInt32(3)).append("doc", typed).append("docs", array()))
     withCollection(written) {
       dao =>
-        val raw  = new MongoDAO[Document](TestDatabase.provider, collectionName) {}
-        val read = dao.find("_id", 3).result(maxWait)
+        val raw    = new MongoDAO[Document](TestDatabase.provider, collectionName) {}
+        val read   = dao.find("_id", 3).result(maxWait)
         val before = raw.find("_id", 3).result(maxWait).toBsonDocument.get("doc").asDocument()
         assertEquals(before.get("oid").getBsonType, BsonType.OBJECT_ID)
         assertEquals(before.get("at").getBsonType, BsonType.DATE_TIME)

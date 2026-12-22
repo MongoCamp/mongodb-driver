@@ -10,7 +10,15 @@ import org.mongodb.scala.bson.ObjectId
 object RestaurantDemoDatabase {
   case class Address(street: String, building: String, zipcode: String, coord: List[Double])
   case class Grade(date: Date, grade: String, score: Int)
-  case class Restaurant(restaurant_id: String, name: String, borough: String, cuisine: String, grades: List[Grade], address: Address, _id: ObjectId = new ObjectId())
+  case class Restaurant(
+    restaurant_id: String,
+    name: String,
+    borough: String,
+    cuisine: String,
+    grades: List[Grade],
+    address: Address,
+    _id: ObjectId = new ObjectId()
+  )
 
   // README: DatabaseProvider.fromPath()
   val provider: DatabaseProvider = TestDatabase.provider
@@ -20,8 +28,8 @@ object RestaurantDemoDatabase {
 
 trait RestaurantDemoDatabaseFunctions {
   import RestaurantDemoDatabase._
-  def findRestaurantByName(name: String): Option[Restaurant] = RestaurantDAO.find("name", name).resultOption()
-  def restaurantsSize: Long = RestaurantDAO.count().result()
+  def findRestaurantByName(name: String): Option[Restaurant]                       = RestaurantDAO.find("name", name).resultOption()
+  def restaurantsSize: Long                                                        = RestaurantDAO.count().result()
   def findAllRestaurants(filterValues: Map[String, Any] = Map()): List[Restaurant] = RestaurantDAO.find(filterValues).resultList()
 }
 
@@ -33,7 +41,14 @@ class RestaurantDemoSuite extends munit.FunSuite with RestaurantDemoDatabaseFunc
     RestaurantDAO
       .insertMany(
         Seq(
-          Restaurant("1", "Dj Reynolds Pub And Restaurant", "Manhattan", "Irish", List(Grade(new Date(), "A", 5)), Address("351 W 57th", "351", "10019", List(-73.98, 40.76))),
+          Restaurant(
+            "1",
+            "Dj Reynolds Pub And Restaurant",
+            "Manhattan",
+            "Irish",
+            List(Grade(new Date(), "A", 5)),
+            Address("351 W 57th", "351", "10019", List(-73.98, 40.76))
+          ),
           Restaurant("2", "Trattoria", "Manhattan", "Italian", Nil, Address("1 Main St", "1", "10075", List(-73.9, 40.7)))
         )
       )

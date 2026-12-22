@@ -8,8 +8,8 @@ import org.apache.lucene.analysis.Tokenizer
   * (`2014-04-19T22:44:27+02:00`) stay one token. It is the default tokenizer of [[MongoCampLuceneAnalyzer]].
   *
   *   - Leading and trailing single quotes are removed, so `'value'` is the token `value`. Single quotes inside a token are kept.
-  *   - Tokens longer than `maxTokenLength` are split into chunks of `maxTokenLength` characters. A surrogate pair is never split: a chunk ends before
-  *     the pair instead, so a token only exceeds `maxTokenLength` (by one character) when `maxTokenLength` is 1.
+  *   - Tokens longer than `maxTokenLength` are split into chunks of `maxTokenLength` characters. A surrogate pair is never split: a chunk ends before the pair
+  *     instead, so a token only exceeds `maxTokenLength` (by one character) when `maxTokenLength` is 1.
   *   - The offsets of a token point to its position in the input without the removed single quotes.
   *
   * Like every Lucene tokenizer an instance can only be used by one token stream at a time, use a new instance for each token stream.

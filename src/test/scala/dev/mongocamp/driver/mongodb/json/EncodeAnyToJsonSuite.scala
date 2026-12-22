@@ -2,6 +2,9 @@ package dev.mongocamp.driver.mongodb.json
 
 import dev.mongocamp.driver.mongodb.json.model.Status
 import io.circe.Json
+import java.util.UUID
+import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.bson.BsonArray
 import org.bson.BsonBinary
 import org.bson.BsonBoolean
@@ -24,9 +27,6 @@ import org.bson.BsonSymbol
 import org.bson.BsonTimestamp
 import org.bson.BsonUndefined
 import org.bson.UuidRepresentation
-import org.bson.types.Decimal128
-import org.bson.types.ObjectId
-import java.util.UUID
 
 class EncodeAnyToJsonSuite extends munit.FunSuite {
 
@@ -35,6 +35,11 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(encodeAnyToJson(Some(Status.ACTIVE)), Json.fromString("ACTIVE"))
     assertEquals(encodeAnyToJson(List(Status.ACTIVE, Status.INACTIVE)), Json.arr(Json.fromString("ACTIVE"), Json.fromString("INACTIVE")))
     assertEquals(encodeAnyToJson(Map("s" -> Status.ACTIVE)), Json.obj("s" -> Json.fromString("ACTIVE")))
+  }
+
+  test("encodeAnyToJson converts arrays and binary data to JSON arrays") {
+    assertEquals(encodeAnyToJson(Array[Byte](1, -2)), Json.arr(Json.fromInt(1), Json.fromInt(-2)))
+    assertEquals(encodeAnyToJson(Array("a", "b")), Json.arr(Json.fromString("a"), Json.fromString("b")))
   }
 
   test("encodeAnyToJson converts unknown types with toString") {
@@ -53,7 +58,7 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
   }
 
   test("a raw BsonDocument is a JSON object, also as a Map value") {
-    val d = new BsonDocument("a", new BsonInt32(1)).append("o", new BsonObjectId(new ObjectId("507f1f77bcf86cd799439011")))
+    val d        = new BsonDocument("a", new BsonInt32(1)).append("o", new BsonObjectId(new ObjectId("507f1f77bcf86cd799439011")))
     val expected = Json.obj("a" -> Json.fromInt(1), "o" -> Json.fromString("507f1f77bcf86cd799439011"))
     assertEquals(encodeAnyToJson(d), expected)
     assertEquals(encodeAnyToJson(Map[String, Any]("d" -> d)), Json.obj("d" -> expected))
@@ -74,14 +79,15 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(encodeAnyToJson(new BsonDouble(Double.NaN)), Json.Null)
   }
 
-  test("characterization: unknown raw BsonValues keep the toString fallback without endless recursion") {
+  test("unknown raw BsonValues keep the toString fallback without endless recursion, a BsonBinary is a JSON number array") {
     val js = new BsonJavaScript("x = 1")
     assertEquals(encodeAnyToJson(js), Json.fromString(js.toString))
     val sym = new BsonSymbol("s")
     assertEquals(encodeAnyToJson(Map[String, Any]("v" -> sym)), Json.obj("v" -> Json.fromString(sym.toString)))
     assertEquals(encodeAnyToJson(Map[String, Any]("v" -> js)), Json.obj("v" -> Json.fromString(js.toString)))
-    assert(encodeAnyToJson(new BsonBinary(Array[Byte](1, 2, 3))).isString)
-    assert(encodeAnyToJson(Map[String, Any]("v" -> new BsonBinary(Array[Byte](1, 2, 3)))).hcursor.downField("v").focus.exists(_.isString))
+    val numbers = Json.arr(Json.fromInt(1), Json.fromInt(2), Json.fromInt(3))
+    assertEquals(encodeAnyToJson(new BsonBinary(Array[Byte](1, 2, 3))), numbers)
+    assertEquals(encodeAnyToJson(Map[String, Any]("v" -> new BsonBinary(Array[Byte](1, 2, 3)))), Json.obj("v" -> numbers))
   }
 
   test("a mutable Document is a JSON object") {
@@ -119,12 +125,12 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
 
   test("mixed nesting: BsonDocument in a java.util.List in an org.bson.Document in a Scala Map") {
     val inner = new org.bson.Document("l", java.util.Arrays.asList(new BsonDocument("b", new BsonInt32(1))))
-    val json = encodeAnyToJson(Map[String, Any]("outer" -> inner))
+    val json  = encodeAnyToJson(Map[String, Any]("outer" -> inner))
     assertEquals(json, Json.obj("outer" -> Json.obj("l" -> Json.arr(Json.obj("b" -> Json.fromInt(1))))))
   }
 
-  test("characterization: Array[Byte] keeps the toString fallback") {
-    assert(encodeAnyToJson(Array[Byte](1, 2)).isString)
+  test("an Array[Byte] is a JSON number array") {
+    assertEquals(encodeAnyToJson(Array[Byte](1, -2)), Json.arr(Json.fromInt(1), Json.fromInt(-2)))
   }
 
   test("BsonTimestamp and BsonRegularExpression keep toString (a conversion would lose the increment or the options)") {
@@ -175,7 +181,10 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(encodeAnyToJson(Array("a", "b")), Json.arr(Json.fromString("a"), Json.fromString("b")))
     assertEquals(encodeAnyToJson(Array[Any](1, "x", null)), Json.arr(Json.fromInt(1), Json.fromString("x"), Json.Null))
     // a boxed byte array is an object array, only a primitive Array[Byte] keeps the toString fallback
-    assertEquals(encodeAnyToJson(Array[java.lang.Byte](java.lang.Byte.valueOf(1.toByte), java.lang.Byte.valueOf(2.toByte))), Json.arr(Json.fromInt(1), Json.fromInt(2)))
+    assertEquals(
+      encodeAnyToJson(Array[java.lang.Byte](java.lang.Byte.valueOf(1.toByte), java.lang.Byte.valueOf(2.toByte))),
+      Json.arr(Json.fromInt(1), Json.fromInt(2))
+    )
   }
 
   test("a mutable Document as a Map value is a JSON object") {
@@ -213,7 +222,7 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
 
   test("the same java.util.List twice (a diamond, no cycle) gives two equal arrays") {
     val shared = java.util.Arrays.asList[Any](1, 2)
-    val m = new java.util.LinkedHashMap[String, Any]()
+    val m      = new java.util.LinkedHashMap[String, Any]()
     m.put("x", shared)
     m.put("y", shared)
     val array = Json.arr(Json.fromInt(1), Json.fromInt(2))
@@ -277,7 +286,6 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(decodeFromJson(encodeAnyToJson(Status.ACTIVE)), "ACTIVE")
   }
 
-
   private val rawNegativeZeros: List[(String, Decimal128, Int)] =
     List(("-0", Decimal128.NEGATIVE_ZERO, 0), ("-0.000", Decimal128.parse("-0.000"), 3), ("-0E+3", Decimal128.parse("-0E+3"), -3))
 
@@ -298,7 +306,10 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
           value =>
             assertZero(encodeAnyToJson(value), scale)
             assertZero(encodeAnyToJson(Map[String, Any]("v" -> value)).hcursor.downField("v").focus.get, scale)
-            assertEquals(zeroOf(io.circe.jawn.parse(new JsonConverter().toJson(Map[String, Any]("v" -> value))).toOption.get.hcursor.downField("v").focus.get).signum, 0)
+            assertEquals(
+              zeroOf(io.circe.jawn.parse(new JsonConverter().toJson(Map[String, Any]("v" -> value))).toOption.get.hcursor.downField("v").focus.get).signum,
+              0
+            )
             assertZero(encodeAnyToJson(java.util.Arrays.asList[Any](1, value)).asArray.get(1), scale)
         }
         assertZero(encodeAnyToJson(new BsonArray(java.util.Arrays.asList(new BsonInt32(1), wrapped))).asArray.get(1), scale)

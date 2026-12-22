@@ -60,17 +60,26 @@ class SqlParameterRendererSuite extends munit.FunSuite {
   }
 
   test("question mark inside a backtick identifier is not a placeholder") {
-    assertEquals(
-      SqlParameterRenderer.bind("select `a?b` from t where x = ?", Map(1 -> "'v'")),
-      "select `a?b` from t where x = 'v'"
-    )
+    assertEquals(SqlParameterRenderer.bind("select `a?b` from t where x = ?", Map(1 -> "'v'")), "select `a?b` from t where x = 'v'")
   }
 
   test("characterization: bind on a 1 MB statement with 10 000 placeholders returns the right text") {
-    val filler   = "x" * 100
-    val sql      = (1 to 10000).map(_ => filler + " ?").mkString(" ")
-    val params   = (1 to 10000).map(i => i -> i.toString).toMap
-    val expected = (1 to 10000).map(i => filler + " " + i).mkString(" ")
+    val filler = "x" * 100
+    val sql    = (1 to 10000)
+      .map(
+        _ => filler + " ?"
+      )
+      .mkString(" ")
+    val params = (1 to 10000)
+      .map(
+        i => i -> i.toString
+      )
+      .toMap
+    val expected = (1 to 10000)
+      .map(
+        i => filler + " " + i
+      )
+      .mkString(" ")
     assert(sql.length >= 1000000)
     assertEquals(SqlParameterRenderer.bind(sql, params), expected)
   }

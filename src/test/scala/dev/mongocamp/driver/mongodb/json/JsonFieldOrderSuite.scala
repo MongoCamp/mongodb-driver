@@ -3,8 +3,8 @@ package dev.mongocamp.driver.mongodb.json
 import io.circe.Json
 import scala.collection.immutable.ListMap
 
-/** Task 10b (compiles against the old code, RED at runtime until L4 is implemented): `encodeAnyToJson` lists the fields of products in declaration
-  * order and the entries of maps in map order (the old code used the hash order of `keySet`). No timing assertion.
+/** Task 10b (compiles against the old code, RED at runtime until L4 is implemented): `encodeAnyToJson` lists the fields of products in declaration order and
+  * the entries of maps in map order (the old code used the hash order of `keySet`). No timing assertion.
   */
 class JsonFieldOrderSuite extends munit.FunSuite {
   import BsonJsonFixtures._
@@ -38,13 +38,21 @@ class JsonFieldOrderSuite extends munit.FunSuite {
 
   test("a ListMap encodes in map order") {
     val keys = List("k9", "k1", "z", "a", "k5", "k3", "m", "b", "k7", "c", "y", "d")
-    val map  = ListMap(keys.map(k => k -> (k.length: Any))*)
+    val map  = ListMap(
+      keys.map(
+        k => k -> (k.length: Any)
+      )*
+    )
     assertEquals(CirceConverter.encodeMapStringAny(map).asObject.get.keys.toList, keys)
     assertEquals(CirceConverter.encodeAnyToJson(map).asObject.get.keys.toList, keys)
   }
 
   test("a map with more than four entries encodes in its iteration order") {
-    val map = (1 to 40).map(i => s"key$i" -> (i: Any)).toMap
+    val map = (1 to 40)
+      .map(
+        i => s"key$i" -> (i: Any)
+      )
+      .toMap
     assertEquals(CirceConverter.encodeMapStringAny(map).asObject.get.keys.toList, map.keys.toList)
     assertEquals(canonical(CirceConverter.encodeMapStringAny(map)), canonical(refEncodeMapStringAny(map)))
   }

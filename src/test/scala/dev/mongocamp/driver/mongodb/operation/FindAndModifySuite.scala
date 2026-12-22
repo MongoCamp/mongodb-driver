@@ -3,11 +3,9 @@ package dev.mongocamp.driver.mongodb.operation
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
-import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.Filters.equal
-import org.mongodb.scala.model.Filters.exists
 import org.mongodb.scala.model.FindOneAndReplaceOptions
 import org.mongodb.scala.model.FindOneAndUpdateOptions
 import org.mongodb.scala.model.ReturnDocument
@@ -30,7 +28,7 @@ class FindAndModifySuite extends BasePersonSuite with LazyLogging {
 
   test("findOneAndUpdate with ReturnDocument.AFTER returns updated document") {
     val original = PersonDAO.find().resultList().head
-    val after = PersonDAO
+    val after    = PersonDAO
       .findOneAndUpdate(equal("guid", original.guid), set("favoriteFruit", "after-peach"), FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER))
       .resultOption()
 

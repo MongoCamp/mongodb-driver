@@ -2,8 +2,8 @@ package dev.mongocamp.driver.mongodb.operation
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.model.Person
-import dev.mongocamp.driver.mongodb.MongoDAO
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
+import dev.mongocamp.driver.mongodb.MongoDAO
 import dev.mongocamp.driver.mongodb.Sort._
 import dev.mongocamp.driver.MongoImplicits
 
@@ -14,7 +14,13 @@ class SearchSuite extends BasePersonSuite with MongoImplicits {
   test("find with limit Int.MaxValue returns all, limit 2 returns 2, with skip (characterization)") {
     LimitDao.drop().result()
     try {
-      LimitDao.insertMany((1 to 5).map(i => org.mongodb.scala.Document("_id" -> i))).result()
+      LimitDao
+        .insertMany(
+          (1 to 5).map(
+            i => org.mongodb.scala.Document("_id" -> i)
+          )
+        )
+        .result()
       val byId = org.mongodb.scala.Document("_id" -> 1)
       assertEquals(LimitDao.find(sort = byId, limit = Int.MaxValue).resultList().size, 5)
       assertEquals(LimitDao.find(sort = byId, limit = 0).resultList().size, 5)

@@ -3,8 +3,8 @@ package dev.mongocamp.driver.mongodb.operation
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.exception.MongoCampDecodingException
-import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.model.Book
+import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 
 class BaseSuite extends BasePersonSuite {

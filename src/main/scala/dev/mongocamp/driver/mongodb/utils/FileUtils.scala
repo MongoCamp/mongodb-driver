@@ -11,8 +11,8 @@ import java.nio.file.StandardCopyOption
 
 object FileUtils {
 
-  /** Returns the content of the URL as a file. `file:` URLs are returned directly. For all other protocols the content is copied into a temporary file
-    * that is NOT deleted automatically: the caller must delete the returned file when done.
+  /** Returns the content of the URL as a file. `file:` URLs are returned directly. For all other protocols the content is copied into a temporary file that is
+    * NOT deleted automatically: the caller must delete the returned file when done.
     */
   def getFile(url: URL): File = {
     if (url.getProtocol == "file") {
@@ -41,9 +41,17 @@ object FileUtils {
 
   def getFile(uri: URI): File = getFile(uri.toURL)
 
-  def getFile(string: String): File = getFile(new URI(string))
+  /** Strings with a URI scheme (`file:`, `jar:`, `https:`, ...) are handled as URIs, everything else (absolute or relative paths) as a plain file path. */
+  def getFile(string: String): File = {
+    val uri = scala.util.Try(new URI(string)).toOption
+    uri match {
+      // a single letter scheme is a Windows drive letter (C:\dir\file)
+      case Some(u) if u.getScheme != null && u.getScheme.length > 1 => getFile(u)
+      case _                                                        => File(string)
+    }
+  }
 
-  def getFile(path: Path): File = getFile(path.toString)
+  def getFile(path: Path): File = File(path)
 
   @deprecated("unused, returns a file system the caller must not close", "4.0.0")
   def resolveResourcePath(uri: URI): (Path, Option[FileSystem]) = {

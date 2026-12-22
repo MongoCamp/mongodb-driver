@@ -32,11 +32,14 @@ class NestedArraySuite extends munit.FunSuite {
   private def int(i: Int): BsonValue = new BsonInt32(i)
 
   private def inner(x: Int): BsonValue =
-    new BsonDocument("x", int(x)).append("leaf", new BsonDocument("name", new BsonString(s"n$x")).append("tags", array(new BsonString("a"), new BsonString("b"))))
+    new BsonDocument("x", int(x))
+      .append("leaf", new BsonDocument("name", new BsonString(s"n$x")).append("tags", array(new BsonString("a"), new BsonString("b"))))
 
   private def root(id: Int, fields: (String, BsonValue)*): Document = {
     val bson = new BsonDocument("_id", int(id))
-    fields.foreach(f => bson.append(f._1, f._2))
+    fields.foreach(
+      f => bson.append(f._1, f._2)
+    )
     Document(bson)
   }
 

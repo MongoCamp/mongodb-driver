@@ -1,8 +1,7 @@
 package dev.mongocamp.driver.mongodb.gridfs
 
-import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.{ Logger => LogbackLogger }
-import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
+import ch.qos.logback.classic.Level
 import dev.mongocamp.driver.mongodb.test.TestDatabase.provider
 import dev.mongocamp.driver.mongodb.GridFSDAO
 import dev.mongocamp.driver.MongoImplicits
@@ -30,13 +29,13 @@ class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
     try {
       val writes = new AtomicInteger(0)
       val closed = new AtomicBoolean(false)
-      val slow = new OutputStream {
+      val slow   = new OutputStream {
         def write(b: Int): Unit = {
           writes.incrementAndGet()
           Thread.sleep(50)
         }
         override def write(b: Array[Byte]): Unit = write(0)
-        override def close(): Unit = closed.set(true)
+        override def close(): Unit               = closed.set(true)
       }
       intercept[TimeoutException](CancelFilesDAO.downloadStreamResult(oid, slow, 300.millis))
       Thread.sleep(200)
@@ -49,14 +48,16 @@ class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
   }
 
   test("an interrupted wait cancels the download and keeps the interrupt flag") {
-    val observer = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
+    val observer                  = GridFSStreamObserver(new java.io.ByteArrayOutputStream())
     var thrown: Option[Throwable] = None
     @volatile var flag            = false
-    val waiter = new Thread(() => {
-      try CancelFilesDAO.streamObserverResult(observer, 30.seconds)
-      catch { case t: Throwable => thrown = Some(t) }
-      flag = Thread.currentThread.isInterrupted
-    })
+    val waiter                    = new Thread(
+      () => {
+        try CancelFilesDAO.streamObserverResult(observer, 30.seconds)
+        catch { case t: Throwable => thrown = Some(t) }
+        flag = Thread.currentThread.isInterrupted
+      }
+    )
     waiter.start()
     Thread.sleep(200)
     waiter.interrupt()
@@ -76,7 +77,7 @@ class GridFSDownloadCancelSuite extends munit.FunSuite with MongoImplicits {
   // observer whose completion arrives after the given delay (no thread is blocked), the stream records whether it was closed
   private def delayedObserver(delay: Duration, closed: AtomicBoolean = new AtomicBoolean(false)): GridFSStreamObserver = {
     val out = new OutputStream {
-      def write(b: Int): Unit = ()
+      def write(b: Int): Unit    = ()
       override def close(): Unit = closed.set(true)
     }
     new GridFSStreamObserver(out) {

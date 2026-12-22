@@ -37,8 +37,9 @@ private[sql] object SqlParsing {
     var depth = 0
     var max   = 0
     try {
-      val tokenManager = new net.sf.jsqlparser.parser.CCJSqlParserTokenManager(new net.sf.jsqlparser.parser.SimpleCharStream(new net.sf.jsqlparser.parser.StringProvider(sql)))
-      var token        = tokenManager.getNextToken()
+      val tokenManager =
+        new net.sf.jsqlparser.parser.CCJSqlParserTokenManager(new net.sf.jsqlparser.parser.SimpleCharStream(new net.sf.jsqlparser.parser.StringProvider(sql)))
+      var token = tokenManager.getNextToken()
       while (token != null && token.kind != net.sf.jsqlparser.parser.CCJSqlParserConstants.EOF) {
         token.image match {
           case "(" =>
@@ -58,7 +59,7 @@ private[sql] object SqlParsing {
     max
   }
 
-  private val ParseCacheConfigPath = "dev.mongocamp.mongodb.sql"
+  private val ParseCacheConfigPath  = "dev.mongocamp.mongodb.sql"
   private val ParseCacheDefaultSize = 256
 
   private object ParseCacheConfig extends ConfigHelper
@@ -93,18 +94,22 @@ private[sql] object SqlParsing {
   }
 
   // test seam
-  private[mongodb] def parseCacheEstimatedSize: Long = parseCache.map {
-    c =>
-      c.cleanUp()
-      c.estimatedSize()
-  }.getOrElse(0L)
+  private[mongodb] def parseCacheEstimatedSize: Long = parseCache
+    .map {
+      c =>
+        c.cleanUp()
+        c.estimatedSize()
+    }
+    .getOrElse(0L)
 
   // test seam
-  private[mongodb] def parseCacheKeys: Set[String] = parseCache.map {
-    c =>
-      import scala.jdk.CollectionConverters._
-      c.asMap().keySet().asScala.toSet
-  }.getOrElse(Set.empty)
+  private[mongodb] def parseCacheKeys: Set[String] = parseCache
+    .map {
+      c =>
+        import scala.jdk.CollectionConverters._
+        c.asMap().keySet().asScala.toSet
+    }
+    .getOrElse(Set.empty)
 
   // identical texts (up to 16 KB) are served from the parse cache
   private[sql] def cachedStatement(sql: String): Statement =

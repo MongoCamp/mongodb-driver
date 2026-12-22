@@ -4,9 +4,9 @@ import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.GenericObservable
 import java.util.TimeZone
-import scala.jdk.CollectionConverters._
 import org.mongodb.scala.bson.BsonDocument
 import org.mongodb.scala.documentToUntypedDocument
+import scala.jdk.CollectionConverters._
 
 class SelectSqlSuite extends BasePersonSuite {
 
@@ -114,9 +114,8 @@ class SelectSqlSuite extends BasePersonSuite {
       MongoSqlQueryHolder("insert into `like-escape-quote-test` (name) values ('a%b'), ('axb')").run(TestDatabase.provider).resultList()
       assertEquals(likeCount("select * from `like-escape-quote-test` where name like 'a''%b' escape ''''"), 1)
     }
-    finally {
+    finally
       TestDatabase.provider.dao("like-escape-quote-test").drop().resultList()
-    }
   }
 
   test("LIKE ESCAPE followed by an ordinary character or at the end of the pattern is rejected") {
@@ -355,12 +354,27 @@ class SelectSqlSuite extends BasePersonSuite {
     intercept[Exception](names("select name from people where registered = TIMESTAMP 'no date'"))
   }
 
-
   // --- table.* / aliases next to * (Task 11) ---
 
   private val personFields = List(
-    "_id", "id", "guid", "isActive", "balance", "picture", "age", "name", "gender", "email", "phone", "address", "about", "registered", "tags", "friends",
-    "greeting", "favoriteFruit"
+    "_id",
+    "id",
+    "guid",
+    "isActive",
+    "balance",
+    "picture",
+    "age",
+    "name",
+    "gender",
+    "email",
+    "phone",
+    "address",
+    "about",
+    "registered",
+    "tags",
+    "friends",
+    "greeting",
+    "favoriteFruit"
   )
 
   private def withOrders[T](body: => T): T = {
@@ -375,19 +389,42 @@ class SelectSqlSuite extends BasePersonSuite {
 
   // the rows of a query without the sub-documents of the aliases (the output columns only)
   private def withoutAliases(sql: String, aliases: String*) =
-    rows(sql).map(d => d.toList.filterNot(e => aliases.contains(e._1)).foldLeft(new org.bson.BsonDocument())((b, e) => b.append(e._1, e._2)).toJson)
+    rows(sql).map(
+      d =>
+        d.toList
+          .filterNot(
+            e => aliases.contains(e._1)
+          )
+          .foldLeft(new org.bson.BsonDocument())(
+            (b, e) => b.append(e._1, e._2)
+          )
+          .toJson
+    )
 
   private def renamedKeys(sql: String, renames: (String, String)*) =
-    rows(sql).map(d => d.toList.foldLeft(new org.bson.BsonDocument())((b, e) => b.append(renames.toMap.getOrElse(e._1, e._1), e._2)).toJson)
+    rows(sql).map(
+      d =>
+        d.toList
+          .foldLeft(new org.bson.BsonDocument())(
+            (b, e) => b.append(renames.toMap.getOrElse(e._1, e._1), e._2)
+          )
+          .toJson
+    )
 
   test("a quoted alias with a dot returns the same rows and labels as a plain alias") {
     def run(alias: String) = s"select $alias.name, $alias.age from people $alias where $alias.age > 30 order by $alias.id"
-    val plain = renamedKeys(run("p"), "p" -> "a.b")
+    val plain              = renamedKeys(run("p"), "p" -> "a.b")
     assert(plain.nonEmpty)
     val dotted = rows(run("\"a.b\""))
     assertEquals(dotted.map(_.toJson()), plain)
     assertEquals(dotted.head.keys.toSet.filterNot(_ == "a.b"), Set("name", "age"))
-    assert(dotted.forall(_.keys.forall(k => !k.contains('\u2024'))))
+    assert(
+      dotted.forall(
+        _.keys.forall(
+          k => !k.contains('\u2024')
+        )
+      )
+    )
     assertEquals(withoutAliases(run("\"a.b\""), "a.b"), withoutAliases(run("p"), "p"))
   }
 
@@ -398,12 +435,16 @@ class SelectSqlSuite extends BasePersonSuite {
       "SELECT \"I.B\".name AS NAME, \"i.b\".age FROM people \"I.B\" WHERE \"I.B\".age > 30 ORDER BY \"I.B\".id",
       "SELECT TRIM(BOTH ' ' FROM name) AS t, UPPER(name) AS u, LOWER(name) AS l FROM people ORDER BY id LIMIT 3"
     )
-    val expected = queries.map(q => rows(q).map(_.toJson()))
+    val expected = queries.map(
+      q => rows(q).map(_.toJson())
+    )
     assert(expected.forall(_.nonEmpty))
     val previous = java.util.Locale.getDefault
     try {
       java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr"))
-      queries.zip(expected).foreach { case (q, e) => assertEquals(rows(q).map(_.toJson()), e, q) }
+      queries.zip(expected).foreach {
+        case (q, e) => assertEquals(rows(q).map(_.toJson()), e, q)
+      }
     }
     finally java.util.Locale.setDefault(previous)
   }
@@ -415,7 +456,13 @@ class SelectSqlSuite extends BasePersonSuite {
       assertEquals(plain.size, 1)
       assertEquals(dotted.map(_.toJson()), plain)
       assertEquals(dotted.head.keys.toSet.filterNot(Set("a.b", "o.x")), Set("name", "total"))
-      assert(dotted.forall(_.keys.forall(k => !k.contains('\u2024'))))
+      assert(
+        dotted.forall(
+          _.keys.forall(
+            k => !k.contains('\u2024')
+          )
+        )
+      )
     }
   }
 
@@ -427,13 +474,20 @@ class SelectSqlSuite extends BasePersonSuite {
         withoutAliases("select \"a.b\".name, \"o.x\".total" + joined + " where \"o.x\".total > 5 order by \"o.x\".total desc, \"a.b\".name", "a.b", "o.x"),
         withoutAliases("select p.name, o.total" + plain + " where o.total > 5 order by o.total desc, p.name", "p", "o")
       )
-      val grouped = withoutAliases("select \"a.b\".name, count(*) as c" + joined + " group by \"a.b\".name having count(*) > 0 order by \"a.b\".name", "a.b", "o.x")
+      val grouped =
+        withoutAliases("select \"a.b\".name, count(*) as c" + joined + " group by \"a.b\".name having count(*) > 0 order by \"a.b\".name", "a.b", "o.x")
       assertEquals(grouped, withoutAliases("select p.name, count(*) as c" + plain + " group by p.name having count(*) > 0 order by p.name", "p", "o"))
       assertEquals(grouped.size, 1)
       val groupedRows = rows("select \"a.b\".name, count(*) as c" + joined + " group by \"a.b\".name having count(*) > 0 order by \"a.b\".name")
-      val plainRows = rows("select p.name, count(*) as c" + plain + " group by p.name having count(*) > 0 order by p.name")
+      val plainRows   = rows("select p.name, count(*) as c" + plain + " group by p.name having count(*) > 0 order by p.name")
       assertEquals(groupedRows.head.keys.toSet, plainRows.head.keys.toSet)
-      assert(groupedRows.forall(_.keys.forall(k => !k.contains('\u2024') && k != "a.b" && k != "o.x")))
+      assert(
+        groupedRows.forall(
+          _.keys.forall(
+            k => !k.contains('\u2024') && k != "a.b" && k != "o.x"
+          )
+        )
+      )
     }
   }
 
@@ -489,18 +543,33 @@ class SelectSqlSuite extends BasePersonSuite {
         List(("a", Some("r1")), ("b", None), ("m", None), ("n", None))
       )
       val leftRows = rows("select l.name as name, \"r.x\".v as v from t27b_left l left join t27b_right \"r.x\" on l.k = \"r.x\".k order by name")
-      assert(leftRows.forall(_.keys.forall(k => !k.contains('\u2024'))))
+      assert(
+        leftRows.forall(
+          _.keys.forall(
+            k => !k.contains('\u2024')
+          )
+        )
+      )
       assert(leftRows.forall(_.get("r.x").forall(!_.isNull)), leftRows.map(_.toJson()).toString)
       assertEquals(
         keyRows("select \"l.x\".name as name, \"r.x\".v as v from t27b_left \"l.x\" left join t27b_right \"r.x\" using (k) order by name"),
         List(("a", Some("r1")), ("b", None), ("m", None), ("n", None))
       )
       assertEquals(
-        keyRows("select \"l.x\".name as name, \"l\u2024x\".v as v from t27b_left \"l.x\" join t27b_right \"l\u2024x\" on \"l.x\".k = \"l\u2024x\".k order by name"),
+        keyRows(
+          "select \"l.x\".name as name, \"l\u2024x\".v as v from t27b_left \"l.x\" join t27b_right \"l\u2024x\" on \"l.x\".k = \"l\u2024x\".k order by name"
+        ),
         List(("a", Some("r1")))
       )
       val collisionRows = rows("select \"l.x\".name as name from t27b_left \"l.x\" join t27b_right \"l\u2024x\" on \"l.x\".k = \"l\u2024x\".k")
-      assert(collisionRows.forall(_.keys.forall(k => !k.endsWith("\u2024x\u2024"))), collisionRows.map(_.toJson()).toString)
+      assert(
+        collisionRows.forall(
+          _.keys.forall(
+            k => !k.endsWith("\u2024x\u2024")
+          )
+        ),
+        collisionRows.map(_.toJson()).toString
+      )
     }
   }
 
@@ -571,14 +640,11 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(MongoSqlQueryHolder("select *, name from people").getSelectColumns, List("*", "name"))
   }
 
-
   // --- fix round 1 ---
 
   test("two columns with the same label after stripping the qualifier are ambiguous") {
     withOrders {
-      val e = intercept[IllegalArgumentException](
-        MongoSqlQueryHolder("select p.name, o.name from people p join t11_orders o on p.id = o.pid")
-      )
+      val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select p.name, o.name from people p join t11_orders o on p.id = o.pid"))
       assert(e.getMessage.contains("ambiguous column 'name', use an alias"), e.getMessage)
     }
   }
@@ -653,7 +719,6 @@ class SelectSqlSuite extends BasePersonSuite {
     assert(e.getMessage.contains("unknown table or alias x"), e.getMessage)
   }
 
-
   // --- fix round 2: unaliased tables in joins, qualified GROUP BY keys ---
 
   private val orderFields = List("_id", "note", "oid", "pid", "total")
@@ -693,7 +758,10 @@ class SelectSqlSuite extends BasePersonSuite {
       assertEquals(a.getInteger("total").toInt, 10)
       val b = rows("select p.name, t11_orders.total from people p join t11_orders on p.id = t11_orders.pid where p.id = 1").head
       assertEquals(b.getInteger("total").toInt, 10)
-      assertEquals(rows("select * from people p join t11_orders on p.id = t11_orders.pid where p.id = 1").head.keys.toList.sorted, (personFields ++ orderFields).distinct.sorted)
+      assertEquals(
+        rows("select * from people p join t11_orders on p.id = t11_orders.pid where p.id = 1").head.keys.toList.sorted,
+        (personFields ++ orderFields).distinct.sorted
+      )
     }
   }
 
@@ -717,7 +785,6 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(result.size, 21)
     assertEquals(result.map(_.keys.toList.filterNot(_ == "_id").sorted).distinct, List(List("a", "cnt")))
   }
-
 
   // --- fix round 3: unqualified columns with an aliased or joined FROM clause ---
 
@@ -757,7 +824,6 @@ class SelectSqlSuite extends BasePersonSuite {
     assert(e.getMessage.contains("unknown table or alias people"), e.getMessage)
   }
 
-
   // --- fix round 4: one column resolver for every clause ---
 
   private val r4Orders = "t11r4_orders"
@@ -777,18 +843,26 @@ class SelectSqlSuite extends BasePersonSuite {
 
   private def num(doc: org.mongodb.scala.Document, key: String): Long = doc(key).asNumber().longValue()
 
-  private def values(sql: String, keys: String*): List[List[Long]] = rows(sql).map(doc => keys.toList.map(num(doc, _)))
+  private def values(sql: String, keys: String*): List[List[Long]] = rows(sql).map(
+    doc => keys.toList.map(num(doc, _))
+  )
 
   test("WHERE and ORDER BY with an unqualified column on an aliased table") {
     val expected = values("select id from people where age > 30 order by id", "id")
     assertEquals(expected.size, 84)
     assertEquals(values("select id from people p where age > 30 order by id", "id"), expected)
     assertEquals(values("select p.id from people p where age > 30 order by p.id", "id"), expected)
-    assertEquals(rows("select name from people p order by name").map(_.getString("name")), rows("select name from people order by name").map(_.getString("name")))
+    assertEquals(
+      rows("select name from people p order by name").map(_.getString("name")),
+      rows("select name from people order by name").map(_.getString("name"))
+    )
   }
 
   test("WHERE with the table name as qualifier of an unaliased table") {
-    assertEquals(values("select id from people where people.age > 30 order by people.id", "id"), values("select id from people where age > 30 order by id", "id"))
+    assertEquals(
+      values("select id from people where people.age > 30 order by people.id", "id"),
+      values("select id from people where age > 30 order by id", "id")
+    )
   }
 
   test("WHERE and ORDER BY with unqualified columns in a join read the merged row") {
@@ -913,7 +987,9 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("DISTINCT with GROUP BY and an aggregate: groups by every key, then removes duplicate output rows") {
     val perGroup = values("select age, gender, count(*) as c from people group by age, gender", "age", "c")
-    val expected = perGroup.distinct.sortBy(r => (r.head, r(1)))
+    val expected = perGroup.distinct.sortBy(
+      r => (r.head, r(1))
+    )
     assert(expected.size < perGroup.size, "fixture needs duplicate (age, count) pairs")
     assertEquals(values("select distinct age, count(*) as c from people group by age, gender order by age, c", "age", "c"), expected)
     assertEquals(values("select distinct p.age, count(*) as c from people p group by p.age, p.gender order by p.age, c", "age", "c"), expected)
@@ -932,8 +1008,16 @@ class SelectSqlSuite extends BasePersonSuite {
     }
     // selected columns, aliases and aggregates are fine
     val perGroup = values("select age, gender, count(*) as c from people group by age, gender", "age", "c").distinct
-    assertEquals(values("select distinct age, count(*) as c from people group by age, gender order by c desc, age", "age", "c"), perGroup.sortBy(r => (-r(1), r.head)))
-    assertEquals(values("select distinct p.age as a from people p order by a desc", "a"), values("select age from people group by age order by age desc", "age"))
+    assertEquals(
+      values("select distinct age, count(*) as c from people group by age, gender order by c desc, age", "age", "c"),
+      perGroup.sortBy(
+        r => (-r(1), r.head)
+      )
+    )
+    assertEquals(
+      values("select distinct p.age as a from people p order by a desc", "a"),
+      values("select age from people group by age order by age desc", "age")
+    )
   }
 
   test("characterization: DISTINCT with count(*) counts per distinct value") {
@@ -944,9 +1028,14 @@ class SelectSqlSuite extends BasePersonSuite {
   test("ORDER BY and HAVING use a select alias") {
     assertEquals(strings("select name as n from people order by n", "n"), strings("select name from people order by name", "name"))
     // the alias wins over the source column of the same name
-    assertEquals(strings("select name as age from people where id <= 4 order by age", "age"), strings("select name from people where id <= 4 order by name", "name"))
+    assertEquals(
+      strings("select name as age from people where id <= 4 order by age", "age"),
+      strings("select name from people where id <= 4 order by name", "name")
+    )
     val grouped = values("select age, count(*) as cnt from people group by age order by age", "age", "cnt")
-    val byCount = grouped.sortBy(r => (-r(1), r.head))
+    val byCount = grouped.sortBy(
+      r => (-r(1), r.head)
+    )
     assertEquals(values("select age, count(*) as cnt from people group by age order by cnt desc, age", "age", "cnt"), byCount)
     assertEquals(values("select p.age as a, count(*) as cnt from people p group by p.age order by a desc", "a", "cnt"), grouped.reverse)
     assertEquals(values("select age, count(*) as cnt from people group by age having cnt > 10 order by age", "age", "cnt"), grouped.filter(_(1) > 10))
@@ -954,7 +1043,11 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("ORDER BY with five keys keeps the key order") {
     val all      = values("select id, age from people", "id", "age")
-    val expected = all.sortBy(r => (-r(1), r.head)).map(_.head)
+    val expected = all
+      .sortBy(
+        r => (-r(1), r.head)
+      )
+      .map(_.head)
     assertEquals(values("select id, age from people order by age desc, id, name, email, balance", "id").map(_.head), expected)
   }
 
@@ -962,7 +1055,10 @@ class SelectSqlSuite extends BasePersonSuite {
     withR4Orders {
       withR5Items {
         assertEquals(values(s"select o.oid from people p, $r4Orders o where o.pid = p.id order by o.oid", "oid"), List(1L, 2L, 3L, 4L).map(List(_)))
-        assertEquals(values(s"select o.oid from people p, $r4Orders o where o.pid = p.id and o.total > 15 order by o.oid", "oid"), List(2L, 3L, 4L).map(List(_)))
+        assertEquals(
+          values(s"select o.oid from people p, $r4Orders o where o.pid = p.id and o.total > 15 order by o.oid", "oid"),
+          List(2L, 3L, 4L).map(List(_))
+        )
         assertEquals(
           values(s"select p.id, o.oid, i.iid from people p, $r4Orders o, $r5Items i where p.id = o.pid and i.oid = o.oid order by i.iid", "id", "oid", "iid"),
           List(List(1L, 1L, 1L), List(2L, 3L, 2L), List(2L, 3L, 3L))
@@ -1036,7 +1132,7 @@ class SelectSqlSuite extends BasePersonSuite {
     ).foreach {
       case (account, discount, grp) =>
         val base = org.mongodb.scala.bson.collection.immutable.Document("discount" -> discount, "grp" -> grp)
-        val doc = account match {
+        val doc  = account match {
           case Some(Some(a)) => base + ("account" -> a)
           case Some(None)    => base + ("account" -> org.mongodb.scala.bson.BsonNull())
           case None          => base
@@ -1060,7 +1156,13 @@ class SelectSqlSuite extends BasePersonSuite {
   test("DISTINCT inside aggregates with GROUP BY, an alias, HAVING and ORDER BY") {
     withR6Items {
       assertEquals(
-        values(s"select i.grp, count(distinct i.account) as ca, sum(distinct i.discount) as sd, count(i.account) as cn from $r6Items i group by i.grp order by count(distinct i.account) desc", "grp", "ca", "sd", "cn"),
+        values(
+          s"select i.grp, count(distinct i.account) as ca, sum(distinct i.discount) as sd, count(i.account) as cn from $r6Items i group by i.grp order by count(distinct i.account) desc",
+          "grp",
+          "ca",
+          "sd",
+          "cn"
+        ),
         List(List(2L, 2L, 13L, 2L), List(1L, 1L, 12L, 2L))
       )
       assertEquals(values(s"select grp from $r6Items group by grp having count(distinct account) > 1", "grp"), List(List(2L)))
@@ -1073,12 +1175,26 @@ class SelectSqlSuite extends BasePersonSuite {
   test("an aggregate only in HAVING or ORDER BY is computed") {
     val perAge = values("select age, count(*) as c from people group by age order by age", "age", "c")
     assertEquals(values("select age from people group by age having count(*) > 10 order by age", "age"), perAge.filter(_(1) > 10).map(_.take(1)))
-    assertEquals(values("select age from people group by age order by count(*) desc, age", "age"), perAge.sortBy(r => (-r(1), r.head)).map(_.take(1)))
+    assertEquals(
+      values("select age from people group by age order by count(*) desc, age", "age"),
+      perAge
+        .sortBy(
+          r => (-r(1), r.head)
+        )
+        .map(_.take(1))
+    )
   }
 
   test("aggregates in ORDER BY and HAVING are matched case-insensitively") {
     val perAge = values("select age, count(*) as c, sum(age) as s from people group by age order by age", "age", "c", "s")
-    assertEquals(values("select age, sum(age) from people group by age order by SUM(age) desc", "age"), perAge.sortBy(r => -r(2)).map(_.take(1)))
+    assertEquals(
+      values("select age, sum(age) from people group by age order by SUM(age) desc", "age"),
+      perAge
+        .sortBy(
+          r => -r(2)
+        )
+        .map(_.take(1))
+    )
     assertEquals(values("select age, count(*) from people group by age having COUNT(*) > 10 order by age", "age"), perAge.filter(_(1) > 10).map(_.take(1)))
   }
 
@@ -1096,7 +1212,6 @@ class SelectSqlSuite extends BasePersonSuite {
     }
   }
 
-
   private def pipelineOf(sql: String): List[org.mongodb.scala.Document] = MongoSqlQueryHolder(sql).getAggregatePipeline
 
   test("the pipeline has a $facet only for HAVING without GROUP BY") {
@@ -1108,12 +1223,10 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("a plain column that is no group key is rejected in ORDER BY and HAVING of a grouped query") {
-    List(
-      "select age, count(*) as cnt from people group by age order by name",
-      "select age, count(*) as cnt from people group by age having name = 'x'"
-    ).foreach {
-      sql => intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
-    }
+    List("select age, count(*) as cnt from people group by age order by name", "select age, count(*) as cnt from people group by age having name = 'x'")
+      .foreach {
+        sql => intercept[IllegalArgumentException](MongoSqlQueryHolder(sql))
+      }
   }
 
   test("the whole ORDER BY of an aggregate query without GROUP BY and DISTINCT is ignored") {
@@ -1180,7 +1293,10 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("a quoted table in a join is a qualifier and a collection") {
     withOrders {
-      assertEquals(rows("select \"people\".name from \"people\" join t11_orders o on \"people\".id = o.pid where \"people\".id = 1").head.getString("name"), "Bowen Leon")
+      assertEquals(
+        rows("select \"people\".name from \"people\" join t11_orders o on \"people\".id = o.pid where \"people\".id = 1").head.getString("name"),
+        "Bowen Leon"
+      )
       assertEquals(rows("select p.name from people p join \"t11_orders\" o on p.id = o.pid where p.id = 1").head.getString("name"), "Bowen Leon")
     }
   }
@@ -1188,12 +1304,14 @@ class SelectSqlSuite extends BasePersonSuite {
   private def withDoubledQuoteCollection[T](body: => T): T = {
     val dao = TestDatabase.provider.dao("select_doubled_quote")
     dao.drop().result()
-    dao.insertMany(
-      List(
-        org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1L, "name" -> "n1", "a" -> 1L),
-        org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1L, "name" -> "n2", "a" -> 2L)
+    dao
+      .insertMany(
+        List(
+          org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1L, "name" -> "n1", "a" -> 1L),
+          org.mongodb.scala.bson.collection.immutable.Document("x\"y" -> 1L, "name" -> "n2", "a" -> 2L)
+        )
       )
-    ).result()
+      .result()
     try body
     finally dao.drop().result()
   }
@@ -1259,12 +1377,11 @@ class SelectSqlSuite extends BasePersonSuite {
   test("a double-quoted value is compared as text, not converted to a number") {
     val dao = TestDatabase.provider.dao("select_quoted_value")
     dao.drop().result()
-    dao.insertMany(
-      List(
-        org.mongodb.scala.bson.collection.immutable.Document("code" -> "123"),
-        org.mongodb.scala.bson.collection.immutable.Document("code" -> 123L)
+    dao
+      .insertMany(
+        List(org.mongodb.scala.bson.collection.immutable.Document("code" -> "123"), org.mongodb.scala.bson.collection.immutable.Document("code" -> 123L))
       )
-    ).result()
+      .result()
     try {
       val quoted = rows("select * from select_quoted_value where code = \"123\"")
       assertEquals(quoted.size, 1)
@@ -1326,7 +1443,6 @@ class SelectSqlSuite extends BasePersonSuite {
   private def calcText(expression: String, id: Int = 0): String = calc(expression, id).asString().getValue
 
   private def calcLong(expression: String, id: Int = 0): Long = calc(expression, id).asNumber().longValue()
-
 
   // the keys of the first row without the _id that a projection keeps
   private def labels(sql: String): List[String] = rows(sql).head.keys.toList.filterNot(_ == "_id")
@@ -1521,12 +1637,18 @@ class SelectSqlSuite extends BasePersonSuite {
   test("select list: a function with LIMIT and WHERE") {
     val result = rows("select lower(name) as n from people where age > 30 and gender = 'male' order by name limit 5")
     assertEquals(result.size, 5)
-    assert(result.forall(r => r.getString("n") == r.getString("n").toLowerCase))
+    assert(
+      result.forall(
+        r => r.getString("n") == r.getString("n").toLowerCase
+      )
+    )
   }
 
   test("select list: functions of a GROUP BY column and of aggregates") {
     assertEquals(
-      rows("select lower(gender) as g, count(*) as c from people group by gender order by g").map(r => (r.getString("g"), num(r, "c"))),
+      rows("select lower(gender) as g, count(*) as c from people group by gender order by g").map(
+        r => (r.getString("g"), num(r, "c"))
+      ),
       List(("female", 98L), ("male", 102L))
     )
     assertEquals(rows("select round(avg(age), 1) as a from people group by gender order by gender").map(_.getDouble("a").toDouble), List(29.3, 30.3))
@@ -1544,7 +1666,10 @@ class SelectSqlSuite extends BasePersonSuite {
     val range = rows("select max(age) - min(age) as span, max(age) as hi, min(age) as lo from people").head
     assertEquals(num(range, "span"), num(range, "hi") - num(range, "lo"))
     assertEquals(rows("select upper('x') || count(*) as c from people").head.getString("c"), "X200")
-    assertEquals(rows("select round(sum(balance) / count(*), 2) as avgBalance from people").head.getDouble("avgBalance").toDouble, rows("select round(avg(balance), 2) as a from people").head.getDouble("a").toDouble)
+    assertEquals(
+      rows("select round(sum(balance) / count(*), 2) as avgBalance from people").head.getDouble("avgBalance").toDouble,
+      rows("select round(avg(balance), 2) as a from people").head.getDouble("a").toDouble
+    )
   }
 
   test("select list: a column that is not in GROUP BY is rejected in a function") {
@@ -1600,9 +1725,9 @@ class SelectSqlSuite extends BasePersonSuite {
     assertEquals(calcLong("age % 7"), 4L)
     assertEquals(rows("select 'x' as k from people").size, 200)
     List(
-      "select cast(age as varchar) from people"   -> "CAST",
+      "select cast(age as varchar) from people"                -> "CAST",
       "select case when age > 1 then 1 else 2 end from people" -> "CASE",
-      "select row_number() over (order by age) from people" -> "window function"
+      "select row_number() over (order by age) from people"    -> "window function"
     ).foreach {
       case (sql, construct) =>
         val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
@@ -1614,14 +1739,27 @@ class SelectSqlSuite extends BasePersonSuite {
     val byLower = rows("select name from people order by lower(name)").map(_.getString("name"))
     assertEquals(byLower, byLower.sortBy(_.toLowerCase))
     assert(!rows("select name from people order by lower(name)").head.keys.toList.exists(_.startsWith("_mongocamp")))
-    assertEquals(rows("select name, age from people order by -age, name").map(num(_, "age")).head, rows("select max(age) as m from people").map(num(_, "m")).head)
-    assertEquals(rows("select age from people order by age + 1 limit 1").map(num(_, "age")), List(rows("select min(age) as m from people").map(num(_, "m")).head))
+    assertEquals(
+      rows("select name, age from people order by -age, name").map(num(_, "age")).head,
+      rows("select max(age) as m from people").map(num(_, "m")).head
+    )
+    assertEquals(
+      rows("select age from people order by age + 1 limit 1").map(num(_, "age")),
+      List(rows("select min(age) as m from people").map(num(_, "m")).head)
+    )
     // the same expression, selected with other case, is one computed field
     assertEquals(rows("select LOWER(name) as n from people order by lower(name)").map(_.getString("n")), byLower.map(_.toLowerCase).sorted)
     assertEquals(rows("select gender, count(*) as c from people group by gender order by lower(gender)").map(_.getString("gender")), List("female", "male"))
     val star = rows("select * from people order by lower(name) limit 2")
-    assert(star.forall(d => !d.keys.toList.exists(_.startsWith("_mongocamp"))))
-    List("select name from people order by case when age > 1 then 1 else 2 end", "select name, count(*) from people group by name order by cast(name as varchar)").foreach {
+    assert(
+      star.forall(
+        d => !d.keys.toList.exists(_.startsWith("_mongocamp"))
+      )
+    )
+    List(
+      "select name from people order by case when age > 1 then 1 else 2 end",
+      "select name, count(*) from people group by name order by cast(name as varchar)"
+    ).foreach {
       sql => intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
     }
     val e = intercept[IllegalArgumentException](MongoSqlQueryHolder("select gender, count(*) from people group by gender order by lower(name)"))
@@ -1632,16 +1770,30 @@ class SelectSqlSuite extends BasePersonSuite {
     val plain    = rows("select name, age from people order by age desc, name limit 5 offset 2").map(_.getString("name"))
     val computed = rows("select name, age + 1 as next, lower(name) as l from people order by age desc, name limit 5 offset 2")
     assertEquals(computed.map(_.getString("name")), plain)
-    assertEquals(computed.map(num(_, "next")), computed.map(d => num(d, "next")).sorted.reverse)
-    assertEquals(computed.map(d => d.getString("l")), plain.map(_.toLowerCase))
+    assertEquals(
+      computed.map(num(_, "next")),
+      computed
+        .map(
+          d => num(d, "next")
+        )
+        .sorted
+        .reverse
+    )
+    assertEquals(
+      computed.map(
+        d => d.getString("l")
+      ),
+      plain.map(_.toLowerCase)
+    )
   }
 
   test("select list: a function in WHERE is rejected") {
-    List("select name from people where lower(name) = 'x'", "select name from people where length(name) > 3", "select name from people where trim(name) = 'x'").foreach {
-      sql =>
-        val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
-        assert(e.getMessage.contains("functions in WHERE are not supported"), e.getMessage)
-    }
+    List("select name from people where lower(name) = 'x'", "select name from people where length(name) > 3", "select name from people where trim(name) = 'x'")
+      .foreach {
+        sql =>
+          val e = intercept[InvalidStatementException](MongoSqlQueryHolder(sql))
+          assert(e.getMessage.contains("functions in WHERE are not supported"), e.getMessage)
+      }
     assertEquals(rows("select name from people where name = concat('Cheryl', ' ', 'Hoffman')").size, 1)
     assertEquals(rows("select name from people where name like 'Cheryl%' and age in (25, 26)").size, 1)
   }
@@ -1693,10 +1845,10 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("select list: a division by zero raises an exception") {
     // the server error (MongoCommandException, possibly wrapped) names the division by zero
-    val error = intercept[Exception](rows("select age / 0 as r from people"))
+    val error    = intercept[Exception](rows("select age / 0 as r from people"))
     val messages = Iterator.iterate[Throwable](error)(_.getCause).takeWhile(_ != null).map(_.getMessage).mkString(" | ")
     assert(messages.toLowerCase.contains("by zero"), messages)
-    val modulo = intercept[Exception](rows("select age % 0 as r from people"))
+    val modulo         = intercept[Exception](rows("select age % 0 as r from people"))
     val moduloMessages = Iterator.iterate[Throwable](modulo)(_.getCause).takeWhile(_ != null).map(_.getMessage).mkString(" | ")
     assert(moduloMessages.toLowerCase.contains("zero"), moduloMessages)
   }
@@ -1710,10 +1862,17 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("select list: CONCAT renders an array field as JSON text on every server version") {
-    val doc = rows("select tags, concat('t:', tags) as t from people where id = 0").head
+    val doc  = rows("select tags, concat('t:', tags) as t from people where id = 0").head
     val tags = doc("tags").asArray().getValues.asScala.map(_.asString().getValue)
     assert(tags.nonEmpty)
-    assertEquals(doc.getString("t"), "t:[" + tags.map(tag => "\"" + tag.replace("\\", "\\\\").replace("\"", "\\\"") + "\"").mkString(",") + "]")
+    assertEquals(
+      doc.getString("t"),
+      "t:[" + tags
+        .map(
+          tag => "\"" + tag.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        )
+        .mkString(",") + "]"
+    )
   }
 
   test("select list: items that differ only in the case of a literal or a quoted name are separate fields") {
@@ -1841,7 +2000,9 @@ class SelectSqlSuite extends BasePersonSuite {
   private def withCaseCollection[T](name: String, docs: org.mongodb.scala.bson.collection.immutable.Document*)(body: => T): T = {
     val dao = TestDatabase.provider.dao(name)
     dao.drop().result()
-    docs.foreach(doc => dao.insertOne(doc).result())
+    docs.foreach(
+      doc => dao.insertOne(doc).result()
+    )
     try body
     finally dao.drop().result()
   }
@@ -1860,10 +2021,7 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("a column named like a TRIM keyword keeps its case in the select list") {
-    withCaseCollection(
-      "keyword_case",
-      org.mongodb.scala.bson.collection.immutable.Document("Leading" -> 1, "leading" -> 10)
-    ) {
+    withCaseCollection("keyword_case", org.mongodb.scala.bson.collection.immutable.Document("Leading" -> 1, "leading" -> 10)) {
       val row = rows("select Leading + 1 as x, leading + 1 as y from keyword_case").head
       assertEquals(num(row, "x"), 2L)
       assertEquals(num(row, "y"), 11L)
@@ -1871,12 +2029,15 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("a quoted value with a dot in WHERE is the whole text") {
-    withCaseCollection("dot_value", org.mongodb.scala.bson.collection.immutable.Document("a" -> "x.y"), org.mongodb.scala.bson.collection.immutable.Document("a" -> "y")) {
+    withCaseCollection(
+      "dot_value",
+      org.mongodb.scala.bson.collection.immutable.Document("a" -> "x.y"),
+      org.mongodb.scala.bson.collection.immutable.Document("a" -> "y")
+    ) {
       assertEquals(rows("select a from dot_value where a = \"x.y\"").map(_.getString("a")), List("x.y"))
       assertEquals(rows("select a from dot_value where a in (\"x.y\")").map(_.getString("a")), List("x.y"))
     }
   }
-
 
   test("a parenthesised column on the left side of WHERE is the column") {
     assertEquals(rows("select id from people where (id) = 1").size, 1)
@@ -1926,7 +2087,11 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("a bare dotted value keeps the last part, a quoted one is the whole text") {
-    withCaseCollection("dot_bare", org.mongodb.scala.bson.collection.immutable.Document("a" -> "c"), org.mongodb.scala.bson.collection.immutable.Document("a" -> "b.c")) {
+    withCaseCollection(
+      "dot_bare",
+      org.mongodb.scala.bson.collection.immutable.Document("a" -> "c"),
+      org.mongodb.scala.bson.collection.immutable.Document("a" -> "b.c")
+    ) {
       assertEquals(rows("select a from dot_bare where a = b.c").map(_.getString("a")), List("c"))
       assertEquals(rows("select a from dot_bare where a = \"b.c\"").map(_.getString("a")), List("b.c"))
     }
@@ -1947,9 +2112,7 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("a JOIN ON with a non-equality comparison is rejected as not a single equality") {
-    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](
-      MongoSqlQueryHolder("SELECT * FROM a JOIN b ON a.x > b.y")
-    )
+    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder("SELECT * FROM a JOIN b ON a.x > b.y"))
     assert(e.getMessage.contains("single equality"), e.getMessage)
   }
 
@@ -1991,12 +2154,7 @@ class SelectSqlSuite extends BasePersonSuite {
 
   private def reviewSeed(): Unit = {
     MongoSqlQueryHolder(s"DELETE FROM $reviewCollection").run(TestDatabase.provider).resultList()
-    List(
-      "('r1', 1, 1, 1, 'abc')",
-      "('r2', 1, 2, 3, 'bcd')",
-      "('r3', 2, 2, 7, 'ace')",
-      "('r4', 2, 3, 10, 'zzz')"
-    ).foreach(
+    List("('r1', 1, 1, 1, 'abc')", "('r2', 1, 2, 3, 'bcd')", "('r3', 2, 2, 7, 'ace')", "('r4', 2, 3, 10, 'zzz')").foreach(
       v => MongoSqlQueryHolder(s"INSERT INTO $reviewCollection (id, a, b, x, name) VALUES $v").run(TestDatabase.provider).resultList()
     )
   }
@@ -2057,16 +2215,24 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("M3: a chain of 300 OR terms returns the right rows") {
     chainSeed()
-    val where = (1 to 300).map(i => s"n = $i").mkString(" OR ")
-    val rows  = MongoSqlQueryHolder(s"SELECT n FROM $chainCollection WHERE $where").run(TestDatabase.provider).resultList()
+    val where = (1 to 300)
+      .map(
+        i => s"n = $i"
+      )
+      .mkString(" OR ")
+    val rows = MongoSqlQueryHolder(s"SELECT n FROM $chainCollection WHERE $where").run(TestDatabase.provider).resultList()
     assertEquals(rows.size, 300)
     assertEquals(rows.map(_.get("n").get.asNumber().intValue()).sorted, (1 to 300).toList)
   }
 
   test("M3: a chain of 300 AND terms returns the right rows") {
     chainSeed()
-    val where = (1 to 300).map(i => s"n >= 0").mkString(" AND ") + " AND n = 5"
-    val rows  = MongoSqlQueryHolder(s"SELECT n FROM $chainCollection WHERE $where").run(TestDatabase.provider).resultList()
+    val where = (1 to 300)
+      .map(
+        i => s"n >= 0"
+      )
+      .mkString(" AND ") + " AND n = 5"
+    val rows = MongoSqlQueryHolder(s"SELECT n FROM $chainCollection WHERE $where").run(TestDatabase.provider).resultList()
     assertEquals(rows.size, 1)
   }
 
@@ -2091,7 +2257,11 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("M3: 20000 OR terms never end in a StackOverflowError") {
-    val deepOr = (1 to 20000).map(i => s"n = $i").mkString(" OR ")
+    val deepOr = (1 to 20000)
+      .map(
+        i => s"n = $i"
+      )
+      .mkString(" OR ")
     val outcome =
       try {
         MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE $deepOr")
@@ -2126,8 +2296,8 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   test("parentheses behind a CR line comment or a // comment with a quote still count") {
-    val nested = "(" * 5000 + "a=1" + ")" * 5000
-    val started = System.nanoTime()
+    val nested    = "(" * 5000 + "a=1" + ")" * 5000
+    val started   = System.nanoTime()
     val crComment = intercept[java.sql.SQLException](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE a=1 --\r AND $nested"))
     assert(crComment.getMessage.contains("nested too deep"), crComment.getMessage)
     val slashComment = intercept[java.sql.SQLException](MongoSqlQueryHolder(s"SELECT * FROM $chainCollection WHERE a=1 // it's \n AND $nested"))
@@ -2216,7 +2386,6 @@ class SelectSqlSuite extends BasePersonSuite {
     }
   }
 
-
   test("a long run of opening brackets fails fast whatever follows it") {
     List("]", "\n]", " ]", "\r\n]").foreach {
       tail =>
@@ -2251,12 +2420,14 @@ class SelectSqlSuite extends BasePersonSuite {
     finally dao.drop().result()
   }
 
-  private def usingRows(sql: String) = rows(sql).map(d => (d.getString("name"), d.getInteger("total").toInt))
+  private def usingRows(sql: String) = rows(sql).map(
+    d => (d.getString("name"), d.getInteger("total").toInt)
+  )
 
   test("JOIN USING one column returns the rows of the equivalent ON join") {
     withUsingOrders {
       val viaUsing = usingRows("select p.name as name, o.total as total from people p join t27_orders o using (id) where p.id = 1 order by o.total")
-      val on    = usingRows("select p.name as name, o.total as total from people p join t27_orders o on p.id = o.id where p.id = 1 order by o.total")
+      val on       = usingRows("select p.name as name, o.total as total from people p join t27_orders o on p.id = o.id where p.id = 1 order by o.total")
       assertEquals(on, List(("Bowen Leon", 10), ("Bowen Leon", 20)))
       assertEquals(viaUsing, on)
     }
@@ -2323,7 +2494,8 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("chained JOIN USING on the same column is allowed") {
     withUsingExtra {
-      val r = rows("select o.total as total, e.tag as tag from people p join t27_orders o using (id) join t27_extra e using (id) where p.id = 1 order by o.total")
+      val r =
+        rows("select o.total as total, e.tag as tag from people p join t27_orders o using (id) join t27_extra e using (id) where p.id = 1 order by o.total")
       assertEquals(r.map(_.getInteger("total").toInt), List(10, 20))
       assertEquals(r.map(_.getString("tag")), List("x", "x"))
     }
@@ -2376,7 +2548,9 @@ class SelectSqlSuite extends BasePersonSuite {
   }
 
   private def keyRows(sql: String): List[(String, Option[String])] =
-    rows(sql).map(d => (d.get("name").get.asString.getValue, d.get("v").filterNot(_.isNull).map(_.asString.getValue)))
+    rows(sql).map(
+      d => (d.get("name").get.asString.getValue, d.get("v").filterNot(_.isNull).map(_.asString.getValue))
+    )
 
   private val keyOn = "select l.name as name, r.v as v from t27b_left l %s join t27b_right r %s %s order by name"
 
@@ -2403,7 +2577,10 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("a WHERE on the joined column of a LEFT JOIN filters after the join: = drops unmatched rows, IS NULL keeps only them") {
     withKeyTables {
-      assertEquals(keyRows("select l.name as name, r.v as v from t27b_left l left join t27b_right r on l.k = r.k where r.v = 'r1' order by name"), List(("a", Some("r1"))))
+      assertEquals(
+        keyRows("select l.name as name, r.v as v from t27b_left l left join t27b_right r on l.k = r.k where r.v = 'r1' order by name"),
+        List(("a", Some("r1")))
+      )
       assertEquals(
         keyRows("select l.name as name, r.v as v from t27b_left l left join t27b_right r on l.k = r.k where r.v is null order by name"),
         List(("b", None), ("m", None), ("n", None))
@@ -2429,11 +2606,11 @@ class SelectSqlSuite extends BasePersonSuite {
   test("join kinds outside the allow-list are rejected with their name") {
     withKeyTables {
       List(
-        "select * from t27b_left l right join t27b_right r using (k)"       -> "RIGHT JOIN is not supported",
+        "select * from t27b_left l right join t27b_right r using (k)"         -> "RIGHT JOIN is not supported",
         "select * from t27b_left l full outer join t27b_right r on l.k = r.k" -> "FULL JOIN is not supported",
         "select * from t27b_left l left semi join t27b_right r on l.k = r.k"  -> "LEFT SEMI JOIN is not supported",
-        "select * from t27b_left l cross apply t27b_right r"                 -> "CROSS APPLY is not supported",
-        "select * from t27b_left l outer apply t27b_right r"                 -> "OUTER APPLY is not supported"
+        "select * from t27b_left l cross apply t27b_right r"                  -> "CROSS APPLY is not supported",
+        "select * from t27b_left l outer apply t27b_right r"                  -> "OUTER APPLY is not supported"
       ).foreach {
         case (sql, message) => assert(notSupported(sql).getMessage.contains(message), sql)
       }
@@ -2446,7 +2623,9 @@ class SelectSqlSuite extends BasePersonSuite {
     val fetch = notSupported("select * from t27b_left l join fetch t27b_right r on l.k = r.k")
     assert(fetch.getMessage.contains("FETCH"), fetch.getMessage)
     assert(fetch.getMessage.contains("is not supported"), fetch.getMessage)
-    List("INNER", "CROSS", "LEFT").foreach(kind => assert(!fetch.getMessage.contains(kind), fetch.getMessage))
+    List("INNER", "CROSS", "LEFT").foreach(
+      kind => assert(!fetch.getMessage.contains(kind), fetch.getMessage)
+    )
     val within = notSupported("select * from t27b_left l join t27b_right r within (1 hour) on l.k = r.k")
     assert(within.getMessage.contains("JOIN ... WITHIN is not supported"), within.getMessage)
   }
@@ -2482,7 +2661,11 @@ class SelectSqlSuite extends BasePersonSuite {
 
   test("an unqualified USING column of an unmatched LEFT JOIN row reads the base value") {
     withKeyTables {
-      val byName = rows("select name, k from t27b_left l left join t27b_right r using (k) order by name").map(d => d.get("name").get.asString.getValue -> d.get("k")).toMap
+      val byName = rows("select name, k from t27b_left l left join t27b_right r using (k) order by name")
+        .map(
+          d => d.get("name").get.asString.getValue -> d.get("k")
+        )
+        .toMap
       assertEquals(byName("b").map(_.asNumber().intValue()), Some(2))
     }
   }
@@ -2521,12 +2704,12 @@ class SelectSqlSuite extends BasePersonSuite {
   test("more join kinds are rejected with a message that names them") {
     withKeyTables {
       List(
-        "select * from t27b_left l outer join t27b_right r on l.k = r.k"          -> "OUTER JOIN is not supported",
-        "select * from t27b_left l, outer t27b_right r"                           -> "OUTER JOIN is not supported",
-        "select * from t27b_left l asof join t27b_right r on l.k = r.k"           -> "ASOF JOIN is not supported",
-        "select * from t27b_left l any join t27b_right r on l.k = r.k"            -> "ANY JOIN is not supported",
-        "select * from t27b_left l array join t27b_right r on l.k = r.k"          -> "ARRAY JOIN is not supported",
-        "select * from t27b_left l left straight_join t27b_right r on l.k = r.k"  -> "LEFT STRAIGHT_JOIN is not supported"
+        "select * from t27b_left l outer join t27b_right r on l.k = r.k"         -> "OUTER JOIN is not supported",
+        "select * from t27b_left l, outer t27b_right r"                          -> "OUTER JOIN is not supported",
+        "select * from t27b_left l asof join t27b_right r on l.k = r.k"          -> "ASOF JOIN is not supported",
+        "select * from t27b_left l any join t27b_right r on l.k = r.k"           -> "ANY JOIN is not supported",
+        "select * from t27b_left l array join t27b_right r on l.k = r.k"         -> "ARRAY JOIN is not supported",
+        "select * from t27b_left l left straight_join t27b_right r on l.k = r.k" -> "LEFT STRAIGHT_JOIN is not supported"
       ).foreach {
         case (sql, message) => assert(notSupported(sql).getMessage.contains(message), sql)
       }
@@ -2540,7 +2723,9 @@ class SelectSqlSuite extends BasePersonSuite {
         "select * from t27b_left l join t27b_right r where l.k = r.k",
         "select * from t27b_left l inner join t27b_right r where l.k = r.k",
         "select * from t27b_left l cross join t27b_right r"
-      ).foreach(sql => MongoSqlQueryHolder(sql))
+      ).foreach(
+        sql => MongoSqlQueryHolder(sql)
+      )
     }
   }
 
@@ -2551,6 +2736,49 @@ class SelectSqlSuite extends BasePersonSuite {
       left.insertOne(Document("name" -> "e", "k" -> List.empty[Int])).result()
       assertEquals(keyRows(keyOn.format("", "on l.k = r.k", "")), List(("a", Some("r1"))))
       assertEquals(keyRows(keyOn.format("left", "on l.k = r.k", "")), List(("a", Some("r1")), ("b", None), ("e", None), ("m", None), ("n", None)))
+    }
+  }
+
+  private def idsOf(sql: String): List[Int] = rows(sql).map(_.getLong("id").toInt)
+
+  test("H2 MySQL LIMIT offset, count skips the offset") {
+    val expected = idsOf("select id from people order by id limit 3 offset 2")
+    assertEquals(expected.size, 3)
+    assertEquals(idsOf("select id from people order by id limit 2, 3"), expected)
+    assertEquals(idsOf("select id from people order by id limit 2,3"), expected)
+  }
+
+  test("H2 FETCH FIRST n ROWS ONLY, OFFSET with FETCH NEXT and TOP n limit the rows") {
+    val firstThree = idsOf("select id from people order by id limit 3")
+    assertEquals(idsOf("select id from people order by id fetch first 3 rows only"), firstThree)
+    assertEquals(idsOf("select top 3 id from people order by id"), firstThree)
+    assertEquals(idsOf("select id from people order by id offset 2 rows fetch next 3 rows only"), idsOf("select id from people order by id limit 3 offset 2"))
+  }
+
+  test("FETCH FIRST ROW ONLY and FETCH NEXT ROW ONLY without a count return one row") {
+    val first = idsOf("select id from people order by id limit 1")
+    assertEquals(idsOf("select id from people order by id fetch first row only"), first)
+    assertEquals(idsOf("select id from people order by id fetch next row only"), first)
+    assertEquals(idsOf("select id from people order by id offset 2 rows fetch next row only"), idsOf("select id from people order by id limit 1 offset 2"))
+  }
+
+  test("H2 clauses that were ignored are rejected with their name") {
+    List(
+      "with a as (select id from people) select id from a"      -> "WITH",
+      "select id from (select id from people) s"                -> "subquery in FROM",
+      "select first 2 id from people"                           -> "FIRST",
+      "select id from people qualify id > 1"                    -> "QUALIFY",
+      "select id from people for update"                        -> "FOR UPDATE",
+      "select id into copy_of_people from people"               -> "INTO",
+      "select id from people order by id nulls first"           -> "NULLS FIRST",
+      "select distinct on (name) name from people"              -> "DISTINCT ON",
+      "select name from people group by rollup (name)"          -> "ROLLUP",
+      "select name from people group by grouping sets ((name))" -> "GROUPING SETS",
+      "select top 5 percent id from people"                     -> "PERCENT",
+      "select top 5 with ties id from people order by id"       -> "WITH TIES",
+      "select top 5 id from people limit 2"                     -> "combination"
+    ).foreach {
+      case (sql, fragment) => assert(notSupported(sql).getMessage.contains(fragment), sql)
     }
   }
 }

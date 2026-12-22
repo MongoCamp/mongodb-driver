@@ -26,7 +26,7 @@ crossScalaVersions := Seq("3.9.0", "2.13.18")
 
 scalaVersion := crossScalaVersions.value.last
 
-scalacOptions ++= Seq("-deprecation")
+scalacOptions ++= Seq("-deprecation", "-Wunused:imports")
 scalacOptions ++= (CrossVersion.partialVersion(scalaVersion.value) match {
   case Some((2, _)) => Seq("-Xsource:3")
   case _            => Seq.empty

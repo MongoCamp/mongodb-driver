@@ -10,10 +10,10 @@ import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.SQLTimeoutException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
@@ -59,12 +59,22 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     super.beforeAll()
     val dao = TestDatabase.provider.dao(rows)
     dao.drop().result()
-    dao.insertMany((1 to rowCount).map(i => Document("i" -> i, "g" -> (i % 7)))).result()
+    dao
+      .insertMany(
+        (1 to rowCount).map(
+          i => Document("i" -> i, "g" -> (i % 7))
+        )
+      )
+      .result()
     val heteroDao = TestDatabase.provider.dao(hetero)
     heteroDao.drop().result()
     // the first batch (10 documents) has the fields a and b, the later documents also have c
-    val first = (1 to fetchBatch).map(i => Document("seq" -> i, "a" -> i, "b" -> s"b$i"))
-    val later = (1 to 30).map(i => Document("seq" -> (fetchBatch + i), "a" -> i, "b" -> s"b$i", "c" -> i))
+    val first = (1 to fetchBatch).map(
+      i => Document("seq" -> i, "a" -> i, "b" -> s"b$i")
+    )
+    val later = (1 to 30).map(
+      i => Document("seq" -> (fetchBatch + i), "a" -> i, "b" -> s"b$i", "c" -> i)
+    )
     heteroDao.insertMany(first ++ later).result()
   }
 
@@ -97,7 +107,9 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     stmt
   }
 
-  private def stubbedStatement(fetchSize: Int, stub: Observable[Document]): MongoPreparedStatement = stubbedStatementWith(fetchSize)(() => stub)
+  private def stubbedStatement(fetchSize: Int, stub: Observable[Document]): MongoPreparedStatement = stubbedStatementWith(fetchSize)(
+    () => stub
+  )
 
   // waits (without a time limit of its own) until the thread blocks in a wait
   private def awaitBlocked(thread: Thread): Unit =
@@ -112,11 +124,17 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
   private def readAll(rs: ResultSet): Vector[List[String]] = {
     val columns = labels(rs)
     val result  = ArrayBuffer[List[String]]()
-    while (rs.next()) result += columns.map(c => String.valueOf(rs.getObject(c)))
+    while (rs.next())
+      result += columns.map(
+        c => String.valueOf(rs.getObject(c))
+      )
     result.toVector
   }
 
-  private def batchOf(n: Int): Observer[Document] => Unit = observer => (1 to n).foreach(i => observer.onNext(Document("i" -> i)))
+  private def batchOf(n: Int): Observer[Document] => Unit = observer =>
+    (1 to n).foreach(
+      i => observer.onNext(Document("i" -> i))
+    )
 
   // RED: the fetch size is ignored, the whole collection is loaded by the first next()
   test("setFetchSize(10) reads lazily: at most two batches after the first next(), all rows in the end") {
@@ -145,11 +163,13 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
   // characterization: the streaming result must give the same positions as the materialised one
   test("characterization: isBeforeFirst, isFirst, isLast, isAfterLast and getRow are equal for streaming and materialised results (0, 1, 5 rows)") {
     def table(fetchSize: Int, n: Int): List[(Boolean, Boolean, Boolean, Boolean, Boolean, Int)] = {
-      val rs    = statement(fetchSize).executeQuery(s"select i from $rows where i <= $n order by i")
-      val steps = ArrayBuffer[(Boolean, Boolean, Boolean, Boolean, Boolean, Int)]()
+      val rs                          = statement(fetchSize).executeQuery(s"select i from $rows where i <= $n order by i")
+      val steps                       = ArrayBuffer[(Boolean, Boolean, Boolean, Boolean, Boolean, Int)]()
       def record(next: Boolean): Unit = steps += ((next, rs.isBeforeFirst, rs.isFirst, rs.isLast, rs.isAfterLast, rs.getRow))
       record(next = false)
-      (0 to n).foreach(_ => record(rs.next()))
+      (0 to n).foreach(
+        _ => record(rs.next())
+      )
       rs.close()
       steps.toList
     }
@@ -208,10 +228,12 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
 
   // RED: today the error is thrown by executeQuery (the result is read completely there)
   test("an error after the first batch is thrown by next() as SQLException") {
-    val stub = new StubObservable(observer => {
-      batchOf(fetchBatch)(observer)
-      observer.onError(new RuntimeException("boom after"))
-    })
+    val stub = new StubObservable(
+      observer => {
+        batchOf(fetchBatch)(observer)
+        observer.onError(new RuntimeException("boom after"))
+      }
+    )
     val rs   = stubbedStatement(fetchBatch, stub).executeQuery(s"select i from $rows")
     var read = 0
     val e    = intercept[SQLException] {
@@ -223,7 +245,12 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
 
   // characterization: the first element never arrives, the query timeout ends the wait (the wait is the timeout, no time assertion)
   test("characterization: a stub that never emits throws SQLTimeoutException from executeQuery") {
-    val stmt = stubbedStatement(fetchBatch, new StubObservable(_ => ()))
+    val stmt = stubbedStatement(
+      fetchBatch,
+      new StubObservable(
+        _ => ()
+      )
+    )
     stmt.setQueryTimeout(1)
     intercept[SQLTimeoutException](stmt.executeQuery(s"select i from $rows"))
   }
@@ -315,10 +342,15 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
 
   // characterization: the seam of the query only decides which observable is read, the materialised path keeps working with it
   test("characterization: the runQuery seam feeds the materialised path with a stub observable") {
-    val stmt = stubbedStatement(0, new StubObservable(observer => {
-      batchOf(3)(observer)
-      observer.onComplete()
-    }))
+    val stmt = stubbedStatement(
+      0,
+      new StubObservable(
+        observer => {
+          batchOf(3)(observer)
+          observer.onComplete()
+        }
+      )
+    )
     val rs = stmt.executeQuery(s"select i from $rows")
     assertEquals(readAll(rs), Vector(List("1"), List("2"), List("3")))
   }
@@ -330,17 +362,19 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     val ready       = new CountDownLatch(1)
     val outcome     = new AtomicReference[Option[Throwable]](None)
     val interrupted = new AtomicBoolean(false)
-    val reader = new Thread(() => {
-      try {
-        var count = 0
-        while (rs.next()) {
-          count += 1
-          if (count == fetchBatch) ready.countDown()
+    val reader      = new Thread(
+      () => {
+        try {
+          var count = 0
+          while (rs.next()) {
+            count += 1
+            if (count == fetchBatch) ready.countDown()
+          }
         }
+        catch { case e: Throwable => outcome.set(Some(e)) }
+        interrupted.set(Thread.interrupted())
       }
-      catch { case e: Throwable => outcome.set(Some(e)) }
-      interrupted.set(Thread.interrupted())
-    })
+    )
     reader.setDaemon(true)
     reader.start()
     ready.await()
@@ -387,7 +421,9 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
 
   // characterization (finding 2): the constructor closes the source when the wait for the first batch times out
   test("a timeout before the first row cancels the subscription") {
-    val stub = new StubObservable(_ => ())
+    val stub = new StubObservable(
+      _ => ()
+    )
     val stmt = stubbedStatement(fetchBatch, stub)
     stmt.setQueryTimeout(1)
     intercept[SQLTimeoutException](stmt.executeQuery(s"select i from $rows"))
@@ -407,10 +443,11 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     assert(viaStatement.subscription.isUnsubscribed, "stmt.close")
 
     val created = ArrayBuffer[StubObservable]()
-    val again   = stubbedStatementWith(fetchBatch) { () =>
-      val stub = stalledBatch()
-      created += stub
-      stub
+    val again   = stubbedStatementWith(fetchBatch) {
+      () =>
+        val stub = stalledBatch()
+        created += stub
+        stub
     }
     again.executeQuery(s"select i from $rows")
     again.executeQuery(s"select i from $rows")
@@ -427,7 +464,9 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
   test("characterization: connection.close() unsubscribes the open streams") {
     val conn = ownConnection()
     val stub = stalledBatch()
-    stubbedStatementWith(fetchBatch, conn)(() => stub).executeQuery(s"select i from $rows")
+    stubbedStatementWith(fetchBatch, conn)(
+      () => stub
+    ).executeQuery(s"select i from $rows")
     conn.close()
     assert(stub.subscription.isUnsubscribed)
   }
@@ -477,19 +516,23 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
 
   // characterization (finding 9): a publisher that delivers more than requested does not hang the reader
   test("characterization: a stub that delivers more than requested gives all rows") {
-    val total     = 45
-    var remaining = total
+    val total                   = 45
+    var remaining               = total
     var stubRef: StubObservable = null
-    val subscription = new StubSubscription(n => {
-      val count = math.min(n + 5, remaining.toLong).toInt
-      (1 to count).foreach(_ => stubRef.observer.onNext(Document("i" -> 1)))
-      remaining -= count
-      if (remaining == 0) stubRef.observer.onComplete()
-    })
+    val subscription            = new StubSubscription(
+      n => {
+        val count = math.min(n + 5, remaining.toLong).toInt
+        (1 to count).foreach(
+          _ => stubRef.observer.onNext(Document("i" -> 1))
+        )
+        remaining -= count
+        if (remaining == 0) stubRef.observer.onComplete()
+      }
+    )
     val stub = new StubObservable(_ => (), subscription = subscription)
     stubRef = stub
-    val rs   = stubbedStatement(fetchBatch, stub).executeQuery(s"select i from $rows")
-    var n    = 0
+    val rs = stubbedStatement(fetchBatch, stub).executeQuery(s"select i from $rows")
+    var n  = 0
     while (rs.next()) n += 1
     assertEquals(n, total)
   }
@@ -505,7 +548,13 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     val name = "stream_late_field"
     val dao  = TestDatabase.provider.dao(name)
     dao.drop().result()
-    dao.insertMany((1 to 10).map(i => if (i > 8) Document("seq" -> i, "late_field" -> s"l$i") else Document("seq" -> i))).result()
+    dao
+      .insertMany(
+        (1 to 10).map(
+          i => if (i > 8) Document("seq" -> i, "late_field" -> s"l$i") else Document("seq" -> i)
+        )
+      )
+      .result()
     try {
       val rs     = statement(2).executeQuery(s"select * from $name order by seq")
       val values = ArrayBuffer[String]()
@@ -519,7 +568,13 @@ class JdbcStreamingSuite extends BaseJdbcSuite {
     val name = "stream_typo_field"
     val dao  = TestDatabase.provider.dao(name)
     dao.drop().result()
-    dao.insertMany((1 to 3).map(i => Document("seq" -> i, "label" -> s"l$i"))).result()
+    dao
+      .insertMany(
+        (1 to 3).map(
+          i => Document("seq" -> i, "label" -> s"l$i")
+        )
+      )
+      .result()
     try {
       val rs = statement(0).executeQuery(s"select * from $name order by seq")
       assert(rs.next())

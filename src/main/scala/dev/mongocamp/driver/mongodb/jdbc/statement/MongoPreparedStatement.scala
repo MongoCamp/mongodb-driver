@@ -2,10 +2,11 @@ package dev.mongocamp.driver.mongodb.jdbc.statement
 
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
+import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource
+import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.ObservableRowSource
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.RowSource
-import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcConnection
 import dev.mongocamp.driver.mongodb.jdbc.SqlDateTimeConverter
@@ -14,7 +15,6 @@ import dev.mongocamp.driver.mongodb.json.JsonConverter
 import dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
 import dev.mongocamp.driver.mongodb.sql.RunOptions
 import dev.mongocamp.driver.mongodb.Converter
-import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.GenericObservable
 import java.io.InputStream
 import java.io.Reader
@@ -34,6 +34,7 @@ import java.sql.ResultSetMetaData
 import java.sql.RowId
 import java.sql.SQLException
 import java.sql.SQLFeatureNotSupportedException
+import java.sql.SQLTimeoutException
 import java.sql.SQLWarning
 import java.sql.SQLXML
 import java.sql.Time
@@ -44,14 +45,13 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import java.util
+import java.util.concurrent.TimeUnit
 import java.util.Calendar
 import java.util.UUID
 import org.joda.time.DateTime
 import org.joda.time.ReadableInstant
-import org.mongodb.scala.Observable
 import org.mongodb.scala.bson.collection.immutable.Document
-import java.sql.SQLTimeoutException
-import java.util.concurrent.TimeUnit
+import org.mongodb.scala.Observable
 import scala.collection.mutable
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
@@ -80,13 +80,13 @@ object MongoPreparedStatement {
 
   /** Maps every driver or client error to a SQLException (a timeout to a SQLTimeoutException), a SQLException stays as it is. */
   private[jdbc] def toSqlException(e: Throwable): SQLException = e match {
-    case s: SQLException => s
+    case s: SQLException         => s
     case i: InterruptedException =>
       Thread.currentThread().interrupt()
       new SQLException(i.getMessage, i)
     case u: SqlCommandNotSupportedException => new SQLFeatureNotSupportedException(u.getMessage, u)
-    case t if isTimeout(t) => new SQLTimeoutException(t.getMessage, t)
-    case t                 => new SQLException(t.getMessage, t)
+    case t if isTimeout(t)                  => new SQLTimeoutException(t.getMessage, t)
+    case t                                  => new SQLException(t.getMessage, t)
   }
 }
 
@@ -98,16 +98,16 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   // 10 seconds client wait without a server limit, as in 3.3.7; an explicit setQueryTimeout also limits the server
-  private var _queryTimeout: Int        = 10
-  private var _queryTimeoutSet: Boolean = false
-  private var _sql: String              = null
-  private var _lastResultSet: ResultSet = null
-  private var _lastUpdateCount: Int     = -1
-  private var _lastIsQuery: Boolean     = false
-  private var _maxRows: Int             = 0
-  private var _fetchSize: Int           = 0
+  private var _queryTimeout: Int                              = 10
+  private var _queryTimeoutSet: Boolean                       = false
+  private var _sql: String                                    = null
+  private var _lastResultSet: ResultSet                       = null
+  private var _lastUpdateCount: Int                           = -1
+  private var _lastIsQuery: Boolean                           = false
+  private var _maxRows: Int                                   = 0
+  private var _fetchSize: Int                                 = 0
   @volatile private var _streamingResultSet: MongoDbResultSet = null
-  private lazy val parameters           = mutable.Map[Int, String]()
+  private lazy val parameters                                 = mutable.Map[Int, String]()
   // documents and arrays are not rendered into the SQL text: the SQL keeps a named placeholder and the BSON value is handed to the query holder
   private lazy val structuredParameters = mutable.Map[Int, org.bson.BsonValue]()
 
@@ -147,6 +147,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   // the parse happens inside the by-name argument: a parse error is mapped like every other error, after a streaming result set was closed
   private def executeQueryOf(parsed: => MongoSqlQueryHolder): ResultSet = {
+    var wrote = false
     try {
       // a streaming result set of this statement is cancelled by the next query, also by one that does not parse
       closeStreamingResultSet()
@@ -159,14 +160,19 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       _lastIsQuery = false
       _warning = null
       val queryHolder = parsed
-      val downgraded = explicitUpdatable && queryHolder.isSelect && !queryHolder.updatableSource
+      val downgraded  = explicitUpdatable && queryHolder.isSelect && !queryHolder.updatableSource
       // reads (SELECT, SHOW TABLES/DATABASES, EXECUTE/CALL) run on a read-only connection, everything else is rejected
-      if (!queryHolder.returnsRows) connection.checkWritable()
+      if (!queryHolder.returnsRows) {
+        connection.checkWritable()
+        // an insert, update or DDL changes the columns that getColumns reports
+        connection.invalidateColumnCache()
+        wrote = true
+      }
       _lastIsQuery = queryHolder.returnsRows
       // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
       val streaming = _fetchSize > 0 && queryHolder.isSelect
       // the _id of an unselected column is removed inside the pipeline
-      val options = RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), batchSize = if (streaming) Some(_fetchSize) else None)
+      val options    = RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), batchSize = if (streaming) Some(_fetchSize) else None)
       val observable = runQuery(queryHolder, _maxRows, serverTimeout, options)
       // an aggregate without GROUP BY over no rows is one row (count 0, every other aggregate NULL); with GROUP BY or DISTINCT there is no row
       def emptyAggregateRow(): Vector[Document] = {
@@ -176,7 +182,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         )
         Vector(Converter.toDocument(emptyDocument.toMap))
       }
-      val emptyAggregate = queryHolder.hasAggregateInSelect && !queryHolder.hasGroupingColumns
+      val emptyAggregate    = queryHolder.hasAggregateInSelect && !queryHolder.hasGroupingColumns
       val source: RowSource =
         if (streaming) {
           val stream = new ObservableRowSource(observable, _fetchSize, clientWait)
@@ -202,7 +208,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         val collectionName = Option(queryHolder.getCollection).map(
           c => connection.getDatabaseProvider.dao(c)
         )
-        val resultSet = new MongoDbResultSet(collectionName.orNull, source, getQueryTimeout, queryHolder.getSelectColumns, queryHolder.updatableSource && !explicitReadOnly)
+        val resultSet =
+          new MongoDbResultSet(collectionName.orNull, source, getQueryTimeout, queryHolder.getSelectColumns, queryHolder.updatableSource && !explicitReadOnly)
         if (source.isInstanceOf[ObservableRowSource]) {
           resultSet.streamFetchSize = _fetchSize
           connection.registerStream(resultSet)
@@ -218,11 +225,13 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         val refreshClientWait    = clientWait
         resultSet.refetchRow = id => refetchRow(queryHolder, id, refreshServerTimeout, refreshClientWait)
         resultSet.checkWritable = () => connection.checkWritable()
+        resultSet.afterWrite = () => connection.invalidateColumnCache()
         resultSet.serverTimeout = _queryTimeoutSet
         _lastResultSet = resultSet
         // a warning only for a query that succeeded
         if (downgraded) {
-          _warning = new SQLWarning("CONCUR_UPDATABLE was requested, but the result set is read-only: only a plain SELECT of one collection is updatable", "01000")
+          _warning =
+            new SQLWarning("CONCUR_UPDATABLE was requested, but the result set is read-only: only a plain SELECT of one collection is updatable", "01000")
         }
         resultSet
       }
@@ -235,6 +244,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     catch {
       case e: Exception => throw MongoPreparedStatement.toSqlException(e)
     }
+    // invalidate again after the write completed: an analysis that ran meanwhile has seen the old data
+    finally if (wrote) connection.invalidateColumnCache()
   }
 
   private def closeStreamingResultSet(): Unit = {
@@ -264,9 +275,16 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   // test seam: the (server timeout, client wait) the last refreshRow of a result set of this statement received
   @volatile private[jdbc] var lastRefreshTimeouts: Option[(Duration, Duration)] = None
 
-  private def refetchRow(queryHolder: MongoSqlQueryHolder, id: org.bson.BsonValue, refreshServerTimeout: Duration, refreshClientWait: Duration): Option[Document] = {
+  private def refetchRow(
+    queryHolder: MongoSqlQueryHolder,
+    id: org.bson.BsonValue,
+    refreshServerTimeout: Duration,
+    refreshClientWait: Duration
+  ): Option[Document] = {
     lastRefreshTimeouts = Some((refreshServerTimeout, refreshClientWait))
-    runQuery(queryHolder, 0, refreshServerTimeout, RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), rowId = Some(id))).results(refreshClientWait).headOption
+    runQuery(queryHolder, 0, refreshServerTimeout, RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), rowId = Some(id)))
+      .results(refreshClientWait)
+      .headOption
   }
 
   // an explicit query timeout in seconds is the server operation timeout (maxTimeMS); 0 or no setQueryTimeout call is no server limit
@@ -295,14 +313,14 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def executeQuery(): ResultSet = {
     checkClosed()
-    val sql = replaceParameters(_sql)
+    val sql    = replaceParameters(_sql)
     val values = structuredValues()
     executeQueryOf(parseWithParameters(sql, values))
   }
 
   override def executeUpdate(): Int = {
     checkClosed()
-    val sql = replaceParameters(_sql)
+    val sql    = replaceParameters(_sql)
     val values = structuredValues()
     updateCountOf(executeQueryOf(parseWithParameters(sql, values)))
   }
@@ -434,7 +452,12 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (sql == null) {
       throw new SQLException("sql must not be null")
     }
-    SqlParameterRenderer.bind(sql, parameters.toMap ++ structuredParameters.keys.map(i => i -> SqlParameterRenderer.placeholder(i)))
+    SqlParameterRenderer.bind(
+      sql,
+      parameters.toMap ++ structuredParameters.keys.map(
+        i => i -> SqlParameterRenderer.placeholder(i)
+      )
+    )
   }
 
   // a text value replaces a document or array that was set for the same index before
@@ -444,7 +467,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   private def structuredValues(): Map[String, org.bson.BsonValue] =
-    structuredParameters.iterator.map { case (i, v) => SqlParameterRenderer.placeholderName(i) -> copyOf(v) }.toMap
+    structuredParameters.iterator.map {
+      case (i, v) => SqlParameterRenderer.placeholderName(i) -> copyOf(v)
+    }.toMap
 
   // every statement execution and every batch entry gets its own copy of the (mutable) BSON value
   private def copyOf(value: org.bson.BsonValue): org.bson.BsonValue = value match {
@@ -538,7 +563,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         putParameter(parameterIndex, d.toString)
         structuredParameters.put(parameterIndex, bson)
       case n @ (_: java.lang.Byte | _: java.lang.Short | _: java.lang.Integer | _: java.lang.Long | _: java.lang.Float | _: java.lang.Double |
-          _: java.util.concurrent.atomic.AtomicLong | _: java.lang.Boolean) =>
+          _: java.util.concurrent.atomic.AtomicLong | _: java.util.concurrent.atomic.AtomicInteger | _: java.lang.Boolean) =>
         putParameter(parameterIndex, n.toString)
       case other =>
         putParameter(parameterIndex, SqlParameterRenderer.stringLiteral(other.toString))
@@ -547,9 +572,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   private val MaxParameterDepth = 100
 
-  /**
-    * Converts nested Java collections, maps and arrays (also primitive arrays) at any depth into the equivalent Scala values, so they render like Scala Seq
-    * and Map. A Document is converted through its BsonDocument (one nesting level). Map entries keep their insertion order. A self-referencing value, a nesting deeper than 100 levels or two map keys with the same rendered text are rejected with a SQLException.
+  /** Converts nested Java collections, maps and arrays (also primitive arrays) at any depth into the equivalent Scala values, so they render like Scala Seq and
+    * Map. A Document is converted through its BsonDocument (one nesting level). Map entries keep their insertion order. A self-referencing value, a nesting
+    * deeper than 100 levels or two map keys with the same rendered text are rejected with a SQLException.
     */
   private def toScalaValue(x: Any): Any = toScalaValue(x, 0, new java.util.IdentityHashMap[AnyRef, AnyRef]())
 
@@ -580,23 +605,37 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       result.result()
     }
     x match {
-      case null                       => null
-      case b: org.bson.BsonBinary if b.getType != org.bson.BsonBinarySubType.UUID_STANDARD.getValue && b.getType != org.bson.BsonBinarySubType.UUID_LEGACY.getValue =>
+      case null => null
+      case b: org.bson.BsonBinary
+          if b.getType != org.bson.BsonBinarySubType.UUID_STANDARD.getValue && b.getType != org.bson.BsonBinarySubType.UUID_LEGACY.getValue =>
         toScalaValue(b.getData, depth, path)
       case d: org.mongodb.scala.bson.collection.immutable.Document => toScalaValue(d.toBsonDocument, depth, path)
       case d: org.mongodb.scala.bson.collection.mutable.Document   => toScalaValue(d.toBsonDocument, depth, path)
-      case c: java.util.Collection[_] => nested(c.asScala.toList.map(toScalaValue(_, depth + 1, path)))
-      case m: java.util.Map[_, _]     => nested(convertMap(m.asScala.iterator.map(e => (e._1: Any, e._2: Any))))
-      case a: Array[_]                => nested(a.toList.map(toScalaValue(_, depth + 1, path)))
-      case m: scala.collection.Map[_, _] => nested(convertMap(m.iterator.map(e => (e._1: Any, e._2: Any))))
+      case c: java.util.Collection[_]                              => nested(c.asScala.toList.map(toScalaValue(_, depth + 1, path)))
+      case m: java.util.Map[_, _]                                  =>
+        nested(
+          convertMap(
+            m.asScala.iterator.map(
+              e => (e._1: Any, e._2: Any)
+            )
+          )
+        )
+      case a: Array[_]                   => nested(a.toList.map(toScalaValue(_, depth + 1, path)))
+      case m: scala.collection.Map[_, _] =>
+        nested(
+          convertMap(
+            m.iterator.map(
+              e => (e._1: Any, e._2: Any)
+            )
+          )
+        )
       case s: scala.collection.Set[_] => nested(s.toList.map(toScalaValue(_, depth + 1, path)).toSet)
       case i: Iterable[_]             => nested(i.toList.map(toScalaValue(_, depth + 1, path)))
       case other                      => other
     }
   }
 
-  /**
-    * A key that starts with `$` (an operator in a filter) or contains a `.` (a path in a filter, rejected by MongoDB before 5.0) is rejected at every level of
+  /** A key that starts with `$` (an operator in a filter) or contains a `.` (a path in a filter, rejected by MongoDB before 5.0) is rejected at every level of
     * a Map, Document or List parameter, in INSERT, UPDATE and WHERE alike.
     */
   private def rejectOperatorKeys(value: org.bson.BsonValue): Unit = {
@@ -628,7 +667,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     if (_sql == null) {
       throw new SQLException("no sql set")
     }
-    val sql = replaceParameters(_sql)
+    val sql    = replaceParameters(_sql)
     val values = structuredValues()
     _batch += sql
     _batchParameters += values
@@ -675,9 +714,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     }
   }
 
-  /**
-    * The calendar is ignored: a Timestamp is an instant and MongoDB stores instants (BSON dates), so there is no wall time to reinterpret in the
-    * time zone of the calendar.
+  /** The calendar is ignored: a Timestamp is an instant and MongoDB stores instants (BSON dates), so there is no wall time to reinterpret in the time zone of
+    * the calendar.
     */
   override def setTimestamp(parameterIndex: Int, x: Timestamp, cal: Calendar): Unit = {
     setTimestamp(parameterIndex, x)
@@ -802,7 +840,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       case r                   => label => Try(r.findColumn(label)).isSuccess
     }
     def count(label: String): Int = if (hasColumn(label)) updateResponse.getInt(label) else 0
-    val updateCount = count("modifiedCount") + count("deletedCount") + count("insertedCount")
+    val updateCount               = count("modifiedCount") + count("deletedCount") + count("insertedCount")
     _lastUpdateCount = updateCount
     _lastResultSet = null
     updateCount
@@ -884,7 +922,10 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   }
 
   override def setFetchDirection(direction: Int): Unit = {
-    sqlFeatureNotSupported()
+    checkClosed()
+    if (direction != ResultSet.FETCH_FORWARD) {
+      sqlFeatureNotSupported(s"fetch direction $direction, only FETCH_FORWARD is supported")
+    }
   }
 
   override def getFetchDirection: Int = {
@@ -947,8 +988,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     _batchParameters.clear()
   }
 
-  /**
-    * Executes the added entries in order. Consecutive INSERTs into the same collection are sent as one ordered `insertMany`, every other entry runs as
+  /** Executes the added entries in order. Consecutive INSERTs into the same collection are sent as one ordered `insertMany`, every other entry runs as
     * `executeUpdate` would. A SELECT (or an unparsable entry) is rejected before anything runs. The batch is cleared afterwards, also on failure.
     */
   override def executeBatch(): Array[Int] = {
@@ -962,7 +1002,10 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     _batchRoundTrips = 0
     // batch entries are one-off texts: parsed without the parse cache
     val holders =
-      try entries.map { case (sql, values) => MongoSqlQueryHolder.parseUncached(sql, values) }
+      try
+        entries.map {
+          case (sql, values) => MongoSqlQueryHolder.parseUncached(sql, values)
+        }
       catch {
         case e: Exception => throw new BatchUpdateException(e.getMessage, Array.empty[Int], e)
       }
@@ -970,12 +1013,13 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       throw new BatchUpdateException("A SELECT can not be part of a batch", Array.empty[Int])
     }
     if (holders.exists(!_.returnsRows)) {
+      connection.invalidateColumnCache()
       try connection.checkWritable()
       catch {
         case e: SQLException => throw new BatchUpdateException(e.getMessage, e.getSQLState, Array.empty[Int], e)
       }
     }
-    val counts = mutable.ArrayBuffer[Int]()
+    val counts                                                       = mutable.ArrayBuffer[Int]()
     def fail(cause: Throwable, extra: Seq[Int] = Seq.empty): Nothing = {
       cause match {
         case _: InterruptedException => Thread.currentThread().interrupt()
@@ -984,43 +1028,48 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       throw new BatchUpdateException(cause.getMessage, (counts ++ extra).toArray, cause)
     }
     var rest = holders
-    while (rest.nonEmpty) {
-      val head = rest.head
-      if (head.isInsert) {
-        val group = rest.takeWhile(h => h.isInsert && h.getCollection == head.getCollection)
-        rest = rest.drop(group.size)
-        _batchRoundTrips += 1
-        try {
-          insertGroup(head.getCollection, group.flatMap(_.insertDocuments))
-          counts ++= group.map(_.insertDocuments.size)
+    try {
+      while (rest.nonEmpty) {
+        val head = rest.head
+        if (head.isInsert) {
+          val group = rest.takeWhile(
+            h => h.isInsert && h.getCollection == head.getCollection
+          )
+          rest = rest.drop(group.size)
+          _batchRoundTrips += 1
+          try {
+            insertGroup(head.getCollection, group.flatMap(_.insertDocuments))
+            counts ++= group.map(_.insertDocuments.size)
+          }
+          catch {
+            case e: Exception =>
+              val inserted  = findBulkWriteException(e).map(_.getWriteResult.getInsertedCount).getOrElse(0)
+              var done      = 0
+              val completed = mutable.ArrayBuffer[Int]()
+              var partial   = false
+              group.foreach {
+                h =>
+                  val size = h.insertDocuments.size
+                  if (!partial && done + size <= inserted) completed += size
+                  else if (!partial && inserted > done) completed += java.sql.Statement.EXECUTE_FAILED
+                  if (done + size > inserted) partial = true
+                  done += size
+              }
+              // the entries after the failed one did not run; a failed entry without any inserted row is not reported
+              fail(e, completed.toSeq)
+          }
         }
-        catch {
-          case e: Exception =>
-            val inserted = findBulkWriteException(e).map(_.getWriteResult.getInsertedCount).getOrElse(0)
-            var done     = 0
-            val completed = mutable.ArrayBuffer[Int]()
-            var partial   = false
-            group.foreach {
-              h =>
-                val size = h.insertDocuments.size
-                if (!partial && done + size <= inserted) completed += size
-                else if (!partial && inserted > done) completed += java.sql.Statement.EXECUTE_FAILED
-                if (done + size > inserted) partial = true
-                done += size
-            }
-            // the entries after the failed one did not run; a failed entry without any inserted row is not reported
-            fail(e, completed.toSeq)
-        }
-      }
-      else {
-        rest = rest.tail
-        _batchRoundTrips += 1
-        try counts += updateCountOf(executeQueryOf(head))
-        catch {
-          case e: Exception => fail(e)
+        else {
+          rest = rest.tail
+          _batchRoundTrips += 1
+          try counts += updateCountOf(executeQueryOf(head))
+          catch {
+            case e: Exception => fail(e)
+          }
         }
       }
     }
+    finally if (holders.exists(!_.returnsRows)) connection.invalidateColumnCache()
     counts.toArray
   }
 
@@ -1051,7 +1100,9 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   override def getMoreResults(current: Int): Boolean = {
     checkClosed()
-    if (current != java.sql.Statement.CLOSE_CURRENT_RESULT && current != java.sql.Statement.KEEP_CURRENT_RESULT && current != java.sql.Statement.CLOSE_ALL_RESULTS) {
+    if (
+      current != java.sql.Statement.CLOSE_CURRENT_RESULT && current != java.sql.Statement.KEEP_CURRENT_RESULT && current != java.sql.Statement.CLOSE_ALL_RESULTS
+    ) {
       throw new SQLException("invalid value for the current result: " + current)
     }
     // supportsMultipleOpenResults is false: more than one open result is not possible

@@ -2,21 +2,21 @@ package dev.mongocamp.driver.mongodb.operation
 
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
-import org.mongodb.scala.model.BulkWriteOptions
-import org.mongodb.scala.model.ReplaceOptions
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.model.CodecTest
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import org.mongodb.scala.bson.ObjectId
+import org.mongodb.scala.model.BulkWriteOptions
 import org.mongodb.scala.model.Filters.equal
+import org.mongodb.scala.model.ReplaceOptions
 import org.mongodb.scala.model.Updates._
 import org.mongodb.scala.result.DeleteResult
 import org.mongodb.scala.Document
 import org.mongodb.scala.Observer
-import scala.concurrent.Promise
-import scala.concurrent.Await
 import scala.concurrent.duration._
+import scala.concurrent.Await
+import scala.concurrent.Promise
 
 object CrudSuite {
   val conversions = new java.util.concurrent.atomic.AtomicInteger(0)
@@ -74,7 +74,9 @@ class CrudSuite extends BasePersonSuite with LazyLogging {
 
   test("bulkWriteMany ordered=false inserts all valid documents (characterization)") {
     withDryDao {
-      val docs   = (1 to 5).map(i => Document("_id" -> i, "a" -> i))
+      val docs = (1 to 5).map(
+        i => Document("_id" -> i, "a" -> i)
+      )
       val result = DryDao.bulkWriteMany(docs, ordered = false).result()
       assertEquals(result.getInsertedCount, 5)
       assertEquals(DryDao.count().result(), 5L)
@@ -86,7 +88,9 @@ class CrudSuite extends BasePersonSuite with LazyLogging {
 
   test("deleteValue deletes by _id (characterization)") {
     withDryDao {
-      val docs = (1 to 3).map(i => Document("_id" -> i))
+      val docs = (1 to 3).map(
+        i => Document("_id" -> i)
+      )
       DryDao.insertMany(docs).result()
       val promise = Promise[Long]()
       DryDao.deleteValue(

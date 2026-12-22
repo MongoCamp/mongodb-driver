@@ -9,9 +9,11 @@ object Aggregate extends Aggregate {
   object ZeroDividendStrategy extends Enumeration {
     type ZeroDividendStrategy = Value
     val None, OutcomeZero, OutcomeOne = Value
+
     /** Divisor 0 gives the dividend (deprecated alias of `OutcomeDividend`). */
     @deprecated("use OutcomeDividend", "4.0.0")
     val OutcomeDivisor = Value
+
     /** Divisor 0 gives the dividend. */
     val OutcomeDividend = Value
   }

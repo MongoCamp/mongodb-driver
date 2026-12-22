@@ -1,7 +1,6 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import com.typesafe.scalalogging.LazyLogging
-import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.GenericObservable
 import liquibase.database.jvm.JdbcConnection
@@ -10,7 +9,6 @@ import liquibase.resource.ClassLoaderResourceAccessor
 import liquibase.Contexts
 import liquibase.LabelExpression
 import liquibase.Liquibase
-import scala.concurrent.Future
 import scala.jdk.CollectionConverters._
 import scala.language.implicitConversions
 
