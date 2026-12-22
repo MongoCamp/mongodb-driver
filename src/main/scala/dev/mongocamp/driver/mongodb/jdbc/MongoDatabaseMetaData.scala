@@ -26,7 +26,6 @@ import java.util.regex.Pattern
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.bson.BsonNull
 import org.mongodb.scala.bson.BsonString
-import org.mongodb.scala.documentToUntypedDocument
 import scala.collection.immutable.ListMap
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._

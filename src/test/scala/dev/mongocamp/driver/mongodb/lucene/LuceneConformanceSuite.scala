@@ -15,7 +15,6 @@ import org.mongodb.scala.Document
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.bson.BsonValue
-import scala.jdk.CollectionConverters._
 
 class LuceneConformanceSuite extends munit.FunSuite {
 

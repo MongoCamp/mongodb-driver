@@ -23,8 +23,6 @@ import java.util
 import java.util.concurrent.Executor
 import java.util.Properties
 import org.mongodb.scala.bson.collection.immutable.Document
-import org.mongodb.scala.MongoClientSettings
-import org.mongodb.scala.ServerAddress
 import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
 

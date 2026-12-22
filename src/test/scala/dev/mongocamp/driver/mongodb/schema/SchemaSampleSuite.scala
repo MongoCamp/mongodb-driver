@@ -2,7 +2,6 @@ package dev.mongocamp.driver.mongodb.schema
 
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
-import org.mongodb.scala.documentToUntypedDocument
 import com.mongodb.event.CommandFailedEvent
 import com.mongodb.event.CommandListener
 import com.mongodb.event.CommandStartedEvent
