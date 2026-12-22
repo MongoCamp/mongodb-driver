@@ -176,13 +176,15 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 
   def withTransaction[T](block: ClientSession => T): T = {
     val session = client.startSession().result()
-    session.startTransaction()
-    try DatabaseProvider.runTransaction(
+    try {
+      session.startTransaction()
+      DatabaseProvider.runTransaction(
         block(session),
         awaitVoidPublisher(session.commitTransaction(), DatabaseProvider.configuredCommitMaxWait),
         awaitVoidPublisher(session.abortTransaction()),
         DatabaseProvider.configuredCommitRetries
       )
+    }
     finally session.close()
   }
 
