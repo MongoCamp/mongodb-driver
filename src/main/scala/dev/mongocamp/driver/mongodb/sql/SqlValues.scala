@@ -93,7 +93,7 @@ private[sql] trait SqlValues {
       case e: Concat                                 => Map("$concat" -> List(convertValue(e.getLeftExpression), convertValue(e.getRightExpression)))
       case t: TimeKeyExpression =>
         // CURRENT_DATE is the start of the current day in the default time zone, like a DATE literal (dateTimeLiteralToDate)
-        t.getStringValue.trim.toUpperCase(java.util.Locale.ROOT).stripSuffix("()").trim match {
+        t.getStringValue.trim.toUpperCase(java.util.Locale.ROOT).stripSuffix("()").trim.replaceAll("\\s+", "_") match {
           case "CURRENT_TIMESTAMP" | "NOW" | "LOCALTIMESTAMP" => new Date()
           case "CURRENT_DATE"                                 => Date.from(LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant)
           case other =>
@@ -135,7 +135,17 @@ private[sql] trait SqlValues {
 
   // NOW() and CURRENT_TIMESTAMP() without a column or argument are the current time
   private def isNowFunction(f: net.sf.jsqlparser.expression.Function): Boolean =
-    f.getName != null && f.getName.equalsIgnoreCase("now") && (f.getParameters == null || f.getParameters.isEmpty)
+    f.getName != null && {
+      val noArgs = f.getParameters == null || f.getParameters.isEmpty
+      f.getName.equalsIgnoreCase("now") && noArgs ||
+      (f.getName.equalsIgnoreCase("current_timestamp") || f.getName.equalsIgnoreCase("localtimestamp")) && (noArgs || isPrecision(f))
+    }
+
+  // CURRENT_TIMESTAMP(3): one integer precision argument
+  private def isPrecision(f: net.sf.jsqlparser.expression.Function): Boolean = {
+    val params = f.getParameters
+    params.size() == 1 && params.get(0).isInstanceOf[LongValue]
+  }
 
   // the sign of a number literal (`-5`) is a SignedExpression around the number; a value that is no number keeps its old behaviour (the sign is ignored)
   private[sql] def negate(value: Any): Any = value match {
