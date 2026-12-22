@@ -158,7 +158,7 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
     }
     else if (classOf[Drop].isAssignableFrom(statement.getClass)) {
       val drop = statement.asInstanceOf[Drop]
-      drop.getType.toUpperCase match {
+      drop.getType.toUpperCase(java.util.Locale.ROOT) match {
         case "TABLE" =>
           sqlCommandType = SQLCommandType.DropTable
           sqlTable = drop.getName
@@ -197,7 +197,7 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
     }
     else if (classOf[ShowStatement].isAssignableFrom(statement.getClass)) {
       val unsupportedStatement = statement.asInstanceOf[ShowStatement]
-      unsupportedStatement.getName.trim.toUpperCase match {
+      unsupportedStatement.getName.trim.toUpperCase(java.util.Locale.ROOT) match {
         case "DATABASES" =>
           sqlCommandType = SQLCommandType.ShowDatabases
         case "SCHEMAS" =>
