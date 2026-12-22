@@ -501,6 +501,17 @@ class BsonConverterSuite extends munit.FunSuite {
     assert(e.getMessage.toLowerCase.contains("cyclic"), e.getMessage)
   }
 
+  test("a cycle through a list field of an object is an IllegalArgumentException, not a StackOverflowError") {
+    val node = new CycNode
+    node.children = List(node)
+    val e = intercept[IllegalArgumentException](BsonConverter.toBson(node))
+    assert(e.getMessage.toLowerCase.contains("cyclic"), e.getMessage)
+    val bean = new CycBean
+    bean.children.add(bean)
+    val e2 = intercept[IllegalArgumentException](BsonConverter.toBson(bean))
+    assert(e2.getMessage.toLowerCase.contains("cyclic"), e2.getMessage)
+  }
+
   test("reflection fallback throws IllegalArgumentException for an inaccessible JDK class") {
     // ReentrantLock has no converter, so it reaches objectToBson; its private fields are in the encapsulated java.base module
     val e = intercept[IllegalArgumentException](BsonConverter.toBson(new java.util.concurrent.locks.ReentrantLock()))
@@ -538,4 +549,12 @@ private object BsonConverterSuite {
     protected class CustomVal(name: String) extends Val(name)
     val Custom: Value = new CustomVal("Custom")
   }
+}
+
+class CycNode {
+  var children: List[CycNode] = Nil
+}
+
+class CycBean {
+  val children = new java.util.ArrayList[CycBean]()
 }
