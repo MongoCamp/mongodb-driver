@@ -4,7 +4,7 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import io.circe.HCursor
-import scala.collection.mutable
+import scala.jdk.CollectionConverters._
 
 case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syncOperations: List[MongoSyncOperation] = List()) {
 
@@ -21,16 +21,16 @@ case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syn
   implicit private lazy val ExceptionFormat: io.circe.Decoder[Exception] =
     (c: HCursor) => Right(readException(c))
 
-  // todo: check if this is correct
-//  private val registry     = fromProviders(classOf[MongoSyncResult])
-  private val operationMap = new mutable.HashMap[String, MongoSyncOperation]()
+  private val operationMap = new java.util.concurrent.ConcurrentHashMap[String, MongoSyncOperation]().asScala
 
   val source: DatabaseProvider = DatabaseProvider(sourceConfig)
   val target: DatabaseProvider = DatabaseProvider(targetConfig)
 
   object MongoSyncResultDAO extends MongoDAO[MongoSyncResult](source, MongoSyncOperation.SyncLogTableName)
 
-  var terminated = false
+  private val terminatedFlag = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  def terminated: Boolean = terminatedFlag.get()
 
   syncOperations.foreach(
     operation => addOperation(operation)
@@ -62,9 +62,18 @@ case class MongoSyncer(sourceConfig: MongoConfig, targetConfig: MongoConfig, syn
     .toList
 
   def terminate(): Unit = {
-    source.closeClient()
-    target.closeClient()
-    terminated = true
+    terminatedFlag.set(true)
+    // close both clients even if closing one of them fails, the first error is rethrown with the second one attached
+    val sourceError = scala.util.Try(source.closeClient()).failed.toOption
+    val targetError = scala.util.Try(target.closeClient()).failed.toOption
+    (sourceError, targetError) match {
+      case (Some(first), Some(second)) =>
+        first.addSuppressed(second)
+        throw first
+      case (Some(error), None) => throw error
+      case (None, Some(error)) => throw error
+      case _                   =>
+    }
   }
 
 }

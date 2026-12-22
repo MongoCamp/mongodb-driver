@@ -39,15 +39,80 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     override def onComplete(): Unit = completed = true
   }
 
-  private def bytes(n: Int): Array[Byte] = (0 until n).map(i => ('a' + (i / 8)).toByte).toArray
+  // the existing tests assert synchronously, so they run the drain on the calling thread instead of the I/O pool
+  private def direct(observable: GridFSStreamObservable): GridFSStreamObservable = {
+    observable.executor = (r: Runnable) => r.run()
+    observable
+  }
+
+  private def bytes(n: Int): Array[Byte] = (0 until n)
+    .map(
+      i => ('a' + (i / 8)).toByte
+    )
+    .toArray
+
+  test("a non-positive bufferSize is rejected") {
+    List(0, -1).foreach {
+      size =>
+        intercept[IllegalArgumentException](direct(GridFSStreamObservable(new ByteArrayInputStream(bytes(8)), size)))
+        intercept[IllegalArgumentException](direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), size)))
+        intercept[IllegalArgumentException](direct(GridFSStreamObservable(new ByteArrayInputStream(bytes(8)), 8)).copy(bufferSize = size))
+    }
+  }
+
+  // characterization
+  test("isPublishing is true while subscribed and false after completion") {
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8))
+    val observer   = new CollectingObserver
+    assert(!observable.isPublishing.get())
+    observable.subscribe(observer)
+    assert(observable.isPublishing.get())
+    observer.subscription.request(10)
+    assert(observer.completed)
+    assert(!observable.isPublishing.get())
+  }
+
+  // characterization
+  test("isPublishing is false after cancel") {
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8))
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    assert(observable.isPublishing.get())
+    observer.subscription.unsubscribe()
+    assert(!observable.isPublishing.get())
+  }
+
+  // characterization
+  test("isPublishing is false after a failure") {
+    val failing = new InputStream {
+      override def read(): Int = throw new java.io.IOException("boom")
+    }
+    val observable = direct(GridFSStreamObservable(() => failing, 8))
+    val observer   = new CollectingObserver
+    observable.subscribe(observer)
+    assert(observable.isPublishing.get())
+    observer.subscription.request(1)
+    assert(observer.error.isDefined)
+    assert(!observable.isPublishing.get())
+  }
+
+  test("a non-positive chunkSizeBytes throws before an observable is returned") {
+    intercept[IllegalArgumentException](
+      dev.mongocamp.driver.mongodb.test.TestDatabase.ImageFilesDAO.insertOne("chunk-test", new ByteArrayInputStream(bytes(8)), chunkSizeBytes = 0)
+    )
+    val file = better.files.File.newTemporaryFile("chunk-test", ".bin")
+    try
+      intercept[IllegalArgumentException](dev.mongocamp.driver.mongodb.test.TestDatabase.ImageFilesDAO.uploadFile("chunk-test", file, chunkSizeBytes = -1))
+    finally file.delete(true)
+  }
 
   test("stream is not opened before subscribe") {
-    var opened = false
+    var opened                  = false
     val open: () => InputStream = () => {
       opened = true
       new ByteArrayInputStream(bytes(16))
     }
-    val observable = GridFSStreamObservable(open, 8)
+    val observable = direct(GridFSStreamObservable(open, 8))
     assert(!opened)
     val observer = new CollectingObserver
     observable.subscribe(observer)
@@ -57,7 +122,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("unsubscribe closes the input stream") {
     val in         = new CloseTrackingInputStream(bytes(32))
-    val observable = GridFSStreamObservable(() => in, 8)
+    val observable = direct(GridFSStreamObservable(() => in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(1)
@@ -67,8 +132,8 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("unsubscribe before the first request does not open the stream") {
-    var opened = false
-    val observable = GridFSStreamObservable(() => { opened = true; new ByteArrayInputStream(bytes(8)) }, 8)
+    var opened     = false
+    val observable = direct(GridFSStreamObservable(() => { opened = true; new ByteArrayInputStream(bytes(8)) }, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.unsubscribe()
@@ -77,7 +142,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("request(3) emits three buffers") {
     val in         = new CloseTrackingInputStream(bytes(64))
-    val observable = GridFSStreamObservable(() => in, 8)
+    val observable = direct(GridFSStreamObservable(() => in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(3)
@@ -86,7 +151,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("emitted buffers are independent copies") {
-    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8)
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(2)
@@ -99,7 +164,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("onComplete closes the stream") {
     val in         = new CloseTrackingInputStream(bytes(16))
-    val observable = GridFSStreamObservable(() => in, 8)
+    val observable = direct(GridFSStreamObservable(() => in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(10)
@@ -110,7 +175,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("existing constructor with an InputStream still works") {
     val in         = new CloseTrackingInputStream(bytes(16))
-    val observable = GridFSStreamObservable(in, 8)
+    val observable = direct(GridFSStreamObservable(in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(5)
@@ -120,14 +185,14 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("default bufferSize still compiles next to the lazy overload") {
-    val observable = GridFSStreamObservable(new ByteArrayInputStream(bytes(4)))
+    val observable = direct(GridFSStreamObservable(new ByteArrayInputStream(bytes(4))))
     assertEquals(observable.bufferSize, 1024 * 64)
-    assert(GridFSStreamObservable.tupled((new ByteArrayInputStream(bytes(4)), 8)).bufferSize == 8)
+    assertEquals(GridFSStreamObservable(new ByteArrayInputStream(bytes(4)), 8).bufferSize, 8)
   }
 
   test("lazy variant: every subscription opens a fresh stream") {
     var opens      = 0
-    val observable = GridFSStreamObservable(() => { opens += 1; new ByteArrayInputStream(bytes(16)) }, 8)
+    val observable = direct(GridFSStreamObservable(() => { opens += 1; new ByteArrayInputStream(bytes(16)) }, 8))
     val first      = new CollectingObserver
     val second     = new CollectingObserver
     observable.subscribe(first)
@@ -141,7 +206,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("eager variant: a second subscriber gets onError instead of silence") {
-    val observable = GridFSStreamObservable(new ByteArrayInputStream(bytes(16)), 8)
+    val observable = direct(GridFSStreamObservable(new ByteArrayInputStream(bytes(16)), 8))
     val first      = new CollectingObserver
     val second     = new CollectingObserver
     observable.subscribe(first)
@@ -154,7 +219,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("no emission after cancel") {
-    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(64)), 8)
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(64)), 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(1)
@@ -165,10 +230,10 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("stream is closed exactly once, cancel after complete") {
     var closes = 0
-    val in = new ByteArrayInputStream(bytes(8)) {
+    val in     = new ByteArrayInputStream(bytes(8)) {
       override def close(): Unit = { closes += 1; super.close() }
     }
-    val observable = GridFSStreamObservable(() => in, 8)
+    val observable = direct(GridFSStreamObservable(() => in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(5)
@@ -179,8 +244,8 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("open throwing delivers onError") {
     val failing: () => InputStream = () => throw new java.io.IOException("boom")
-    val observable = GridFSStreamObservable(failing, 8)
-    val observer   = new CollectingObserver
+    val observable                 = direct(GridFSStreamObservable(failing, 8))
+    val observer                   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(1)
     assert(observer.error.exists(_.getMessage == "boom"))
@@ -189,7 +254,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("request(0) signals IllegalArgumentException and closes") {
     val in         = new CloseTrackingInputStream(bytes(16))
-    val observable = GridFSStreamObservable(() => in, 8)
+    val observable = direct(GridFSStreamObservable(() => in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(1)
@@ -200,7 +265,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("re-entrant request(1) from onNext delivers all buffers without stack overflow") {
     val count      = 20000
-    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(new Array[Byte](count)), 1)
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(new Array[Byte](count)), 1))
     val observer   = new CollectingObserver
     observer.onNextHook = _ => observer.subscription.request(1)
     observable.subscribe(observer)
@@ -211,7 +276,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("subscribe, unsubscribe before any request, the eager stream is closed") {
     val in         = new CloseTrackingInputStream(bytes(16))
-    val observable = GridFSStreamObservable(in, 8)
+    val observable = direct(GridFSStreamObservable(in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.unsubscribe()
@@ -219,7 +284,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("isPublishing reflects active subscriptions") {
-    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8))
     val first      = new CollectingObserver
     val second     = new CollectingObserver
     observable.subscribe(first)
@@ -232,7 +297,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("request(0) before the first request signals IllegalArgumentException (lazy, never opens)") {
     var opened     = false
-    val observable = GridFSStreamObservable(() => { opened = true; new ByteArrayInputStream(bytes(16)) }, 8)
+    val observable = direct(GridFSStreamObservable(() => { opened = true; new ByteArrayInputStream(bytes(16)) }, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(0)
@@ -244,7 +309,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   test("request(-1) before the first request signals IllegalArgumentException and closes the eager stream") {
     val in         = new CloseTrackingInputStream(bytes(16))
-    val observable = GridFSStreamObservable(in, 8)
+    val observable = direct(GridFSStreamObservable(in, 8))
     val observer   = new CollectingObserver
     observable.subscribe(observer)
     observer.subscription.request(-1)
@@ -254,20 +319,20 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("isPublishing returns to false after complete, error and cancel") {
-    val completing = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val completing = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8))
     val first      = new CollectingObserver
     completing.subscribe(first)
     assert(completing.isPublishing.get())
     first.subscription.request(10)
     assert(!completing.isPublishing.get())
 
-    val failing = GridFSStreamObservable((() => throw new java.io.IOException("boom")): () => InputStream, 8)
+    val failing = direct(GridFSStreamObservable((() => throw new java.io.IOException("boom")): () => InputStream, 8))
     val second  = new CollectingObserver
     failing.subscribe(second)
     second.subscription.request(1)
     assert(!failing.isPublishing.get())
 
-    val cancelled = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val cancelled = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8))
     val third     = new CollectingObserver
     cancelled.subscribe(third)
     third.subscription.unsubscribe()
@@ -275,8 +340,8 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("a throwing onSubscribe is not rethrown, the subscription is cancelled and isPublishing is not stuck") {
-    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
-    val observer = new CollectingObserver {
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8))
+    val observer   = new CollectingObserver {
       override def onSubscribe(s: Subscription): Unit = throw new IllegalStateException("no")
     }
     observable.subscribe(observer)
@@ -285,7 +350,8 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
 
   // munit's intercept rethrows fatal errors, so the check is written by hand
   private def assertLinkageError(body: => Unit): Unit = {
-    val thrown = try { body; None } catch { case e: LinkageError => Some(e) }
+    val thrown = try { body; None }
+    catch { case e: LinkageError => Some(e) }
     assert(thrown.isDefined, "the fatal LinkageError must not be swallowed")
   }
 
@@ -293,23 +359,23 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
     val onSubscribeFatal = new CollectingObserver {
       override def onSubscribe(s: Subscription): Unit = throw new LinkageError("fatal")
     }
-    assertLinkageError(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8).subscribe(onSubscribeFatal))
+    assertLinkageError(direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)).subscribe(onSubscribeFatal))
     val onNextFatal = new CollectingObserver
     onNextFatal.onNextHook = _ => throw new LinkageError("fatal")
-    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8)
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(8)), 8))
     observable.subscribe(onNextFatal)
     assertLinkageError(onNextFatal.subscription.request(1))
     val onCompleteFatal = new CollectingObserver {
       override def onComplete(): Unit = throw new LinkageError("fatal")
     }
-    val other = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(0)), 8)
+    val other = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(0)), 8))
     other.subscribe(onCompleteFatal)
     assertLinkageError(onCompleteFatal.subscription.request(1))
   }
 
   test("copy keeps the lazy behaviour: every subscription of the copy opens its own stream") {
     var opens      = 0
-    val observable = GridFSStreamObservable(() => { opens += 1; new ByteArrayInputStream(bytes(16)) }, 8)
+    val observable = direct(GridFSStreamObservable(() => { opens += 1; new ByteArrayInputStream(bytes(16)) }, 8))
     val copied     = observable.copy(bufferSize = 4)
     assertEquals(copied.bufferSize, 4)
     val first  = new CollectingObserver
@@ -324,7 +390,7 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
   }
 
   test("copy with another stream is a plain eager observable") {
-    val observable = GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8)
+    val observable = direct(GridFSStreamObservable(() => new ByteArrayInputStream(bytes(16)), 8))
     val copied     = observable.copy(inputStream = new ByteArrayInputStream(bytes(8)))
     val observer   = new CollectingObserver
     copied.subscribe(observer)
@@ -337,15 +403,19 @@ class GridFSStreamObservableSuite extends munit.FunSuite {
       _ =>
         val closes = new java.util.concurrent.atomic.AtomicInteger(0)
         val opens  = new java.util.concurrent.atomic.AtomicInteger(0)
-        val in = new ByteArrayInputStream(bytes(16)) {
+        val in     = new ByteArrayInputStream(bytes(16)) {
           override def close(): Unit = { closes.incrementAndGet(); super.close() }
         }
-        val observable = GridFSStreamObservable(() => { opens.incrementAndGet(); in }, 8)
+        val observable = direct(GridFSStreamObservable(() => { opens.incrementAndGet(); in }, 8))
         val observer   = new CollectingObserver
         observable.subscribe(observer)
-        val start = new java.util.concurrent.CountDownLatch(1)
-        val requester = new Thread(() => { start.await(); observer.subscription.request(1) })
-        val canceller = new Thread(() => { start.await(); observer.subscription.unsubscribe() })
+        val start     = new java.util.concurrent.CountDownLatch(1)
+        val requester = new Thread(
+          () => { start.await(); observer.subscription.request(1) }
+        )
+        val canceller = new Thread(
+          () => { start.await(); observer.subscription.unsubscribe() }
+        )
         requester.start()
         canceller.start()
         start.countDown()

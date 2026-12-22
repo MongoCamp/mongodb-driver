@@ -8,15 +8,18 @@ import org.apache.lucene.analysis.Tokenizer
   * (`2014-04-19T22:44:27+02:00`) stay one token. It is the default tokenizer of [[MongoCampLuceneAnalyzer]].
   *
   *   - Leading and trailing single quotes are removed, so `'value'` is the token `value`. Single quotes inside a token are kept.
-  *   - Tokens longer than `maxTokenLength` are split into chunks of `maxTokenLength` characters.
+  *   - Tokens longer than `maxTokenLength` are split into chunks of `maxTokenLength` characters. A surrogate pair is never split: a chunk ends before the pair
+  *     instead, so a token only exceeds `maxTokenLength` (by one character) when `maxTokenLength` is 1.
   *   - The offsets of a token point to its position in the input without the removed single quotes.
   *
   * Like every Lucene tokenizer an instance can only be used by one token stream at a time, use a new instance for each token stream.
   *
   * @param maxTokenLength
-  *   the maximum number of characters of a token, longer tokens are split
+  *   the maximum number of characters of a token, longer tokens are split, must be greater than 0
   */
 class MongoCampTokenizer(maxTokenLength: Int) extends Tokenizer {
+  require(maxTokenLength > 0, s"maxTokenLength must be greater than 0 but was $maxTokenLength")
+
   private val termAttribute   = addAttribute(classOf[CharTermAttribute])
   private val offsetAttribute = addAttribute(classOf[OffsetAttribute])
 
@@ -38,6 +41,9 @@ class MongoCampTokenizer(maxTokenLength: Int) extends Tokenizer {
     }
   }
 
+  private def startsPairAtBorder(c: Int, termLength: Int): Boolean =
+    Character.isHighSurrogate(c.toChar) && termLength > 0 && termLength == maxTokenLength - 1
+
   override def incrementToken(): Boolean = {
     clearAttributes()
     var tokenFound = false
@@ -55,10 +61,17 @@ class MongoCampTokenizer(maxTokenLength: Int) extends Tokenizer {
       else {
         val start = offset
         val term  = new java.lang.StringBuilder()
-        while (c != -1 && !Character.isWhitespace(c) && term.length() < maxTokenLength) {
+        while (c != -1 && !Character.isWhitespace(c) && term.length() < maxTokenLength && !startsPairAtBorder(c, term.length())) {
           term.append(c.toChar)
           offset += 1
+          val appendedHighSurrogate = Character.isHighSurrogate(c.toChar)
           c = nextChar()
+          // with maxTokenLength 1 the pair is emitted whole
+          if (appendedHighSurrogate && term.length() >= maxTokenLength && c != -1 && Character.isLowSurrogate(c.toChar)) {
+            term.append(c.toChar)
+            offset += 1
+            c = nextChar()
+          }
         }
         pendingChar = c
         var termStart = 0

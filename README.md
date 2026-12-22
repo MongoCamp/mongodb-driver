@@ -16,7 +16,7 @@ We support all MongoDB Server versions that are currently supported by MongoDB, 
 | 8.0     | October 2024   | October 31, 2029   |
 | 7.0     | August 2023    | August 31, 2027    |
 
-The CI runs the full test suite against each of these versions. We also keep testing against MongoDB 4.4 to check the legacy support, even though MongoDB itself no longer supports it.
+The CI runs the full test suite against each of these versions and additionally against the major version before the oldest supported one, currently MongoDB 6.0 (end of life July 31, 2025). Versions older than 6.0 (5.0 and earlier) are not supported and not tested.
 
 ## Features
 
@@ -42,6 +42,8 @@ The CI runs the full test suite against each of these versions. We also keep tes
 ## Documentation
 
 Documentation can be found [here](https://mongodb-driver.mongocamp.dev/).
+
+Upgrading from 3.3.x? Read the [Migration Guide for 4.0](https://mongodb-driver.mongocamp.dev/documentation/migration-4.0.html).
 
 ## Version
 
@@ -153,6 +155,18 @@ class RestaurantDemoSuite extends munit.FunSuite with RestaurantDemoDatabaseFunc
 docker rm -f mongodb;
 docker run -d --publish 27017:27017 --name mongodb  mongocamp/mongodb:latest;
 sbt +testFull
+```
+
+The tests run against `localhost:27017` by default. Environment variables override this (leave a variable unset instead of setting it to an empty value):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MONGODB_TEST_HOST` | `localhost` | host of the MongoDB server under test |
+| `MONGODB_TEST_PORT` | `27017` | port of the MongoDB server under test (a number from 1 to 65535) |
+| `MONGODB_VERSION` | unset | expected server version (`6.0`, `8.3` or `8.0.4`); if set, the tests assert that the JDBC server version getters report it, otherwise they compare with the server's `buildInfo`. The CI matrix sets it. |
+
+```shell
+MONGODB_TEST_PORT=27018 MONGODB_VERSION=6.0 sbt --server --batch -Dsbt.server.autostart=false '+testFull'
 ```
 
 ## Supporters

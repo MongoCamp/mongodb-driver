@@ -50,14 +50,37 @@ class SqlParameterRendererSuite extends munit.FunSuite {
     assertEquals(sql, "SELECT * FROM t WHERE a = 'x'' -- ' AND b = '/* y'")
   }
 
-  test("missing parameter stays a question mark") {
-    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(2 -> "1")), "SELECT * FROM t WHERE a = ? AND b = 1")
+  test("missing parameter is an SQLException naming its index") {
+    val error = intercept[java.sql.SQLException](SqlParameterRenderer.bind("SELECT * FROM t WHERE a = ? AND b = ?", Map(2 -> "1")))
+    assert(error.getMessage.contains("parameter 1"), error.getMessage)
+  }
+
+  test("a negative number is wrapped in parentheses after a sign, so no comment and no double sign is formed") {
+    assertEquals(SqlParameterRenderer.bind("SELECT * FROM t WHERE a = -?", Map(1 -> "-5")), "SELECT * FROM t WHERE a = - (-5)")
   }
 
   test("question mark inside a backtick identifier is not a placeholder") {
-    assertEquals(
-      SqlParameterRenderer.bind("select `a?b` from t where x = ?", Map(1 -> "'v'")),
-      "select `a?b` from t where x = 'v'"
-    )
+    assertEquals(SqlParameterRenderer.bind("select `a?b` from t where x = ?", Map(1 -> "'v'")), "select `a?b` from t where x = 'v'")
+  }
+
+  test("characterization: bind on a 1 MB statement with 10 000 placeholders returns the right text") {
+    val filler = "x" * 100
+    val sql    = (1 to 10000)
+      .map(
+        _ => filler + " ?"
+      )
+      .mkString(" ")
+    val params = (1 to 10000)
+      .map(
+        i => i -> i.toString
+      )
+      .toMap
+    val expected = (1 to 10000)
+      .map(
+        i => filler + " " + i
+      )
+      .mkString(" ")
+    assert(sql.length >= 1000000)
+    assertEquals(SqlParameterRenderer.bind(sql, params), expected)
   }
 }

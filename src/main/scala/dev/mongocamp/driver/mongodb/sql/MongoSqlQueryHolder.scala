@@ -1,30 +1,14 @@
 package dev.mongocamp.driver.mongodb.sql
 
+import com.mongodb.client.cursor.TimeoutMode
 import com.mongodb.client.model.DropIndexOptions
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.sql.SQLCommandType.SQLCommandType
-import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import java.sql.SQLException
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneId
 import java.util.concurrent.TimeUnit
-import java.util.Date
-import net.sf.jsqlparser.expression.operators.arithmetic.Concat
-import net.sf.jsqlparser.expression.operators.conditional.AndExpression
-import net.sf.jsqlparser.expression.operators.conditional.OrExpression
-import net.sf.jsqlparser.expression.operators.relational._
-import net.sf.jsqlparser.expression.ArrayConstructor
-import net.sf.jsqlparser.expression.Expression
-import net.sf.jsqlparser.expression.NotExpression
-import net.sf.jsqlparser.expression.SignedExpression
-import net.sf.jsqlparser.parser.CCJSqlParser
-import net.sf.jsqlparser.parser.StreamProvider
-import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.schema.Table
 import net.sf.jsqlparser.statement.alter.Alter
 import net.sf.jsqlparser.statement.create.index.CreateIndex
@@ -33,10 +17,7 @@ import net.sf.jsqlparser.statement.delete.Delete
 import net.sf.jsqlparser.statement.drop.Drop
 import net.sf.jsqlparser.statement.execute.Execute
 import net.sf.jsqlparser.statement.insert.Insert
-import net.sf.jsqlparser.statement.select.FromItem
-import net.sf.jsqlparser.statement.select.PlainSelect
 import net.sf.jsqlparser.statement.select.Select
-import net.sf.jsqlparser.statement.select.SelectItem
 import net.sf.jsqlparser.statement.show.ShowTablesStatement
 import net.sf.jsqlparser.statement.truncate.Truncate
 import net.sf.jsqlparser.statement.update.Update
@@ -44,31 +25,80 @@ import net.sf.jsqlparser.statement.ShowStatement
 import net.sf.jsqlparser.statement.Statement
 import org.bson.conversions.Bson
 import org.mongodb.scala.model.IndexOptions
-import org.mongodb.scala.model.Sorts.ascending
 import org.mongodb.scala.Document
+import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 import org.mongodb.scala.SingleObservable
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
+import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
-import scala.util.Try
 
-class MongoSqlQueryHolder {
-  private val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
-  private var sqlTable: Table                                = _
-  private var alias: Option[String]                          = None
-  private var sqlCommandType: SQLCommandType                 = _
-  private var updateOrDeleteFilter: Option[Map[String, Any]] = None
-  private var setElement: Option[Bson]                       = None
-  private val documentsToInsert: ArrayBuffer[Document]       = ArrayBuffer.empty
-  private var indexOptions: Option[IndexOptions]             = None
-  private var callFunction: Option[String]                   = None
-  private var keepOneDocument: Boolean                       = false
-  private val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
+/** A document or array parameter used where it is not supported, or a placeholder without a value. Not masked by the generic messages of the INSERT conversion.
+  */
+private[mongodb] class StructuredParameterException(message: String) extends IllegalArgumentException(message)
 
-  def this(statement: net.sf.jsqlparser.statement.Statement) = {
+/** An INSERT or UPDATE with wrong input (value count, duplicate column, INSERT ... SELECT, CONCAT of unsupported arguments). Not masked by the generic messages
+  * of the INSERT conversion.
+  */
+private[mongodb] class InvalidStatementException(message: String) extends IllegalArgumentException(message)
+
+class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with WhereConverter with DmlConverter with SelectPlanner {
+  import SqlNames._
+  private[sql] val aggregatePipeline: ArrayBuffer[Document] = ArrayBuffer()
+  // the WHERE stages (top level), which refreshRow drops: the row is selected by its _id
+  private[sql] val whereStages: ArrayBuffer[Document] = ArrayBuffer()
+  private[sql] var sqlTable: Table                    = null
+  // the one row of a SELECT without FROM (`SELECT 1`)
+  private[sql] var constantRow: Option[Document]                  = None
+  private[sql] var alias: Option[String]                          = None
+  private[sql] var sqlCommandType: SQLCommandType                 = null
+  private[sql] var updateOrDeleteFilter: Option[Map[String, Any]] = None
+  private[sql] var setElement: Option[Bson]                       = None
+  private[sql] var updatePipeline: Option[List[Document]]         = None
+  private[sql] val documentsToInsert: ArrayBuffer[Document]       = ArrayBuffer.empty
+  private[sql] var indexOptions: Option[IndexOptions]             = None
+  private[sql] var callFunction: Option[String]                   = None
+  private[sql] var keepOneDocument: Boolean                       = false
+  private[sql] var functionInSelect: Boolean                      = false
+  private[sql] val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
+  private[sql] val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
+  private[sql] var selectsAllColumns: Boolean                     = false
+  // a SELECT whose rows are documents of one collection: ResultSet.updateRow/deleteRow can address them by _id
+  private[mongodb] var updatableSource: Boolean = false
+  // result label -> field of the collection for the plain columns of the select list; the labels of expressions have no source field
+  private[sql] val updatePaths: mutable.LinkedHashMap[String, String] = mutable.LinkedHashMap.empty
+  private[sql] val expressionLabels: mutable.Set[String]              = mutable.Set.empty
+
+  /** The field of the collection a result column reads (the target of `ResultSet.update*`), `None` for an expression or an unknown label. */
+  private[mongodb] def updateSourcePath(label: String): Option[String] =
+    updatePaths.get(label).orElse(if (selectsAllColumns && !expressionLabels.contains(label)) Some(label) else None)
+  // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
+  private[sql] var groupsByColumns: Boolean = false
+  // structured JDBC parameters (document, array) by the name of their placeholder; set before the statement is converted
+  private[sql] var structuredParameters: Map[String, org.bson.BsonValue] = Map.empty
+  private[sql] val countLabels: mutable.ListBuffer[String]               = mutable.ListBuffer.empty
+  // the table of the UPDATE: the name and the alias (a table with an alias can only be qualified with the alias)
+  private[sql] var updateTableName: String          = ""
+  private[sql] var updateTableAlias: Option[String] = None
+  private[sql] var updateTableParts: List[String]   = List.empty
+
+  private[mongodb] def this(statement: net.sf.jsqlparser.statement.Statement, parameters: Map[String, org.bson.BsonValue]) = {
     this()
+    this.structuredParameters = parameters
+    convertStatementGuarded(statement)
+  }
 
+  // a statement that is nested too deep for the stack is an invalid statement like one that cannot be parsed
+  private[sql] def convertStatementGuarded(statement: net.sf.jsqlparser.statement.Statement): Unit = {
+    try convertStatement(statement)
+    catch {
+      case e: StackOverflowError => throw new SQLException("The given SQL is nested too deep.", e)
+    }
+  }
+
+  private[sql] def convertStatement(statement: net.sf.jsqlparser.statement.Statement): Unit = {
+    UnsupportedClauses.check(statement)
     if (classOf[Select].isAssignableFrom(statement.getClass)) {
       val select = statement.asInstanceOf[Select]
       convertSelectStatement(select)
@@ -91,7 +121,7 @@ class MongoSqlQueryHolder {
     }
     else if (classOf[Drop].isAssignableFrom(statement.getClass)) {
       val drop = statement.asInstanceOf[Drop]
-      drop.getType.toUpperCase match {
+      drop.getType.toUpperCase(java.util.Locale.ROOT) match {
         case "TABLE" =>
           sqlCommandType = SQLCommandType.DropTable
           sqlTable = drop.getName
@@ -130,29 +160,80 @@ class MongoSqlQueryHolder {
     }
     else if (classOf[ShowStatement].isAssignableFrom(statement.getClass)) {
       val unsupportedStatement = statement.asInstanceOf[ShowStatement]
-      unsupportedStatement.getName.trim.toUpperCase match {
+      unsupportedStatement.getName.trim.toUpperCase(java.util.Locale.ROOT) match {
         case "DATABASES" =>
           sqlCommandType = SQLCommandType.ShowDatabases
         case "SCHEMAS" =>
           sqlCommandType = SQLCommandType.ShowDatabases
-        case _ =>
+        case other =>
+          throw new SqlCommandNotSupportedException(s"not supported sql command <SHOW $other>")
       }
     }
     else {
       throw new SqlCommandNotSupportedException(s"not supported sql command type <${statement.getClass.getSimpleName}>")
     }
-    ""
+  }
+
+  def this(statement: net.sf.jsqlparser.statement.Statement) = {
+    this(statement, Map.empty[String, org.bson.BsonValue])
   }
 
   def getCollection: String = {
-    Option(sqlTable).map(_.getFullyQualifiedName.replace(".", CollectionSeparator).replace("'", "").replace("\"", "").replace("`", "")).orNull
+    // every part is unquoted like a column name ("x""y" is x"y); the parts are joined with the collection separator
+    Option(sqlTable)
+      .map(
+        t =>
+          splitName(t.getFullyQualifiedName)
+            .map(
+              part => unquoteName(part.trim).replace("'", "")
+            )
+            .mkString(CollectionSeparator)
+      )
+      .orNull
   }
 
-  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] = {
+  def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] =
+    runWithTimeout(provider, allowDiskUsage, maxRows, None, RunOptions())
+
+  /** Like `run`, but every server operation gets `maxTime` as operation timeout: the driver sends it as `maxTimeMS`, so the server stops the operation after
+    * that time (error `MaxTimeMSExpired`, a `MongoOperationTimeoutException` in the driver). `Duration.Inf` or zero means no limit.
+    */
+  def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration): Observable[Document] =
+    runWithTimeout(
+      provider,
+      allowDiskUsage,
+      maxRows,
+      Some(maxTime).filter(
+        t => t.isFinite && t > Duration.Zero
+      ),
+      RunOptions()
+    )
+
+  private[mongodb] def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration, options: RunOptions): Observable[Document] =
+    runWithTimeout(
+      provider,
+      allowDiskUsage,
+      maxRows,
+      Some(maxTime).filter(
+        t => t.isFinite && t > Duration.Zero
+      ),
+      options
+    )
+
+  private[sql] def runWithTimeout(
+    provider: DatabaseProvider,
+    allowDiskUsage: Boolean,
+    maxRows: Int,
+    maxTime: Option[Duration],
+    options: RunOptions
+  ): Observable[Document] = {
+    def collection(name: String): MongoCollection[Document] = {
+      val plain = provider.collection(name)
+      maxTime.fold(plain)(plain.withTimeout(_))
+    }
     sqlCommandType match {
       case SQLCommandType.Insert =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .insertMany(documentsToInsert.toList)
           .map(
             e => {
@@ -167,43 +248,55 @@ class MongoSqlQueryHolder {
           )
 
       case SQLCommandType.Select =>
-        // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
-        val pipeline           = if (maxRows > 0) aggregatePipeline.toList :+ Document("$limit" -> maxRows) else aggregatePipeline.toList
-        val originalObservable = provider.dao(getCollection).findAggregated(pipeline, allowDiskUsage)
-        originalObservable
+        if (constantRow.isDefined) {
+          SingleObservable(constantRow.get)
+        }
+        else {
+          // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
+          val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows, options.rowId)
+          val aggregated = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
+          options.batchSize.fold(aggregated) {
+            size =>
+              val batched = aggregated.batchSize(size)
+              // CSOT is an alpha API of the driver, used through the Scala wrapper only: with a time limit each batch gets its own timeout
+              if (maxTime.isDefined) batched.timeoutMode(TimeoutMode.ITERATION) else batched
+          }
+        }
 
       case SQLCommandType.Update =>
-        val updateSet = setElement.getOrElse(throw new IllegalArgumentException("update set element must be defined"))
-        provider
-          .dao(getCollection)
-          .updateMany(getUpdateOrDeleteFilter, Map("$set" -> updateSet))
-          .map(
-            e =>
-              org.mongodb.scala.Document("modifiedCount" -> e.getModifiedCount, "matchedCount" -> e.getMatchedCount, "wasAcknowledged" -> e.wasAcknowledged())
-          )
+        val updated = updatePipeline match {
+          case Some(stages) =>
+            collection(getCollection).updateMany(getUpdateOrDeleteFilter, stages)
+          case None =>
+            val updateSet = setElement.getOrElse(throw new IllegalArgumentException("update set element must be defined"))
+            collection(getCollection).updateMany(getUpdateOrDeleteFilter, Map("$set" -> updateSet))
+        }
+        updated.map(
+          e => org.mongodb.scala.Document("modifiedCount" -> e.getModifiedCount, "matchedCount" -> e.getMatchedCount, "wasAcknowledged" -> e.wasAcknowledged())
+        )
 
       case SQLCommandType.Delete =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .deleteMany(getUpdateOrDeleteFilter)
           .map(
             e => org.mongodb.scala.Document("deletedCount" -> e.getDeletedCount, "wasAcknowledged" -> e.wasAcknowledged())
           )
 
       case SQLCommandType.CreateIndex =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .createIndex(setElement.get, indexOptions.get)
           .map(
             e => org.mongodb.scala.Document("indexName" -> e)
           )
 
       case SQLCommandType.DropIndex =>
-        val collectionName = sqlTable.getSchemaName
-        val indexName      = sqlTable.getName
-        provider
-          .dao(collectionName)
-          .dropIndexForName(indexName, new DropIndexOptions().maxTime(1, TimeUnit.MINUTES))
+        val collectionName = unquoteName(sqlTable.getSchemaName.trim)
+        val indexName      = unquoteName(sqlTable.getName.trim)
+        // without a statement timeout the index drop waits at most one minute on the server
+        val dropped =
+          if (maxTime.isDefined) collection(collectionName).dropIndex(indexName)
+          else collection(collectionName).dropIndex(indexName, new DropIndexOptions().maxTime(1, TimeUnit.MINUTES))
+        dropped
           .map(
             _ => org.mongodb.scala.Document("indexName" -> indexName)
           )
@@ -215,16 +308,14 @@ class MongoSqlQueryHolder {
         provider.databases
 
       case SQLCommandType.DropTable =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .drop()
           .map(
             _ => org.mongodb.scala.Document("wasAcknowledged" -> true)
           )
 
       case SQLCommandType.CreateTable =>
-        provider
-          .dao(getCollection)
+        collection(getCollection)
           .createIndex(Map("_id" -> 1))
           .map(
             _ => org.mongodb.scala.Document("created" -> true)
@@ -255,694 +346,144 @@ class MongoSqlQueryHolder {
 
   def getKeysFromSelect: List[String] = keysFromSelect.toList
 
-  // a qualified or nested suffix match (e.g. `x._id`) is intentionally treated as the field itself
+  /** The select list in order: the label of every column (the alias, otherwise the column name without its table qualifier) and the markers `*` and `alias.*`
+    * for the expanded columns. Used for the column labels of the JDBC ResultSetMetaData.
+    */
+  def getSelectColumns: List[String] = selectColumns.toList
+
+  // a qualified or nested suffix match (e.g. `x._id`) is intentionally treated as the field itself;
+  // `*` selects every field. An aliased expression (`_id AS docId`) is returned under its alias, so the source field is not kept.
   def selectsField(name: String): Boolean =
-    keysFromSelect.exists(
+    selectsAllColumns || keysFromSelect.exists(
       key => key.equalsIgnoreCase(name) || key.substring(key.lastIndexOf('.') + 1).equalsIgnoreCase(name)
     )
 
-  def hasFunctionCallInSelect: Boolean = keepOneDocument
+  /** The select list contains a function call: an aggregate function or another function like `lower(name)`, also inside a function or arithmetic. Always false
+    * with DISTINCT.
+    */
+  def hasFunctionCallInSelect: Boolean = functionInSelect
 
-  private def getUpdateOrDeleteFilter: Bson = {
+  /** The select list contains an aggregate function (`count(*)`, `max(age)`), also inside a function or arithmetic (`round(avg(age))`). Without GROUP BY and
+    * DISTINCT such a query is one row. Always false with DISTINCT.
+    */
+  def hasAggregateInSelect: Boolean = keepOneDocument
+
+  /** The statement is an INSERT. */
+  private[mongodb] def isInsert: Boolean = sqlCommandType == SQLCommandType.Insert
+
+  /** The documents of an INSERT (one per `VALUES` row). */
+  private[mongodb] def insertDocuments: Seq[Document] = documentsToInsert.toList
+
+  /** The statement is a SELECT (only a SELECT can be read as a stream). */
+  private[mongodb] def isSelect: Boolean = sqlCommandType == SQLCommandType.Select
+
+  /** The statement returns rows (a query, SHOW TABLES/DATABASES and EXECUTE/CALL); every other statement has an update count. */
+  private[mongodb] def returnsRows: Boolean =
+    sqlCommandType == SQLCommandType.Select || sqlCommandType == SQLCommandType.ShowTables || sqlCommandType == SQLCommandType.ShowDatabases ||
+      sqlCommandType == SQLCommandType.Execute
+
+  /** GROUP BY or DISTINCT: an empty input gives no row. */
+  private[mongodb] def hasGroupingColumns: Boolean = groupsByColumns
+
+  /** The pipeline stages built for the query. */
+  private[mongodb] def getAggregatePipeline: List[Document] = aggregatePipeline.toList
+
+  /** The pipeline stages including the stages of the run options (`excludeUnselectedId`). */
+  private[mongodb] def getAggregatePipeline(excludeUnselectedId: Boolean): List[Document] = buildPipeline(excludeUnselectedId, 0)
+
+  // the stages of the query, a further $limit for maxRows and, for a SELECT that does not select _id, the removal of _id as last stage
+  private[sql] def buildPipeline(excludeUnselectedId: Boolean, maxRows: Int, rowId: Option[org.bson.BsonValue] = None): List[Document] = {
+    // one row by its _id: the stages that pick rows by position (OFFSET, LIMIT) would drop it, the order does not matter
+    // the WHERE is dropped as well: the row is read as stored (JDBC refreshRow: the latest value in the database), also after updateRow changed a column of the WHERE
+    val stages = rowId.fold(aggregatePipeline.toList)(
+      id =>
+        Document("$match" -> Document("_id" -> id)) :: aggregatePipeline.toList.filterNot(
+          stage => stage.keys.exists(Set("$skip", "$limit", "$sort").contains) || whereStages.exists(_ eq stage)
+        )
+    )
+    val limited = if (maxRows > 0) stages :+ Document("$limit" -> maxRows) else stages
+    if (excludeUnselectedId && sqlCommandType == SQLCommandType.Select && !selectsField("_id")) limited :+ Document("$project" -> Document("_id" -> 0))
+    else limited
+  }
+
+  /** The labels of the count(...) columns, which are 0 for an empty input without GROUP BY. */
+  private[mongodb] def getCountColumns: List[String] = countLabels.toList
+
+  private[sql] def getUpdateOrDeleteFilter: Bson = {
     updateOrDeleteFilter.getOrElse(Map.empty).toMap
   }
 
-  private def convertValue(expression: Expression): Any = {
-    expression match {
-      case e: net.sf.jsqlparser.expression.LongValue   => e.getValue
-      case e: net.sf.jsqlparser.expression.DoubleValue => e.getValue
-      case e: net.sf.jsqlparser.expression.StringValue =>
-        e.getNotExcapedValue
-      case e: net.sf.jsqlparser.expression.BooleanValue   => e.getValue
-      case e: net.sf.jsqlparser.expression.DateValue      => e.getValue
-      case e: net.sf.jsqlparser.expression.TimeValue      => e.getValue
-      case e: net.sf.jsqlparser.expression.TimestampValue => e.getValue
-      case e: net.sf.jsqlparser.expression.DateTimeLiteralExpression if e.getType != net.sf.jsqlparser.expression.DateTimeLiteralExpression.DateTime.TIME =>
-        dateTimeLiteralToDate(e.getValue.stripPrefix("'").stripSuffix("'"))
-      case _: net.sf.jsqlparser.expression.NullValue => null
-      case e: Concat                                 => Map("$concat" -> List(convertValue(e.getLeftExpression), convertValue(e.getRightExpression)))
-      case t: net.sf.jsqlparser.expression.TimeKeyExpression =>
-        t.getStringValue.toUpperCase match {
-          case "CURRENT_TIMESTAMP" => new Date()
-          case "NOW"               => new Date()
-          case _                   => t.getStringValue
-        }
-      case e: net.sf.jsqlparser.schema.Column =>
-        val name = e.getColumnName
-        Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
-      case e: SignedExpression => convertValue(e.getExpression)
-      case e: ArrayConstructor => e.toString
-      case _ =>
-        throw new IllegalArgumentException("not supported value type")
-    }
-  }
-
-  // values without time zone offset are interpreted in the default time zone like SQL TIMESTAMP without time zone in JDBC
-  private def dateTimeLiteralToDate(value: String): Date = {
-    val isoValue = value.trim.replace(' ', 'T')
-    val instant = Try(OffsetDateTime.parse(isoValue).toInstant)
-      .orElse(Try(LocalDateTime.parse(isoValue).atZone(ZoneId.systemDefault()).toInstant))
-      .orElse(Try(LocalDate.parse(isoValue).atStartOfDay(ZoneId.systemDefault()).toInstant))
-      .getOrElse(throw new IllegalArgumentException(s"not supported date value <$value>"))
-    Date.from(instant)
-  }
-
-  private def parseWhere(ex: Expression, queryMap: mutable.Map[String, Any], statementToIgnore: List[Expression]): Unit = {
-    if (statementToIgnore.isEmpty || statementToIgnore.filter(_ != ex).nonEmpty) {
-      ex match {
-        case e: EqualsTo =>
-          queryMap.put(e.getLeftExpression.toString, Map("$eq" -> convertValue(e.getRightExpression)))
-        case e: NotEqualsTo =>
-          queryMap.put(e.getLeftExpression.toString, Map("$ne" -> convertValue(e.getRightExpression)))
-        case e: GreaterThan =>
-          queryMap.put(e.getLeftExpression.toString, Map("$gt" -> convertValue(e.getRightExpression)))
-        case e: GreaterThanEquals =>
-          queryMap.put(e.getLeftExpression.toString, Map("$gte" -> convertValue(e.getRightExpression)))
-        case e: MinorThan =>
-          queryMap.put(e.getLeftExpression.toString, Map("$lt" -> convertValue(e.getRightExpression)))
-        case e: Between =>
-          val fieldName = e.getLeftExpression.toString
-          if (e.isNot) {
-            queryMap.put(
-              "$or",
-              List(
-                Map(fieldName -> Map("$lte" -> convertValue(e.getBetweenExpressionStart))),
-                Map(fieldName -> Map("$gte" -> convertValue(e.getBetweenExpressionEnd)))
-              )
-            )
-          }
-          else {
-            queryMap.put(
-              "$and",
-              List(
-                Map(fieldName -> Map("$gte" -> convertValue(e.getBetweenExpressionStart))),
-                Map(fieldName -> Map("$lte" -> convertValue(e.getBetweenExpressionEnd)))
-              )
-            )
-          }
-        case e: MinorThanEquals =>
-          queryMap.put(e.getLeftExpression.toString, Map("$lte" -> convertValue(e.getRightExpression)))
-        case e: OrExpression =>
-          val left  = mutable.Map[String, Any]()
-          val right = mutable.Map[String, Any]()
-          parseWhere(e.getLeftExpression, left, statementToIgnore)
-          parseWhere(e.getRightExpression, right, statementToIgnore)
-          queryMap.put("$or", List(left, right))
-        case e: NotExpression =>
-          val right = mutable.Map[String, Any]()
-          parseWhere(e.getExpression, right, statementToIgnore)
-          right.keys.foreach(
-            k => queryMap.put(k, Map("$not" -> right(k)))
-          )
-        case e: AndExpression =>
-          val left  = mutable.Map[String, Any]()
-          val right = mutable.Map[String, Any]()
-          parseWhere(e.getLeftExpression, left, statementToIgnore)
-          parseWhere(e.getRightExpression, right, statementToIgnore)
-          queryMap.put("$and", List(left, right))
-        case e: ParenthesedExpressionList[Expression] =>
-          e.asScala.foreach(
-            ex => parseWhere(ex, queryMap, statementToIgnore)
-          )
-        case e: InExpression =>
-          val value = e.getRightExpression match {
-            case l: ParenthesedExpressionList[Expression] => l.asScala.map(convertValue)
-            case i: Any                                   => throw new IllegalArgumentException(s"${i.getClass.getSimpleName} not supported")
-          }
-          val functionName = if (e.isNot) "$nin" else "$in"
-          queryMap.put(e.getLeftExpression.toString, Map(functionName -> value))
-        case e: LikeExpression =>
-          val pattern = e.getRightExpression match {
-            case s: net.sf.jsqlparser.expression.StringValue => s.getNotExcapedValue
-            case _                                           => throw new IllegalArgumentException("LIKE requires a string literal")
-          }
-          val escape = Option(e.getEscape).map {
-            case s: net.sf.jsqlparser.expression.StringValue if s.getNotExcapedValue.length == 1 => s.getNotExcapedValue.charAt(0)
-            case _ => throw new IllegalArgumentException("LIKE ESCAPE requires a single character string literal")
-          }
-          val value = Map("$regex" -> MongoSqlQueryHolder.likeToRegex(pattern, escape), "$options" -> "is")
-          if (e.isNot) {
-            queryMap.put(e.getLeftExpression.toString, Map("$not" -> value))
-          }
-          else {
-            queryMap.put(e.getLeftExpression.toString, value)
-          }
-        case e: IsNullExpression =>
-          if (e.isNot) {
-            queryMap.put(e.getLeftExpression.toString, Map("$ne" -> null))
-          }
-          else {
-            queryMap.put(e.getLeftExpression.toString, Map("$eq" -> null))
-          }
-        case _ =>
-          throw new IllegalArgumentException("not supported where expression")
-      }
-    }
-  }
-
-  private def convertSelectStatement(select: Select): Unit = {
-    select.getSelectBody match {
-      case plainSelect: PlainSelect =>
-        val selectItems   = Option(plainSelect.getSelectItems).map(_.asScala).getOrElse(List.empty)
-        val maybeDistinct = Option(plainSelect.getDistinct)
-
-        selectItems.foreach(
-          sI => {
-            if (classOf[net.sf.jsqlparser.expression.Function].isAssignableFrom(sI.getExpression.getClass)) {
-              keepOneDocument = maybeDistinct.isEmpty
-            }
-            sI match {
-              case se: SelectItem[Expression] =>
-                val expressionName = se.getExpression.toString
-                val keyFromSelect  = Option(se.getAlias).map(_.getName).getOrElse(expressionName)
-                if (keyFromSelect != "*") {
-                  keysFromSelect += keyFromSelect
-                }
-            }
-          }
-        )
-        val aliasList = ArrayBuffer[String]()
-        sqlCommandType = SQLCommandType.Select
-        def convertFromItemToTable(fromItem: FromItem): Table = {
-          val tableName = Option(fromItem.getAlias)
-            .map(
-              a => fromItem.toString.replace(a.toString, "")
-            )
-            .getOrElse(fromItem)
-            .toString
-          new Table(tableName)
-        }
-        sqlTable = convertFromItemToTable(plainSelect.getFromItem)
-        alias = Option(plainSelect.getFromItem.getAlias).map(
-          alias => {
-            val aliasName = alias.getName
-            aliasList += aliasName
-            aggregatePipeline += Map("$project" -> Map("_id" -> 0, aliasName -> "$$ROOT"))
-            aliasName
-          }
-        )
-        var matchedJoinStatement: List[Expression] = List.empty
-        Option(plainSelect.getJoins)
-          .map(_.asScala)
-          .getOrElse(List.empty)
-          .foreach(
-            join => {
-              var lookupMap = Map[String, Any]()
-              join.getRightItem.getAlias match {
-                case null =>
-                  lookupMap += "from" -> join.getRightItem.toString
-                  lookupMap += "as"   -> join.getRightItem.toString
-                case _ =>
-                  lookupMap += "from" -> join.getRightItem.toString.replace(join.getRightItem.getAlias.toString, "")
-                  lookupMap += "as"   -> join.getRightItem.getAlias.getName
-              }
-              val joinCollectionPrefix = s"${lookupMap("as")}."
-
-              if (join.getOnExpressions != null && !join.getOnExpressions.isEmpty) {
-                join.getOnExpressions.asScala.foreach(
-                  e => {
-                    val equalsTo = e.asInstanceOf[EqualsTo]
-                    aliasList += lookupMap("as").toString
-                    val primaryCollectionPrefix = s"${alias.getOrElse(sqlTable)}."
-                    val expressionList = List(equalsTo.getLeftExpression.toString, equalsTo.getRightExpression.toString)
-                      .filter(
-                        e => e.contains(joinCollectionPrefix) || e.contains(primaryCollectionPrefix)
-                      )
-                    if (expressionList.size == 2) {
-                      expressionList.foreach {
-                        exp =>
-                          if (exp.contains(primaryCollectionPrefix)) {
-                            lookupMap += "localField" -> exp
-                          }
-                          if (exp.contains(joinCollectionPrefix)) {
-                            lookupMap += "foreignField" -> exp.replace(joinCollectionPrefix, "")
-                          }
-                      }
-                    }
-                    else {
-                      throw new IllegalArgumentException("join on expression must contain collection and lookup collection")
-                    }
-                  }
-                )
-              }
-              else {
-                val joinStatemt = findEqualStatements(plainSelect.getWhere)
-                  .filter(
-                    stmt => stmt.getLeftExpression.isInstanceOf[Column] && stmt.getRightExpression.isInstanceOf[Column]
-                  )
-                  .filter(
-                    stmt => {
-                      val tableName = Option(plainSelect.getFromItem.getAlias)
-                        .map(_.getName)
-                        .getOrElse(join.getFromItem.toString.replace(plainSelect.getFromItem.getAlias.toString, ""))
-                      val joinTableName =
-                        Option(join.getFromItem.getAlias).map(_.getName).getOrElse(join.getFromItem.toString.replace(join.getFromItem.getAlias.toString, ""))
-                      val leftMatch = stmt.getLeftExpression
-                        .asInstanceOf[Column]
-                        .getTable
-                        .getName
-                        .equalsIgnoreCase(joinTableName) || stmt.getRightExpression.asInstanceOf[Column].getTable.getName.equalsIgnoreCase(tableName)
-                      val rightMatch = stmt.getLeftExpression
-                        .asInstanceOf[Column]
-                        .getTable
-                        .getName
-                        .equalsIgnoreCase(tableName) || stmt.getRightExpression.asInstanceOf[Column].getTable.getName.equalsIgnoreCase(joinTableName)
-                      leftMatch || rightMatch
-                    }
-                  )
-                val letFields   = mutable.Map[String, Any]()
-                val matchFields = ArrayBuffer[List[String]]()
-                var i           = 0
-                joinStatemt.foreach(
-                  stmt => {
-                    val variableName = s"localVariable$i"
-                    letFields += variableName -> ("$" + stmt.getLeftExpression.toString.replace(joinCollectionPrefix, ""))
-                    matchFields += List(variableName, stmt.getRightExpression.toString.replace(joinCollectionPrefix, ""))
-                    matchedJoinStatement = List(stmt)
-                    i += 1
-                  }
-                )
-                lookupMap += "let" -> letFields
-                lookupMap += "pipeline" -> List(
-                  Map(
-                    "$match" -> Map(
-                      "$expr" ->
-                        Map(
-                          "$and" -> matchFields
-                            .map(
-                              f => Map("$eq" -> List(("$$" + f.head), ("$" + f.last)))
-                            )
-                            .toList
-                        )
-                    )
-                  )
-                )
-              }
-
-              aggregatePipeline += Map("$lookup" -> lookupMap)
-              aggregatePipeline += Map("$unwind" -> Map("path" -> s"$$${lookupMap("as")}", "preserveNullAndEmptyArrays" -> false))
-            }
-          )
-        Option(plainSelect.getWhere).foreach {
-          where =>
-            val filterQuery = mutable.Map[String, Any]()
-            parseWhere(where, filterQuery, matchedJoinStatement)
-            aggregatePipeline += Map("$match" -> filterQuery)
-        }
-        val maybeGroupByElement = Option(plainSelect.getGroupBy)
-        maybeGroupByElement.foreach(
-          gbEl => {
-            val groupBy = gbEl.getGroupByExpressionList.getExpressions.asScala.map(_.toString).toList
-            val groupId = mutable.Map[String, Any]()
-            val group   = mutable.Map[String, Any]()
-            groupBy.foreach(
-              g => groupId += g -> ("$" + g)
-            )
-            selectItems.foreach {
-              case e: SelectItem[Expression] =>
-                val expressionName = e.getExpression.toString
-                if (expressionName.toLowerCase().contains("count")) {
-                  group += expressionName -> Map("$sum" -> 1)
-                }
-                else {
-                  if (!groupBy.contains(expressionName)) {
-                    val espr = expressionName
-                      .split('(')
-                      .map(_.trim.replace(")", ""))
-                      .map(
-                        s => ("$" + s)
-                      )
-                    if (espr.head.equalsIgnoreCase("max")) {
-                      group += expressionName -> Map(espr.head -> espr.last)
-                    }
-                    else {
-                      group += expressionName -> Map(espr.head -> espr.last)
-                    }
-                  }
-                }
-            }
-            val groupMap = Map("_id" -> groupId) ++ group.toMap ++ groupId.keys
-              .map(
-                s => s -> Map("$first" -> ("$" + s))
-              )
-              .toMap
-            aggregatePipeline += Map("$group" -> groupMap)
-          }
-        )
-        if (maybeGroupByElement.isEmpty && keepOneDocument) {
-          val group      = mutable.Map[String, Any]()
-          val idGroupMap = mutable.Map()
-          selectItems.foreach {
-            case se: SelectItem[Expression] =>
-              val expressionName = se.getExpression.toString
-              if (expressionName.toLowerCase().contains("count")) {
-                group += expressionName -> Map("$sum" -> 1)
-              }
-              else {
-                val espr = expressionName
-                  .split('(')
-                  .map(_.trim.replace(")", ""))
-                  .map(
-                    s => ("$" + s)
-                  )
-                val functionName: String = espr.head.toLowerCase match {
-                  case "$max" => "$last"
-                  case "$min" => "$first"
-                  case _      => espr.head
-                }
-                val expression = if (functionName.equalsIgnoreCase(espr.last)) Map("$first" -> espr.last) else Map(functionName -> espr.last)
-                group += expressionName -> expression
-              }
-          }
-
-          val groupMap = Map("_id" -> idGroupMap) ++ group.toMap
-          aggregatePipeline += Map("$group" -> groupMap)
-        }
-        Option(plainSelect.getOrderByElements).foreach {
-          orderBy =>
-            aggregatePipeline += Map(
-              "$sort" -> orderBy.asScala
-                .map(
-                  e => e.getExpression.toString -> (if (e.isAsc) 1 else -1)
-                )
-                .toMap
-            )
-        }
-        Option(plainSelect.getHaving()).foreach {
-          having =>
-            val filterQuery = mutable.Map[String, Any]()
-            parseWhere(having, filterQuery, matchedJoinStatement)
-            aggregatePipeline += Map("$match" -> filterQuery)
-        }
-        val hasAllColumns = selectItems.exists(
-          i => i.toString.equalsIgnoreCase("*")
-        )
-        if (selectItems.nonEmpty && !hasAllColumns) {
-          val addFields = selectItems.filter {
-            case e: SelectItem[Expression] =>
-              e.getAlias match {
-                case null => false
-                case _ =>
-                  true
-              }
-            case _ => false
-          }
-          val fields: Map[String, Any] = addFields
-            .map(_.asInstanceOf[SelectItem[Expression]])
-            .map(
-              e => e.getAlias.getName -> ("$" + e.getExpression.toString)
-            )
-            .toMap
-
-          if (fields.nonEmpty) {
-            aggregatePipeline += Map("$addFields" -> fields)
-          }
-          aggregatePipeline += Map(
-            "$project" -> selectItems
-              .filterNot(
-                s => s.toString.equalsIgnoreCase("*")
-              )
-              .map {
-                case e: SelectItem[Expression] =>
-                  e.getAlias match {
-                    case null =>
-                      var expressionName = e.getExpression.toString
-                      var removedPrefix  = false
-                      if (expressionName.startsWith("(")) {
-                        expressionName = expressionName.substring(1)
-                        removedPrefix = true
-                      }
-                      if (removedPrefix && expressionName.endsWith(")")) {
-                        expressionName = expressionName.substring(0, expressionName.length - 1)
-                      }
-                      expressionName = expressionName.trim
-                      expressionName -> 1
-                    case _ =>
-                      e.getAlias.getName -> 1
-                  }
-                case _ => throw new IllegalArgumentException("not supported sql command type")
-              }
-              .toMap
-          )
-
-        }
-        if (aliasList.nonEmpty) {
-          aliasList += "$$ROOT"
-          aggregatePipeline += Map(
-            "$replaceWith" -> Map(
-              "$mergeObjects" -> aliasList
-                .map(
-                  string => if (string.startsWith("$")) string else "$" + string
-                )
-                .toList
-            )
-          )
-        }
-        maybeDistinct.foreach {
-          _ =>
-            val groupMap: mutable.Map[String, Any] = mutable.Map()
-            selectItems.foreach {
-              case e: SelectItem[Expression] =>
-                var expressionName = e.getExpression.toString
-                var prefixRemoved  = false
-                if (expressionName.startsWith("(")) {
-                  expressionName = expressionName.substring(1)
-                  prefixRemoved = true
-                }
-                if (prefixRemoved && expressionName.endsWith(")")) {
-                  expressionName = expressionName.substring(0, expressionName.length - 1)
-                }
-                expressionName = expressionName.trim
-                if (expressionName.contains("count")) {
-                  groupMap += expressionName -> Map("$sum" -> 1)
-                }
-                else {
-                  val espr = expressionName
-                    .split('(')
-                    .map(_.trim.replace(")", ""))
-                    .map(
-                      s => ("$" + s)
-                    )
-                  if (espr.head.equalsIgnoreCase(espr.last)) {
-                    groupMap += expressionName -> Map("$first" -> espr.last)
-                  }
-                  else {
-                    groupMap += expressionName -> Map(espr.head -> espr.last)
-                  }
-                }
-            }
-            groupMap.put(
-              "_id",
-              groupMap.keys
-                .map(
-                  s => s -> ("$" + s)
-                )
-                .toMap
-            )
-            aggregatePipeline += Map("$group" -> groupMap.toMap)
-            if (plainSelect.getOrderByElements != null) {
-              aggregatePipeline += Map(
-                "$sort" -> plainSelect.getOrderByElements.asScala
-                  .map(
-                    e => e.getExpression.toString -> (if (e.isAsc) 1 else -1)
-                  )
-                  .toMap
-              )
-            }
-        }
-        Option(plainSelect.getOffset).foreach {
-          offset =>
-            aggregatePipeline += Map("$skip" -> convertValue(offset.getOffset))
-        }
-        Option(plainSelect.getLimit).foreach {
-          limit =>
-            aggregatePipeline += Map("$limit" -> convertValue(limit.getRowCount))
-        }
-      case _ => throw new IllegalArgumentException("not supported sql command type")
-    }
-  }
-
-  private def findEqualStatements(getWhere: Expression) = {
-    val equalStatements = ArrayBuffer[EqualsTo]()
-    def findEqualStatementsRec(expression: Expression): Unit = {
-      expression match {
-        case e: EqualsTo =>
-          equalStatements += e
-        case e: AndExpression =>
-          findEqualStatementsRec(e.getLeftExpression)
-          findEqualStatementsRec(e.getRightExpression)
-        case e: OrExpression =>
-          findEqualStatementsRec(e.getLeftExpression)
-          findEqualStatementsRec(e.getRightExpression)
-        case _ =>
-          ""
-      }
-    }
-    findEqualStatementsRec(getWhere)
-    equalStatements
-  }
-
-  private def convertInsertStatement(insert: Insert): Unit = {
-    val columns: List[String] = Option(insert.getColumns).map(_.asScala).getOrElse(List.empty).map(_.getColumnName).toList
-    if (columns.isEmpty) {
-      throw new IllegalArgumentException("column names must be specified")
-    }
-    var singleDocumentCreated                 = false
-    val baseExpressionList: ExpressionList[_] = insert.getSelect.getValues.getExpressions
-    baseExpressionList.asScala.foreach {
-      case e: ParenthesedExpressionList[Expression] =>
-        val document = mutable.Map[String, Any]()
-        columns.foreach(
-          colName => document += colName -> convertValue(e.get(columns.indexOf(colName)))
-        )
-        documentsToInsert += document.toMap
-      case _ =>
-        try {
-          if (!singleDocumentCreated) {
-            val document = mutable.Map[String, Any]()
-            columns.foreach(
-              colName => document += colName -> convertValue(baseExpressionList.get(columns.indexOf(colName)).asInstanceOf[Expression])
-            )
-            documentsToInsert += document.toMap
-          }
-          singleDocumentCreated = true
-        }
-        catch {
-          case t: Throwable =>
-            throw new IllegalArgumentException("not supported expression list")
-        }
-    }
-
-    sqlCommandType = SQLCommandType.Insert
-    sqlTable = insert.getTable
-  }
-
-  private def convertUpdateStatement(update: Update): Unit = {
-    val filter = Option(update.getWhere)
-      .map {
-        where =>
-          val filterQuery = mutable.Map[String, Any]()
-          parseWhere(where, filterQuery, List.empty)
-          filterQuery.toMap
-      }
-      .getOrElse(Map.empty)
-    updateOrDeleteFilter = Some(filter)
-
-    val updateSetElement = mutable.Map[String, Any]()
-    Option(update.getUpdateSets)
-      .map(_.asScala)
-      .getOrElse(List.empty)
-      .foreach(
-        set => {
-          val columns: List[String] = Option(set.getColumns).map(_.asScala).getOrElse(List.empty).map(_.getColumnName).toList
-          if (columns.isEmpty) {
-            throw new IllegalArgumentException("column names must be specified")
-          }
-          columns
-            .foreach(
-              colName => updateSetElement += colName -> convertValue(set.getValue(columns.indexOf(colName)))
-            )
-        }
-      )
-    if (updateSetElement.nonEmpty) {
-      this.setElement = Some(updateSetElement.toMap)
-    }
-    sqlCommandType = SQLCommandType.Update
-    sqlTable = update.getTable
-  }
-
-  private def convertDeleteStatement(delete: Delete): Unit = {
-    val filter = Option(delete.getWhere)
-      .map {
-        where =>
-          val filterQuery = mutable.Map[String, Any]()
-          parseWhere(where, filterQuery, List.empty)
-          filterQuery.toMap
-      }
-      .getOrElse(Map.empty)
-    updateOrDeleteFilter = Some(filter)
-    sqlCommandType = SQLCommandType.Delete
-    sqlTable = delete.getTable
-  }
-
-  private def convertCreateIndexStatement(createIndex: CreateIndex): Unit = {
-    sqlTable = createIndex.getTable
-    sqlCommandType = SQLCommandType.CreateIndex
-    val mongoIndexOptions = IndexOptions()
-    val indexToCreate     = Option(createIndex.getIndex).getOrElse(throw new IllegalArgumentException("index must be defined"))
-    mongoIndexOptions.name(indexToCreate.getName)
-    indexToCreate.getType match {
-      case "UNIQUE" =>
-        mongoIndexOptions.unique(true)
-      case _ =>
-        ""
-    }
-    indexOptions = Some(mongoIndexOptions)
-    setElement = Some(ascending(indexToCreate.getColumns.asScala.map(_.getColumnName).toSeq: _*))
-  }
 }
 
 object MongoSqlQueryHolder {
 
-  // SQL LIKE: consecutive % collapse to one .* (avoids catastrophic backtracking), _ matches one char, everything else is literal
-  // With an escape character, the escape followed by %, _ or the escape itself stands for that literal character; any other use is rejected.
-  private[sql] def likeToRegex(pattern: String, escape: Option[Char] = None): String = {
-    val builder            = new StringBuilder("^")
-    var previousWasPercent = false
-    var i                  = 0
-    def literal(c: Char): Unit = {
-      previousWasPercent = false
-      builder.append(RegexEscape.literal(c))
-    }
-    while (i < pattern.length) {
-      val c = pattern.charAt(i)
-      if (escape.contains(c)) {
-        if (i + 1 >= pattern.length) {
-          throw new IllegalArgumentException("LIKE pattern must not end with the escape character")
-        }
-        i += 1
-        val next = pattern.charAt(i)
-        if (next != '%' && next != '_' && !escape.contains(next)) {
-          throw new IllegalArgumentException(s"LIKE escape character must be followed by %, _ or the escape character, found '$next'")
-        }
-        literal(next)
-      }
-      else if (c == '%') {
-        if (!previousWasPercent) builder.append(".*")
-        previousWasPercent = true
-      }
-      else if (c == '_') {
-        previousWasPercent = false
-        builder.append(".")
-      }
-      else {
-        literal(c)
-      }
-      i += 1
-    }
-    builder.append("$").toString
-  }
+  // quoted text and quoted names: the definitions live in SqlNames
+  private[mongodb] val QuotedTextPattern = SqlNames.QuotedTextPattern
 
-  def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = {
-    try {
-      val stream: java.io.InputStream = new java.io.ByteArrayInputStream(sql.getBytes(charset))
-      val jSqlParser                  = new CCJSqlParser(new StreamProvider(stream, charset))
-      val statements                  = jSqlParser.Statements().getStatements.asScala
-      if (statements.size != 1) {
-        throw new IllegalArgumentException("only one statement is supported")
-      }
-      statements.head
-    }
-    catch {
-      case e: net.sf.jsqlparser.parser.ParseException =>
-        throw new SQLException("The given SQL is not parsable.", e)
-    }
-  }
+  private[mongodb] val KeywordPattern   = SqlNames.KeywordPattern
+  private[mongodb] val KeywordFunctions = SqlNames.KeywordFunctions
+
+  /** The maximum nesting depth of a WHERE condition (a chain of AND or OR terms is flat and counts as one level). */
+  val MaxWhereDepth: Int = 100
+
+  /** The maximum nesting depth of parentheses in a SQL text, checked before the text is handed to the parser (its lookahead is super-linear). */
+  val MaxParenthesisDepth: Int = 200
+
+  private[mongodb] val MaxBracketScanLength: Long = SqlParsing.MaxBracketScanLength
+
+  private[mongodb] def bracketScanLength(sql: String): Long = SqlParsing.bracketScanLength(sql)
+
+  private[mongodb] def maxParenthesisDepth(sql: String): Int = SqlParsing.maxParenthesisDepth(sql)
+
+  // number of SQL texts handed to the parser (test seam)
+  private[mongodb] def parseCount: java.util.concurrent.atomic.AtomicLong = SqlParsing.parseCount
+
+  // test seam: runs the body with a parse cache of the given size and restores the previous one afterwards
+  private[mongodb] def withParseCache[T](size: Long)(body: => T): T = SqlParsing.withParseCache(size)(body)
+
+  // test seam
+  private[mongodb] def parseCacheEstimatedSize: Long = SqlParsing.parseCacheEstimatedSize
+
+  // test seam
+  private[mongodb] def parseCacheKeys: Set[String] = SqlParsing.parseCacheKeys
+
+  // the definition lives in WhereConverter
+  private[mongodb] def likeToRegex(
+    pattern: String,
+    escape: Option[Char] = None,
+    lenientEscape: Boolean = false,
+    maxWildcards: Option[Int] = Some(WhereConverter.MaxLikeWildcards)
+  ): String = WhereConverter.likeToRegex(pattern, escape, lenientEscape, maxWildcards)
+
+  /** Parses a SQL text without using the parse cache (one-off texts, e.g. JDBC batch entries). */
+  private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(SqlParsing.parse(sql))
+
+  /** Like `apply(sql)`, the placeholders named `:name` of the SQL text are resolved with the structured values (documents and arrays of JDBC parameters), the
+    * parsed statement is shared through the parse cache.
+    */
+  private[mongodb] def withParameters(sql: String, parameters: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
+    new MongoSqlQueryHolder(SqlParsing.cachedStatement(sql), parameters)
+
+  /** Like `parseUncached`, with structured parameter values. */
+  private[mongodb] def parseUncached(sql: String, parameters: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
+    new MongoSqlQueryHolder(SqlParsing.parse(sql), parameters)
+
+  /** Parses the SQL text without the parse cache and returns a fresh statement every time. */
+  def stringToStatement(sql: String): Statement = SqlParsing.parse(sql)
+
+  @deprecated("the charset is ignored since 4.0.0, the SQL string is parsed directly", "4.0.0")
+  def stringToStatement(sql: String, charset: String = "UTF-8"): Statement = stringToStatement(sql)
 
   def apply(statement: net.sf.jsqlparser.statement.Statement): MongoSqlQueryHolder = new MongoSqlQueryHolder(statement)
 
-  def apply(sql: String, charset: String = "UTF-8"): MongoSqlQueryHolder = {
-    new MongoSqlQueryHolder(stringToStatement(sql, charset))
-  }
+  def apply(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(SqlParsing.cachedStatement(sql))
+
+  @deprecated("the charset is ignored since 4.0.0, the SQL string is parsed directly", "4.0.0")
+  def apply(sql: String, charset: String = "UTF-8"): MongoSqlQueryHolder = apply(sql)
 
 }
+
+/** Options of the JDBC read path: remove an unselected `_id`, the batch size of the cursor and `rowId`: the query runs for the one row with this `_id`
+  * (refreshRow).
+  */
+private[mongodb] case class RunOptions(excludeUnselectedId: Boolean = false, batchSize: Option[Int] = None, rowId: Option[org.bson.BsonValue] = None)

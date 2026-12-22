@@ -31,3 +31,7 @@ node_modules
 /docs/superpowers
 .superpowers
 
+
+# local review notes, never committed
+REVIEW-*.md
+SECURITY-REVIEW.md

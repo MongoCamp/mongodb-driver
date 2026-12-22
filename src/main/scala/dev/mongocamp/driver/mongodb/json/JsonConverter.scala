@@ -20,13 +20,21 @@ class JsonConverter(dropNullValues: Boolean = false, defaultShouldLogAsError: Bo
 
   def readJsonMap(fileContent: String): Map[String, Any] = {
     val decoded = decode[Map[String, Any]](fileContent)
+    decoded.swap.foreach(
+      error => logger.warn(s"Error while reading json map: ${decodeErrorMessage(error)}")
+    )
     decoded.getOrElse(Map())
   }
 
   def readJsonMapFromFile(fileName: String): Map[String, Any] = {
-    val fileContent = Resource.asString(fileName).getOrElse("{}")
+    val fileContent = Resource.asString(fileName).getOrElse {
+      logger.warn(s"Resource $fileName not found, reading an empty json map")
+      "{}"
+    }
     readJsonMap(fileContent)
   }
+
+  private[json] def decodeErrorMessage(error: io.circe.Error): String = error.getMessage
 
   def toObjectRaw[A](jsonString: String)(implicit decoder: Decoder[A]): Either[io.circe.Error, A] = {
     val decodeResponse = decode[A](jsonString)
@@ -43,13 +51,15 @@ class JsonConverter(dropNullValues: Boolean = false, defaultShouldLogAsError: Bo
 
   def toObjectOption[A](jsonString: String, shouldLogAsError: Boolean = defaultShouldLogAsError)(implicit decoder: Decoder[A]): Option[A] = {
     val decodeResponse = toObjectRaw[A](jsonString)
-    if (decodeResponse.isLeft) {
-      if (shouldLogAsError) {
-        logger.error(s"Error while decoding json: ${decodeResponse.left}")
-      }
-      else {
-        logger.debug(s"Error while decoding json: ${decodeResponse.left}")
-      }
+    decodeResponse match {
+      case Left(error) =>
+        if (shouldLogAsError) {
+          logger.error(s"Error while decoding json: ${decodeErrorMessage(error)}")
+        }
+        else {
+          logger.debug(s"Error while decoding json: ${decodeErrorMessage(error)}")
+        }
+      case Right(_) =>
     }
     decodeResponse.toOption
   }

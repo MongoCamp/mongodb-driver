@@ -11,6 +11,7 @@ import java.sql.SQLException
 import org.bson.types.ObjectId
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.model.Sorts.ascending
+import org.mongodb.scala.Document
 
 class OtherSqlSuite extends BasePersonSuite {
 
@@ -81,6 +82,7 @@ class OtherSqlSuite extends BasePersonSuite {
     assertEquals(selectResponse.head.getStringValue("indexName"), "uidx_name")
     val indices = TestDatabase.provider.collection("people").listIndexes().resultList()
     assert(indices.exists(_.getString("name") == "uidx_name"))
+    assertEquals(indices.find(_.getString("name") == "uidx_name").flatMap(_.get("unique")).exists(_.asBoolean().getValue), true)
   }
 
   test("create index with multi") {
@@ -91,6 +93,20 @@ class OtherSqlSuite extends BasePersonSuite {
     assertEquals(selectResponse.head.getStringValue("indexName"), "idx_multiname")
     val indices = TestDatabase.provider.collection("people").listIndexes().resultList()
     assert(indices.exists(_.getString("name") == "idx_multiname"))
+  }
+
+  test("create index with quoted names") {
+    val collectionName = "index_quoted_names"
+    TestDatabase.provider.collection(collectionName).drop().result()
+    TestDatabase.provider.collection(collectionName).insertOne(Document("name" -> "a", "gender" -> "m")).result()
+    MongoSqlQueryHolder(s"CREATE INDEX \"idx_quoted\" ON $collectionName (\"name\", `gender`);").run(TestDatabase.provider).resultList()
+    val index = TestDatabase.provider.collection(collectionName).listIndexes().resultList().find(_.getString("name") == "idx_quoted")
+    assertEquals(index.map(_.toBsonDocument.getDocument("key").keySet.toArray.toList.map(_.toString)), Some(List("name", "gender")))
+    TestDatabase.provider.collection(collectionName).drop().result()
+  }
+
+  test("characterization: JSqlParser does not parse a dotted column in CREATE INDEX") {
+    intercept[SQLException](MongoSqlQueryHolder("CREATE INDEX idx_nested ON index_quoted_nested (\"address\".\"city\");"))
   }
 
   test("drop index") {
@@ -142,4 +158,76 @@ class OtherSqlSuite extends BasePersonSuite {
     assertEquals(selectResponse.nonEmpty, true)
   }
 
+  test("drop index on a quoted collection name") {
+    val dao = TestDatabase.provider.dao("drop_idx\"q")
+    dao.drop().resultList()
+    try {
+      dao.insertOne(org.mongodb.scala.bson.collection.immutable.Document("a" -> 1)).resultList()
+      val collection = TestDatabase.provider.collection("drop_idx\"q")
+      collection.createIndex(ascending("a"), new IndexOptions().name("idx_q")).resultList()
+      assert(collection.listIndexes().resultList().exists(_.getString("name") == "idx_q"))
+      val response = MongoSqlQueryHolder("DROP INDEX \"drop_idx\"\"q\".idx_q").run(TestDatabase.provider).resultList()
+      assertEquals(response.head.getStringValue("indexName"), "idx_q")
+      assertEquals(collection.listIndexes().resultList().find(_.getString("name") == "idx_q"), None)
+    }
+    finally dao.drop().resultList()
+  }
+
+  test("an unknown SHOW command is rejected at construction") {
+    intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder("SHOW FOO"))
+  }
+
+  private def indexOf(collectionName: String, name: String) =
+    TestDatabase.provider.collection(collectionName).listIndexes().resultList().find(_.getString("name") == name).get.toBsonDocument
+
+  test("H1 UNIQUE is case insensitive, also in lower case") {
+    val collectionName = "h1_unique_index"
+    TestDatabase.provider.collection(collectionName).drop().result()
+    TestDatabase.provider.collection(collectionName).insertOne(Document("id" -> 1)).result()
+    MongoSqlQueryHolder(s"create unique index h1_lower on $collectionName (id)").run(TestDatabase.provider).resultList()
+    assertEquals(indexOf(collectionName, "h1_lower").getBoolean("unique").getValue, true)
+    TestDatabase.provider.collection(collectionName).drop().result()
+  }
+
+  test("H1 DESC makes a column of the index descending") {
+    val collectionName = "h1_desc_index"
+    TestDatabase.provider.collection(collectionName).drop().result()
+    TestDatabase.provider.collection(collectionName).insertOne(Document("a" -> 1, "b" -> 2)).result()
+    MongoSqlQueryHolder(s"CREATE INDEX h1_desc ON $collectionName (a DESC, b ASC)").run(TestDatabase.provider).resultList()
+    val key = indexOf(collectionName, "h1_desc").getDocument("key")
+    assertEquals(key.getNumber("a").intValue(), -1)
+    assertEquals(key.getNumber("b").intValue(), 1)
+    TestDatabase.provider.collection(collectionName).drop().result()
+  }
+
+  test("H1 another index type or a USING method is rejected") {
+    List(
+      "CREATE INDEX i ON people USING HASH (name)",
+      "CREATE INDEX i ON people (name) USING HASH",
+      "CREATE FULLTEXT INDEX i ON people (name)",
+      "CREATE SPATIAL INDEX i ON people (name)"
+    ).foreach {
+      sql =>
+        val outcome = scala.util.Try(MongoSqlQueryHolder(sql))
+        assert(
+          outcome.failed.toOption.exists(
+            e => e.isInstanceOf[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException] || e.isInstanceOf[SQLException]
+          ),
+          s"$sql: $outcome"
+        )
+    }
+    intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder("CREATE FULLTEXT INDEX i ON people (name)"))
+  }
+
+  test("H2 TRUNCATE of more than one table is rejected") {
+    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder("TRUNCATE TABLE universityGrades, people"))
+    assert(e.getMessage.contains("TRUNCATE"), e.getMessage)
+  }
+
+  test("H2 CREATE TABLE AS SELECT is rejected") {
+    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](
+      MongoSqlQueryHolder("CREATE TABLE copy_of_people AS SELECT * FROM people")
+    )
+    assert(e.getMessage.contains("CREATE TABLE ... AS SELECT"), e.getMessage)
+  }
 }

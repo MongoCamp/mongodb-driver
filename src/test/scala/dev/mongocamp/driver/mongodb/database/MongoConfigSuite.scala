@@ -8,6 +8,13 @@ import scala.concurrent.duration.SECONDS
 
 class MongoConfigSuite extends FunSuite {
 
+  test("MongoConfig rejects userName without password and password without userName") {
+    val noPassword = intercept[IllegalArgumentException](MongoConfig("config_test", userName = Some("user")).clientSettings)
+    assert(noPassword.getMessage.contains("userName and password"))
+    intercept[IllegalArgumentException](MongoConfig("config_test", password = Some(Secret("secret"))).clientSettings)
+    assert(MongoConfig("config_test", userName = Some("user"), password = Some(Secret("secret"))).clientSettings.getCredential != null)
+  }
+
   test("MongoConfig should be created by database name") {
     val config = MongoConfig("config_test")
     assertEquals(config.database, "config_test")
@@ -70,10 +77,10 @@ class MongoConfigSuite extends FunSuite {
   }
 
   test("toString masks the password") {
-    val config = MongoConfig("db", userName = Some("user"), password = Some("s3cret-pw"))
+    val config = MongoConfig("db", userName = Some("user"), password = Some(Secret("s3cret-pw")))
     assert(!config.toString.contains("s3cret-pw"))
     assert(config.toString.contains("user"))
-    assertEquals(config.copy(host = "h").password, Some("s3cret-pw"))
+    assertEquals(config.copy(host = "h").password, Some(Secret("s3cret-pw")))
   }
 
   test("tls is disabled by default") {
@@ -110,5 +117,77 @@ class MongoConfigSuite extends FunSuite {
     val plain = MongoConfig.fromPath("config.test.mongo")
     assert(!plain.tls)
     assert(!plain.tlsAllowInvalidHostnames)
+  }
+
+  test("clientSettings keep the application name of the custom client settings until it is changed") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, "myApp")
+    config.applicationName = "otherApp"
+    assertEquals(config.clientSettings.getApplicationName, "otherApp")
+  }
+
+  test("copy after a name change keeps the changed name, also with custom client settings") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    config.applicationName = "otherApp"
+    assertEquals(config.copy(database = "other_db").clientSettings.getApplicationName, "otherApp")
+    assertEquals(config.copy().clientSettings.getApplicationName, "otherApp")
+  }
+
+  test("an explicit application name wins over the name of the custom client settings") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", applicationName = "explicitApp", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, "explicitApp")
+  }
+
+  test("the name of the custom client settings is used without an explicit application name") {
+    val custom = MongoClientSettings.builder().applicationName("myApp").build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, "myApp")
+    assertEquals(config.copy(database = "other_db").clientSettings.getApplicationName, "myApp")
+  }
+
+  test("custom client settings without a name get the default application name") {
+    val custom = MongoClientSettings.builder().build()
+    val config = MongoConfig("config_test", customClientSettings = Some(custom))
+    assertEquals(config.clientSettings.getApplicationName, MongoConfig.DefaultApplicationName)
+  }
+
+  test("extractServerAddressFromString parses IPv6 addresses") {
+    val withPort = MongoConfig.extractServerAddressFromString("[::1]:27017")
+    assertEquals(withPort.getHost, "::1")
+    assertEquals(withPort.getPort, 27017)
+    val withoutPort = MongoConfig.extractServerAddressFromString("[::1]")
+    assertEquals(withoutPort.getHost, "::1")
+    assertEquals(withoutPort.getPort, 27017)
+    val plain = MongoConfig.extractServerAddressFromString("localhost:27018")
+    assertEquals(plain.getHost, "localhost")
+    assertEquals(plain.getPort, 27018)
+  }
+
+  test("connectionString brackets IPv6 hosts and parses back") {
+    val provider = DatabaseProvider(MongoConfig("config_test", host = "::1", port = 27018))
+    assertEquals(provider.connectionString, "mongodb://[::1]:27018/config_test")
+    val parsed = new com.mongodb.ConnectionString(provider.connectionString)
+    assertEquals(parsed.getHosts.get(0), "[::1]:27018")
+    assertEquals(parsed.getDatabase, "config_test")
+    val plain = DatabaseProvider(MongoConfig("config_test", host = "localhost", port = 27018))
+    assertEquals(plain.connectionString, "mongodb://localhost:27018/config_test")
+  }
+
+  test("connectionString of a bracketed IPv6 host and of IPv6 entries of serverAddressList") {
+    val bracketed = DatabaseProvider(MongoConfig("config_test", host = "[::1]", port = 27018))
+    assertEquals(bracketed.connectionString, "mongodb://[::1]:27018/config_test")
+    val withList = DatabaseProvider(
+      MongoConfig("config_test", host = "localhost", port = 27017, serverAddressList = List(MongoConfig.extractServerAddressFromString("[::2]:27019")))
+    )
+    assertEquals(withList.connectionString, "mongodb://localhost:27017,[::2]:27019/config_test")
+    assertEquals(new com.mongodb.ConnectionString(withList.connectionString).getHosts.size(), 2)
+  }
+
+  test("fromPath without database reports the missing key") {
+    val error = intercept[IllegalArgumentException](MongoConfig.fromPath("config.test.nodb"))
+    assert(error.getMessage.contains("config.test.nodb.database"), error.getMessage)
   }
 }

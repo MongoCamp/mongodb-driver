@@ -20,7 +20,7 @@ class LuceneSearchSuite extends BasePersonSuite {
   }
 
   test("negated match all query matches nothing") {
-    val all     = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("*:*", "id"))).resultList()
+    val all = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("*:*", "id"))).resultList()
     assert(all.nonEmpty)
     val none = PersonDAO.find(LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("-*:*", "id"))).resultList()
     assertEquals(none.size, 0)
@@ -31,25 +31,21 @@ class LuceneSearchSuite extends BasePersonSuite {
   }
 
   test("search with extended query") {
-    val luceneQuery = LuceneQueryConverter.parse("(favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile* AND -active:false AND 123", "id")
+    val luceneQuery = LuceneQueryConverter.parse("((favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile*) AND -isActive:false", "id")
     // #region lucene-parser-with-explicit
     val search = PersonDAO.find(LuceneQueryConverter.toDocument(luceneQuery), sortByBalance).resultList()
     // #endregion lucene-parser-with-explicit
-    assertEquals(search.size, 1)
-    assertEquals(search.head.age, 25)
-    assertEquals(search.head.name, "Terra Salinas")
+    assertEquals(search.map(_.name), List("Cheryl Hoffman", "Bowen Leon"))
   }
 
   test("search with extended query use implicit") {
     // #region lucene-parser
-    val luceneQuery = LuceneQueryConverter.parse("(favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile* AND -active:false AND 123", "id")
+    val luceneQuery = LuceneQueryConverter.parse("((favoriteFruit:\"apple\" AND age:\"25\") OR name:*Cecile*) AND -isActive:false", "id")
     // #endregion lucene-parser
     // #region lucene-parser-with-implicit
     val search = PersonDAO.find(luceneQuery, sortByBalance).resultList()
     // #endregion lucene-parser-with-implicit
-    assertEquals(search.size, 1)
-    assertEquals(search.head.age, 25)
-    assertEquals(search.head.name, "Terra Salinas")
+    assertEquals(search.map(_.name), List("Cheryl Hoffman", "Bowen Leon"))
   }
 
   test("between filter for number value") {
@@ -247,13 +243,13 @@ class LuceneSearchSuite extends BasePersonSuite {
     val luceneQuery = LuceneQueryConverter.parse("NOT fieldName:('value1' OR 'value2' OR 'value2')", "ube")
     val document    = LuceneQueryConverter.toDocument(luceneQuery)
     assertEquals(
-      "{\"$and\": [{\"$nor\": [{\"fieldName\": {\"$eq\": \"value1\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}]}]}",
+      "{\"$nor\": [{\"$or\": [{\"fieldName\": {\"$eq\": \"value1\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}]}]}",
       document.asInstanceOf[Document].toJson()
     )
     val luceneQuery2 = LuceneQueryConverter.parse("NOT fieldName:('value1' AND 'value2' AND 'value2')", "ube")
     val document2    = LuceneQueryConverter.toDocument(luceneQuery2)
     assertEquals(
-      "{\"$and\": [{\"$nor\": [{\"fieldName\": {\"$eq\": \"value1\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}]}]}",
+      "{\"$nor\": [{\"$and\": [{\"fieldName\": {\"$eq\": \"value1\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}, {\"fieldName\": {\"$eq\": \"value2\"}}]}]}",
       document2.asInstanceOf[Document].toJson()
     )
   }

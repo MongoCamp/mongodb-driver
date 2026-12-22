@@ -68,15 +68,15 @@ It is used for DatabaseProvider creation.
 
 `database` is required. An empty string counts as not set.
 
-`MongoConfig.toString` masks the password, and `MongoDAO.toString` does not print the configuration at all.
+`MongoConfig.password` is an `Option[Secret]` (wrap the clear text with `Secret("…")`, read it with `.value`). `Secret` is serializable (`MongoConfig` with a password can be Java-serialized). `MongoConfig.toString` masks the password, and `MongoDAO.toString` does not print the configuration at all.
 
 | Key                          | Description                                                                                                                                                                                                                                         | Default value   |
 |:-----------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------|
 | database                     | default database to use (required)                                                                                                                                                                                                                  |                 |
 | host                         |                                                                                                                                                                                                                                                     | 127.0.0.1       |
 | port                         |                                                                                                                                                                                                                                                     | 27017           |
-| userName                     | used for authentication, only applied together with `password`                                                                                                                                                                                      |                 |
-| password                     | used for authentication, only applied together with `userName`                                                                                                                                                                                      |                 |
+| userName                     | used for authentication, must be set together with `password` (otherwise `IllegalArgumentException`), an empty value counts as not set                                                                                                                                                                                      |                 |
+| password                     | used for authentication, must be set together with `userName` (otherwise `IllegalArgumentException`), an empty value counts as not set                                                                                                                                                                                      |                 |
 | authDatabase                 | database used for authentication                                                                                                                                                                                                                    | admin           |
 | applicationName              |                                                                                                                                                                                                                                                     | mongocampdb-app |
 | replicaSetName               | name of the replica set                                                                                                                                                                                                                             |                 |
@@ -89,6 +89,27 @@ It is used for DatabaseProvider creation.
 | pool.maintenanceInitialDelay | initial delay of the pool maintenance in seconds                                                                                                                                                                                                    | 0               |
 | tls                          | enable TLS for the connection. `false` leaves the driver defaults untouched (it never disables TLS), so TLS from a `mongodb+srv` connection string stays on. Ignored when `customClientSettings` is set, because TLS then comes from those settings | false           |
 | tlsAllowInvalidHostnames     | WARNING: disables hostname verification of the server certificate, which removes protection against man-in-the-middle attacks. For testing only. Only takes effect together with `tls = true`, otherwise it is ignored                              | false           |
+
+### SQL keys
+
+Read from `application.conf` (defaults in the library's `reference.conf`).
+
+| Key                                      | Description                                                                                                                    | Default value |
+|:-----------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------|:--------------|
+| dev.mongocamp.mongodb.sql.parseCacheSize | number of parsed SQL statements kept in the parse cache of `MongoSqlQueryHolder` (key: the SQL text), `0` or a negative value turns the cache off, an invalid value falls back to the default; texts over 16 KB are not cached | 256           |
+| dev.mongocamp.mongodb.jdbc.schemaSampleSize | number of documents per collection that the JDBC `getColumns` analyses (a random sample), `0` or a negative value analyses every document, an invalid value falls back to the default | 1000          |
+
+### DAO keys
+
+Read from `application.conf` (defaults in the library's `reference.conf`).
+
+| Key                                | Description                                                                                                                                                  | Default value |
+|:-----------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------|
+| dev.mongocamp.mongodb.dao.cacheSize | maximum number of collection DAOs kept in the DAO cache of a `DatabaseProvider`, rarely used entries are evicted (Caffeine's size-based policy), `0` or a negative value keeps none, an invalid value falls back to the default | 10000         |
+| dev.mongocamp.mongodb.transaction.commitRetries | retries of the commit in `withTransaction` after `UnknownTransactionCommitResult` (total attempts = retries + 1), `0` turns the retry off, a negative value counts as `0`, an invalid value falls back to the default | 3             |
+| dev.mongocamp.mongodb.transaction.commitMaxWait | maximum wait for one commit attempt in `withTransaction`, a value `<= 0` or an invalid value falls back to the default | 60s           |
+| dev.mongocamp.mongodb.import.batchSize | number of documents `importJsonFile` writes with one bulk write, a value `<= 0` or an invalid value falls back to the default | 1000          |
+| dev.mongocamp.mongodb.gridfs.ioThreads | maximum number of threads of the shared GridFS I/O pool (default: unlimited). A limit can deadlock coupled streams and callbacks that block on a GridFS result. Read once at start. |
 
 ### Constructor-only parameters
 

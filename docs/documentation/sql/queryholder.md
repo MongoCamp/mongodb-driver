@@ -28,7 +28,7 @@ In some cases you need the information about the function calls in the query, fo
 
 ### run
 
-The signature is `run(provider: DatabaseProvider, allowDiskUsage: Boolean = true): Observable[Document]`. `allowDiskUsage` is passed on to aggregation pipelines.
+The signature is `run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document]`. `allowDiskUsage` is passed on to aggregation pipelines, `maxRows` greater than 0 limits the rows of a `SELECT`. The overload `run(provider, allowDiskUsage, maxRows, maxTime: Duration)` gives every server operation of the statement the operation timeout `maxTime`: the driver sends it as `maxTimeMS` and the server stops the operation when it is exceeded (`com.mongodb.MongoOperationTimeoutException`). `Duration.Inf` or zero means no limit.
 
 ### getCollection
 
@@ -44,4 +44,4 @@ The signature is `run(provider: DatabaseProvider, allowDiskUsage: Boolean = true
 
 ## LIKE
 
-`LIKE` is translated to an anchored, case-insensitive regular expression that has to match the whole value: `%` matches any sequence of characters (consecutive `%` collapse to one), `_` matches exactly one character and all other characters, including regex metacharacters like `.` or `(`, are matched literally. `NOT LIKE` negates the match. `LIKE ... ESCAPE 'c'` is supported with a single character: the escape character followed by `%`, `_` or itself stands for that literal character (`name LIKE 'a!%b' ESCAPE '!'` matches `a%b`). An `ESCAPE` that is not a single character string literal, an escape character followed by any other character, or a pattern ending with the escape character throws an `IllegalArgumentException` (a `SQLException` through JDBC). The right side has to be a string literal or a parameter, otherwise an `IllegalArgumentException` is thrown.
+`LIKE` is translated to an anchored, case-insensitive regular expression that has to match the whole value: `%` matches any sequence of characters (consecutive `%` collapse to one), `_` matches exactly one character and all other characters, including regex metacharacters like `.` or `(`, are matched literally. `NOT LIKE` negates the match. `LIKE ... ESCAPE 'c'` is supported with a single character: the escape character followed by `%`, `_` or itself stands for that literal character (`name LIKE 'a!%b' ESCAPE '!'` matches `a%b`). An `ESCAPE` that is not a single character string literal, an escape character followed by any other character, or a pattern ending with the escape character throws an `IllegalArgumentException` (a `SQLException` through JDBC). The right side has to be a string literal or a parameter bound to a string, otherwise an `IllegalArgumentException` is thrown. See [String literals and LIKE](index.md#string-literals-and-like) for all literal rules.

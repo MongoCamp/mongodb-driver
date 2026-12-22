@@ -26,7 +26,7 @@ We have an individual parser to parse an string to Lucene Query, because the def
 | `stopWords`        | `CharArraySet.EMPTY_SET`                                  | Terms that are removed from the query.                            |
 | `tokenizerFactory` | `MongoCampLuceneAnalyzer.defaultTokenizerFactory`         | Creates the Lucene `Tokenizer` that splits the values to terms.   |
 
-The default factory creates a `MongoCampTokenizer` with a `maxTokenLength` of 255. It splits values only at whitespace, tokens longer than `maxTokenLength` are split into chunks of `maxTokenLength` characters.
+The default factory creates a `MongoCampTokenizer` with a `maxTokenLength` of 1000. It splits values only at whitespace, tokens longer than `maxTokenLength` are split into chunks of `maxTokenLength` characters.
 
 To use another tokenizer, create the analyzer with a factory for it, parse the query with the `MongoCampLuceneQueryParser` and convert the result with `LuceneQueryConverter.toDocument`. The `MongoCampLuceneQueryParser` is a Lucene `QueryParser` that allows leading wildcards and searches quoted values as exact value.
 
@@ -60,6 +60,42 @@ Like in Lucene the wildcard value has to match the whole value. The search is ca
 | `name:*Dowe`        | `name` ends with `Dowe`                |
 | `name:"*John Dowe*"`| `name` contains `John Dowe`            |
 | `name:J?hn`         | `name` is `J` + one character + `hn`   |
+
+### Boolean Semantics
+Clauses are mapped by their kind, independent of their order, like Lucene evaluates them.
+
+| Query                  | Meaning                                                                 |
+|------------------------|-------------------------------------------------------------------------|
+| `a:x AND b:y`          | both match                                                              |
+| `a:x OR b:y`           | at least one matches                                                    |
+| `NOT a:x`, `-a:x`      | `a` is not `x`                                                          |
+| `a:x -c:z`, `-c:z a:x` | `a` is `x` and `c` is not `z` (the order does not matter)               |
+| `a:x AND b:y OR c:z`   | Lucene reads this as `+a +b c`: `a` is `x` and `b` is `y`, the optional `c:z` is ignored |
+| `+a:x b:y`             | `a` is `x`; the optional `b:y` does not restrict the result             |
+| `a:x OR b:y -c:z`      | (`a` is `x` or `b` is `y`) and `c` is not `z`                           |
+| `-(a:x AND b:y)`       | not (`a` is `x` and `b` is `y`)                                         |
+| `-status:deleted`      | purely negative: all documents except the matches                       |
+| `*:* -status:deleted`  | all documents except the matches (same as the purely negative query)    |
+
+Optional clauses only count when their group has no required (`+`, `AND`) clause. Then at least one of them has to match. To combine a user query with a restriction of your application, combine the filters on the BSON level (`Filters.and(userFilter, appFilter)`) instead of concatenating query strings.
+
+Difference from Lucene: Lucene returns no documents for a purely negative query or group. The converter treats a group with only `-` or `NOT` clauses as "all documents except the matches", also for nested groups (`a:x OR (-b:y)` is `a = x OR b != y`).
+
+### Value Type Inference
+The converter does not know the type of a field, so it infers the type of every term from its text. The first matching rule wins:
+
+1. Number: the text is converted to a number only if it is written the way the number prints. `42` is a number, `1.5` is a decimal number. `01234` or `1.50` are not numbers, because they do not print the same way.
+2. Boolean: exactly `true` or `false` (lowercase).
+3. Date: the text is parsed as ISO date (`2020-01`, `2020-01-31`, `2020-01-31T10:15:30`, with optional offset or `Z`) and, if that fails, with the compact patterns like `yyyyMMdd'T'HHmmssSSSZ`, `yyyyMMdd'T'HHmm` or `yyyy-MM-dd'T'HH:mm:ss.SSS`.
+4. Otherwise the value stays a string.
+
+Pitfalls:
+- Short forms are dates. `v:2020-01` is a date (the first day of the month), and a value with leading zeros like `zip:01234` is not a number, but a date in the year 1234. Use `searchWithValueAndString` (below) for such fields.
+- Dates without time zone offset (and without `Z`) are interpreted in the default time zone of the JVM (`user.timezone`). The same query finds a different instant on servers with a different time zone. Add an offset (`2020-01-01T00:00:00Z`) for a reproducible query.
+- Quoting does not prevent the inference: `zip:"01234"` is converted like `zip:01234`. Quotes only keep the value from being split into terms.
+- The same rules apply to the bounds of ranges.
+
+`LuceneQueryConverter.toDocument(query, searchWithValueAndString = true)` searches the inferred value and the original text: `zip:01234` becomes `$or: [{zip: {$eq: <date 1234>}}, {zip: {$eq: "01234"}}]` and finds a string field `"01234"` too. A negated term (`-zip:01234`) becomes an `$and` of two `$ne`. A text that stays a string produces no alternative.
 
 ### Supported Queries
 The converter supports term, quoted/phrase, range (also open ranges and comparisons), exists, prefix, wildcard and boolean queries and the match all query (`*:*`, which matches every document, while `-*:*` matches none). A boost (`name:John^2`) is ignored, because a filter has no score, the wrapped query is converted. All other query types (for example fuzzy `name:John~` and regular expression `name:/jo.n/` queries) can not be converted, the conversion throws an `IllegalArgumentException` that names the query type. Earlier versions ignored such queries, so the filter matched every document.
@@ -110,6 +146,8 @@ A wildcard at the beginning of the value can not use an index of the field, so t
 :::
 
 Date values are parsed as ISO date (`2014-04-19T22:44:27+02:00`) or in the basic format (`20140419T224427000+0200`). Date values without time zone offset are interpreted in the default time zone of the JVM (`TimeZone.getDefault`), date values with `Z` as UTC.
+
+An all-digit value with a leading zero (`plz:01067`, also quoted) is text, it is not converted to a number or a date. Plain numbers (`0`, `0.5`) are still converted to numbers.
 
 ## Search Cases
 The following search cases show the behavior of the lucene queries in MongoDB. Every search case is a test in `LuceneSearchCasesSuite`, so the cases are always up to date.

@@ -19,4 +19,12 @@ class ConfigHelperSuite extends FunSuite {
   test("durationConfig should fall back to the default when the path is missing") {
     assertEquals(Helper.durationConfig("config.test.duration", "missing", FiniteDuration(42, SECONDS)), FiniteDuration(42, SECONDS))
   }
+
+  test("stringConfig should fall back to the default for an empty value") {
+    assertEquals(Helper.stringConfig("config.test.string", "empty", "x"), Some("x"))
+  }
+
+  test("stringConfig should return None for an empty value without default") {
+    assertEquals(Helper.stringConfig("config.test.string", "empty"), None)
+  }
 }

@@ -90,6 +90,10 @@ function sidebarDocumentation() {
             link: '/documentation/scala-compatibility'
         },
         {
+            text: 'Migration 4.0',
+            link: '/documentation/migration-4.0'
+        },
+        {
             text: 'Database',
             link: '/documentation/database/',
             collapsible: true,

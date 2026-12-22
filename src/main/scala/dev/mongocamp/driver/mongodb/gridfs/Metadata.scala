@@ -26,17 +26,19 @@ abstract class Metadata(provider: DatabaseProvider, bucketName: String) extends 
   }
 
   def updateMetadataElements(filter: Bson, updates: Bson*): Observable[UpdateResult] = {
-    val result = Files.updateMany(filter, combine(updates: _*))
+    require(updates.nonEmpty, "updateMetadataElements needs at least one update, an empty update is not allowed")
+    val result = Files.updateMany(filter, combine(updates*))
     result
   }
 
   def updateMetadataElements(filter: Bson, elements: Map[String, Any]): Observable[UpdateResult] = {
+    require(elements.nonEmpty, "updateMetadataElements needs at least one metadata element, an empty map is not allowed")
     val list = elements
       .map(
         entry => set("metadata.%s".format(entry._1), BsonConverter.toBson(entry._2))
       )
       .toList
-    updateMetadataElements(filter, list: _*)
+    updateMetadataElements(filter, list*)
   }
 
   def updateMetadataElements(oid: ObjectId, elements: Map[String, Any]): Observable[UpdateResult] =

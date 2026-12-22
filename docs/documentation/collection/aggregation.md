@@ -26,3 +26,9 @@ MongoDB support an easy to use [Aggregation Handling](https://docs.mongodb.com/m
 For easy result handling, using the implicit Document to Map conversion can be useful.
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/operation/AggregationSuite.scala#agg_convert
+
+### Field names
+
+::: warning
+`Field` helpers (`firstField`, `minField`, ..., `groupFields`) and `Aggregate.compositeProjection` put the field name unescaped into `$` expressions. Never pass unchecked user input as a field name.
+:::

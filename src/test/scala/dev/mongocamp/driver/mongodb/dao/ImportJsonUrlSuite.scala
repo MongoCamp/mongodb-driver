@@ -23,7 +23,7 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     try {
       tempFile.appendLine(jsonLine)
       ImportUrlTestDAO.importJsonFile(tempFile.toJava.toURI.toURL).result()
-      val count: Long = ImportUrlTestDAO.count()
+      val count: Long = ImportUrlTestDAO.count().result()
       assertEquals(count, 1L)
     }
     finally tempFile.delete(swallowIOExceptions = true)
@@ -34,7 +34,7 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     try {
       tempFile.appendLine(jsonLine)
       ImportUrlTestDAO.importJsonFile(tempFile.toJava.toURI).result()
-      val count: Long = ImportUrlTestDAO.count()
+      val count: Long = ImportUrlTestDAO.count().result()
       assertEquals(count, 1L)
     }
     finally tempFile.delete(swallowIOExceptions = true)
@@ -51,9 +51,9 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
       }
       finally jarOut.close()
 
-      val jarUrl = new java.net.URL(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json")
+      val jarUrl = java.net.URI.create(s"jar:${jarFile.toJava.toURI.toURL}!/entry.json").toURL
       ImportUrlTestDAO.importJsonFile(jarUrl).result()
-      val count: Long = ImportUrlTestDAO.count()
+      val count: Long = ImportUrlTestDAO.count().result()
       assertEquals(count, 1L)
     }
     finally jarFile.delete(swallowIOExceptions = true)
@@ -133,8 +133,13 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
     try {
       val before = ImportTempFiles.snapshot()
       val port   = server.getAddress.getPort
-      intercept[IllegalArgumentException](allOrNothingDao.importJsonFile(new java.net.URL(s"http://localhost:$port/bad.json")))
-      assertEquals(ImportTempFiles.leaked(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
+      intercept[IllegalArgumentException](allOrNothingDao.importJsonFile(java.net.URI.create(s"http://localhost:$port/bad.json").toURL))
+      assertEquals(
+        ImportTempFiles.leaked(before)(
+          bytes => new String(bytes, "UTF-8").contains(marker)
+        ),
+        Set.empty[String]
+      )
     }
     finally server.stop(0)
   }

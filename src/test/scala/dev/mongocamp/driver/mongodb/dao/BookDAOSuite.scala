@@ -14,17 +14,22 @@ import org.mongodb.scala.model.Aggregates.project
 import org.mongodb.scala.model.Filters.and
 import org.mongodb.scala.model.Projections
 import org.mongodb.scala.model.Updates._
+import scala.concurrent.duration._
 
 class BookDAOSuite extends munit.FunSuite {
   val DateFormat = new SimpleDateFormat("yyyy-MM-dd")
   val From: Date = DateFormat.parse("2000-01-01")
 
-  override def beforeAll(): Unit = {
-    BookDAO.drop().result()
-    BookDAO.importJsonFile(Resource.getUrl("json/books.json")).result()
+  // a slow test server (e.g. a Docker VM) must not fail a test or the setup by a timeout
+  override val munitTimeout: Duration      = 5.minutes
+  private val setupMaxWait: FiniteDuration = 5.minutes
 
-    val stats = BookDAO.collectionStatus.result()
-    assertEquals(stats.count, 431)
+  override def beforeAll(): Unit = {
+    BookDAO.drop().result(setupMaxWait)
+    BookDAO.importJsonFile(Resource.getUrl("json/books.json")).result(setupMaxWait)
+
+    val stats = BookDAO.collectionStatus.result(setupMaxWait)
+    assertEquals(stats.count, 431L)
   }
 
   test("BookDAO should support count") {

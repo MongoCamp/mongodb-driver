@@ -1,18 +1,23 @@
 package dev.mongocamp.driver.mongodb
 
 import better.files.Resource
+import ch.qos.logback.classic.{ Logger => LogbackLogger }
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.Level
+import ch.qos.logback.core.read.ListAppender
 import dev.mongocamp.driver.mongodb.database.CompactResult
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.TestDatabase.BookDAO
-import ch.qos.logback.classic.{ Level, Logger => LogbackLogger }
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import java.text.SimpleDateFormat
 import java.util.Date
 import munit.FunSuite
 import org.slf4j.LoggerFactory
+import scala.concurrent.duration._
 
 class CompactSuite extends FunSuite {
+  // compacting a whole database takes long on a slow test server (e.g. MongoDB 4.4 in a Docker VM)
+  override val munitTimeout: Duration = 5.minutes
+
   val DateFormat = new SimpleDateFormat("yyyy-MM-dd")
   val From: Date = DateFormat.parse("2000-01-01")
 
@@ -21,7 +26,7 @@ class CompactSuite extends FunSuite {
     BookDAO.drop().result()
     BookDAO.importJsonFile(Resource.getUrl("json/books.json")).result()
     val stats = BookDAO.collectionStatus.result()
-    assertEquals(stats.count, 431)
+    assertEquals(stats.count, 431L)
   }
 
   test("compact single collection") {

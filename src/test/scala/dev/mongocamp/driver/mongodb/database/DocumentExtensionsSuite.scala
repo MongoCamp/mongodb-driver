@@ -21,4 +21,12 @@ class DocumentExtensionsSuite extends BasePersonSuite {
     assertEquals(tags.head, "occaecat")
   }
 
+  test("non numeric string gives 0") {
+    val document = Document("a" -> "abc", "b" -> "42")
+    assertEquals(document.getLongValue("a"), 0L)
+    assertEquals(document.getDoubleValue("a"), 0.0)
+    assertEquals(document.getIntValue("a"), 0)
+    assertEquals(document.getLongValue("b"), 42L)
+  }
+
 }

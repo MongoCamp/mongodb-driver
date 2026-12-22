@@ -114,7 +114,7 @@ val observer = ChangeObserver.typed[Person](event => {
 PersonDAO.addChangeObserver(observer, FullDocument.UPDATE_LOOKUP)
 ```
 
-A decoding failure is reported to the error callback (second argument) and the event is dropped, for plain and typed observers alike. Exceptions thrown by your own change callback are not caught. `close()`/`cancel()` behave as for every `ChangeObserver`.
+A decoding failure is reported to the `onDecodeError` callback (third argument, default: log at WARN) and the event is dropped, the stream continues, for plain and typed observers alike. The error callback (second argument) is only called for errors that terminate the stream. Exceptions thrown by your own change callback are not caught. `close()`/`cancel()` behave as for every `ChangeObserver`.
 
 ### Error callback
 
@@ -138,8 +138,8 @@ observer.close()
 observer.isCancelled // true
 ```
 
-`close()` is idempotent and thread-safe. If it is called before the subscription has been established, the stream is cancelled as soon as it arrives. After `close()` no new event (neither change nor error) is delivered; a callback that was already being delivered may still finish.
+If the same observer is attached to several streams, `close()` cancels all of them. `close()` is idempotent and thread-safe. If it is called before the subscription has been established, the stream is cancelled as soon as it arrives. After `close()` no new event (neither change nor error) is delivered; a callback that was already being delivered may still finish.
 
 Cancelling is atomic: the subscription is unsubscribed exactly once, even if `close()` races the arrival of the subscription. An exception thrown by the error callback is caught and logged, it never propagates into the driver.
 
-`ChangeObserver` is a case class, so `copy(...)` creates a new, independent observer with its own subscription and cancellation state. Cancelling the original does not cancel the copy and vice versa, and the copy of a cancelled observer is not cancelled, because it starts with fresh state. Keep a reference to the observer that you subscribed and cancel that one.
+`ChangeObserver` is a plain class with identity `equals` and `hashCode` (no `copy`, no `unapply`): every instance has its own subscription and cancellation state. Keep a reference to the observer that you subscribed and cancel that one.

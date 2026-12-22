@@ -26,12 +26,15 @@ crossScalaVersions := Seq("3.9.0", "2.13.18")
 
 scalaVersion := crossScalaVersions.value.last
 
-scalacOptions ++= Seq("-deprecation")
+scalacOptions ++= Seq("-deprecation", "-Wunused:imports")
 scalacOptions ++= (CrossVersion.partialVersion(scalaVersion.value) match {
   case Some((2, _)) => Seq("-Xsource:3")
   case _            => Seq.empty
 })
 
+// suites must run sequentially: they share one test database (TestDatabase.provider, DAO singletons that work on the same collections such as people) and
+// global test seams: the parse cache and parseCount, BsonConverter.converterPlugin, RelationCache.relationCaching, SchemaExplorer.countQueries and
+// SchemaExplorer.pipelineListener, ClassUtil.reflectionLookups and CirceCodecs.dateParseFallbacks
 Test / parallelExecution := false
 
 lazy val mongodb = (project in file("."))

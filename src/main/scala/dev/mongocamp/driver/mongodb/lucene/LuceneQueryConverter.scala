@@ -17,10 +17,16 @@ import org.mongodb.scala.bson.conversions.Bson
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
-import scala.util.Try
 import scala.util.control.NonFatal
+import scala.util.Try
 
 object LuceneQueryConverter extends LazyLogging {
+
+  /** The maximum number of wildcard runs (`*`) in one term, a term with more is rejected (protection against regex backtracking). */
+  val MaxWildcardsPerTerm: Int = 10
+
+  /** The maximum length of a wildcard term. */
+  val MaxWildcardTermLength: Int = 1000
 
   def toDocument(query: Query, searchWithValueAndString: Boolean = false): Bson = {
     getMongoDbSearchMap(query, negated = false, searchWithValueAndString)
@@ -29,12 +35,22 @@ object LuceneQueryConverter extends LazyLogging {
   def parse(queryString: String, defaultField: String): Query = {
     val analyzer = new MongoCampLuceneAnalyzer()
     try new MongoCampLuceneQueryParser(defaultField, analyzer).parse(queryString)
+    catch {
+      case e: org.apache.lucene.util.automaton.TooComplexToDeterminizeException =>
+        throw new IllegalArgumentException("The query term is too complex: " + e.getMessage, e)
+    }
     finally analyzer.close()
   }
 
   // lucene field names become mongo keys, a $-prefixed segment would inject operators such as $where or $expr
   private def safeField(field: String): String = {
-    if (field == null || field.isEmpty || field.split("\\.", -1).exists(segment => segment.isEmpty || segment.startsWith("$"))) {
+    if (
+      field == null || field.isEmpty || field
+        .split("\\.", -1)
+        .exists(
+          segment => segment.isEmpty || segment.startsWith("$")
+        )
+    ) {
       throw new IllegalArgumentException(s"Invalid field name: '$field' (must not be empty or contain empty segments or segments starting with '$$')")
     }
     field
@@ -61,9 +77,9 @@ object LuceneQueryConverter extends LazyLogging {
       // the boost only changes the score, which a filter does not have
       case boostQuery: BoostQuery => searchMapResponse ++= getMongoDbSearchMap(boostQuery.getQuery, negated, searchWithValueAndString)
       // a negated match all query matches nothing, $nor over the empty filter is always false
-      case _: MatchAllDocsQuery => if (negated) searchMapResponse.put("$nor", List(Map[String, Any]()))
+      case _: MatchAllDocsQuery    => if (negated) searchMapResponse.put("$nor", List(Map[String, Any]()))
       case query: FieldExistsQuery => appendExistsToSearchMap(negated, searchMapResponse, query.getField)
-      case a: Any =>
+      case a: Any                  =>
         validateFieldOfOtherQuery(a)
         throw new IllegalArgumentException(s"Unsupported Lucene query type <${a.getClass.getName}>: it can not be converted to a MongoDB filter")
     }
@@ -76,57 +92,49 @@ object LuceneQueryConverter extends LazyLogging {
     searchWithValueAndString: Boolean,
     negate: Boolean
   ): Unit = {
-    val subQueries  = booleanQuery.clauses().asScala
-    val listOfAnd   = ArrayBuffer[Map[String, Any]]()
-    val listOfOr    = ArrayBuffer[Map[String, Any]]()
-    val listOfNOr   = ArrayBuffer[Map[String, Any]]()
-    var nextTypeAnd = true
-    subQueries.foreach(
-      c => {
-        val negateSubquery = (c.occur() == Occur.MUST_NOT)
-        val queryMap       = getMongoDbSearchMap(c.query(), negateSubquery, searchWithValueAndString)
-        var thisTypeAnd    = true
-
-        // FILTER is MUST without scoring, which does not matter for a MongoDB filter
-        if (c.occur == Occur.MUST || c.occur == Occur.FILTER) {
-          thisTypeAnd = true
-        }
-        else if (c.occur == Occur.SHOULD) {
-          thisTypeAnd = false
-        }
-        else if (c.occur == Occur.MUST_NOT) {
-          //                searchMapResponse ++= queryMap
-        }
-        else {
+    if (booleanQuery.getMinimumNumberShouldMatch > 1) {
+      throw new IllegalArgumentException(
+        s"minimumShouldMatch greater than 1 is not supported (was ${booleanQuery.getMinimumNumberShouldMatch}): it can not be converted to a MongoDB filter"
+      )
+    }
+    val clauses = booleanQuery.clauses().asScala.toList
+    clauses.foreach(
+      c =>
+        if (c.occur != Occur.MUST && c.occur != Occur.FILTER && c.occur != Occur.SHOULD && c.occur != Occur.MUST_NOT) {
           logger.error(s"Unexpected Occur <${c.occur.name()}>")
           throw new NotSupportedException(s"${c.occur.name()} currently not supported")
         }
-
-        if (nextTypeAnd && thisTypeAnd) {
-          listOfAnd += queryMap
-        }
-        else {
-          listOfOr += queryMap
-        }
-        nextTypeAnd = thisTypeAnd
-      }
     )
+    def maps(occurs: Occur*): List[Map[String, Any]] =
+      clauses
+        .filter(
+          c => occurs.contains(c.occur)
+        )
+        .map(
+          c => getMongoDbSearchMap(c.query(), c.occur == Occur.MUST_NOT, searchWithValueAndString)
+        )
 
-    if (listOfAnd.nonEmpty) {
-      if (negate) {
-        searchMapResponse.put("$nor", listOfAnd.toList)
-      }
-      else {
-        searchMapResponse.put("$and", listOfAnd.toList)
-      }
+    // FILTER is MUST without scoring, which does not matter for a MongoDB filter
+    val hasRequired = clauses.exists(
+      c => c.occur == Occur.MUST || c.occur == Occur.FILTER
+    )
+    val required = maps(Occur.MUST, Occur.FILTER).filter(_.nonEmpty)
+    val excluded = maps(Occur.MUST_NOT)
+    val optional = maps(Occur.SHOULD)
+    // optional clauses only count without required ones (or with minimumShouldMatch 1), then at least one of them has to match
+    val shouldRequired                       = !hasRequired || booleanQuery.getMinimumNumberShouldMatch == 1
+    val optionalPart: List[Map[String, Any]] =
+      if (!shouldRequired || optional.isEmpty || optional.exists(_.isEmpty)) Nil
+      else if (optional.size == 1) optional
+      else List(Map[String, Any]("$or" -> optional))
+
+    val parts    = required ++ optionalPart ++ excluded
+    val combined = if (parts.size == 1) parts.head else if (parts.isEmpty) Map[String, Any]() else Map[String, Any]("$and" -> parts)
+    if (negate) {
+      searchMapResponse.put("$nor", List(combined))
     }
-    if (listOfOr.nonEmpty) {
-      if (negate) {
-        searchMapResponse.put("$nor", listOfOr.toList)
-      }
-      else {
-        searchMapResponse.put("$or", listOfOr.toList)
-      }
+    else {
+      searchMapResponse ++= combined
     }
   }
 
@@ -266,7 +274,7 @@ object LuceneQueryConverter extends LazyLogging {
   private val escapeChar = '\\'
 
   // the wildcard value has to match the whole value like in lucene, the search is case-insensitive and . matches line breaks
-  private def anchoredRegexQuery(regex: String): Map[String, String] = generateRegexQuery(s"^$regex$$", "is")
+  private def anchoredRegexQuery(regex: String): Map[String, String] = generateRegexQuery(s"^$regex\\z", "is")
 
   private def wildcardRegexQuery(value: String): Map[String, String] = anchoredRegexQuery(wildcardToRegex(value))
 
@@ -297,14 +305,31 @@ object LuceneQueryConverter extends LazyLogging {
   private def unescape(value: String): String = wildcardTokens(value).map(_.merge).mkString
 
   private def wildcardToRegex(value: String): String = {
-    wildcardTokens(value).map {
+    if (value.length > MaxWildcardTermLength) {
+      throw new IllegalArgumentException(s"A wildcard term must not be longer than $MaxWildcardTermLength characters")
+    }
+    // consecutive * are one wildcard
+    val tokens = ArrayBuffer[Either[Char, Char]]()
+    wildcardTokens(value).foreach {
+      token =>
+        if (!(token == Left('*') && tokens.lastOption.contains(Left('*')))) tokens += token
+    }
+    if (tokens.count(_ == Left('*')) > MaxWildcardsPerTerm) {
+      throw new IllegalArgumentException(s"A term must not contain more than $MaxWildcardsPerTerm wildcards (*)")
+    }
+    tokens.map {
       case Left('*') => "(.*?)"
       case Left('?') => "."
       case token     => RegexEscape.literal(token.merge)
     }.mkString
   }
 
+  // an all-digit value with a leading zero (zip code, id), quoted or not, is text, not a number and not a date
   private def checkAndConvertValue(s: String): Any = {
+    if (s.matches("0\\d+")) s else convertValue(s)
+  }
+
+  private def convertValue(s: String): Any = {
 
     def checkOrReturn[A <: Any](f: () => A): Option[A] = {
       try {

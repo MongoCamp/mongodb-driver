@@ -7,7 +7,7 @@ import de.bwaldvogel.mongo.MongoServer
 import dev.mongocamp.driver.mongodb.server.ServerConfig.DefaultServerConfigPathPrefix
 
 case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
-  private var h2Path = "undefined"
+  private var h2Path            = "undefined"
   private var h2PathIsTemporary = false
 
   private val server: MongoServer = {
@@ -20,7 +20,13 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
           h2Path = File.newTemporaryFile("local-mongodb-server-", ".h2").path.toString
           h2PathIsTemporary = true
         }
-        createH2Server(h2Path)
+        try createH2Server(h2Path)
+        catch {
+          case e: Throwable =>
+            // opening the backend failed: the temporary store file must not stay behind
+            if (h2PathIsTemporary) deleteH2Files()
+            throw e
+        }
       }
       else {
         createH2InMemoryServer
@@ -30,7 +36,16 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
     }
   }
 
-  server.bind(serverConfig.host, serverConfig.port)
+  try server.bind(serverConfig.host, serverConfig.port)
+  catch {
+    case e: Throwable =>
+      // the backend (and a temporary store file) must not outlive a server that never started
+      try shutdown()
+      catch {
+        case suppressed: Throwable => e.addSuppressed(suppressed)
+      }
+      throw e
+  }
 
   def name: String = serverConfig.serverName
 
@@ -40,10 +55,14 @@ case class LocalServer(serverConfig: ServerConfig = ServerConfig()) {
     try server.shutdown()
     finally {
       if (h2PathIsTemporary) {
-        List(h2Path, h2Path + ".mv.db", h2Path + ".trace.db").foreach(f => File(f).delete(true))
+        deleteH2Files()
       }
     }
   }
+
+  private def deleteH2Files(): Unit = List(h2Path, h2Path + ".mv.db", h2Path + ".trace.db").foreach(
+    f => File(f).delete(true)
+  )
 
   private def createInMemoryServer: MongoServer = new MongoServer(new MemoryBackend())
 

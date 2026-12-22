@@ -10,14 +10,22 @@ import org.mongodb.scala.ObservableImplicits
 import scala.language.implicitConversions
 trait MongoImplicits extends ObservableIncludes with ObservableImplicits {
 
+  /** Blocks the calling thread until the observable completes. */
+  @deprecated("use result(), resultList() or resultOption() explicitly, the implicit conversion blocks the calling thread", "4.0.0")
   implicit def observableToResult[T](obs: Observable[T]): T = obs.result()
 
+  /** Blocks the calling thread until the observable completes. */
+  @deprecated("use result(), resultList() or resultOption() explicitly, the implicit conversion blocks the calling thread", "4.0.0")
   implicit def findObservableToResultList[T](obs: Observable[T]): List[T] = obs.resultList()
 
+  /** Blocks the calling thread until the observable completes. */
+  @deprecated("use result(), resultList() or resultOption() explicitly, the implicit conversion blocks the calling thread", "4.0.0")
   implicit def findObservableToResultOption[T](obs: Observable[T]): Option[T] = obs.resultOption()
 
   // gridfs-dao
 
+  /** Blocks the calling thread until the observable completes. */
+  @deprecated("use result(), resultList() or resultOption() explicitly, the implicit conversion blocks the calling thread", "4.0.0")
   implicit def gridFSFindObservableToFiles(observable: GridFSFindObservable): List[GridFSFile] = observable.resultList()
 
   implicit def gridFSFileToObjectId(file: GridFSFile): ObjectId = file.getObjectId

@@ -1,15 +1,19 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
+import dev.mongocamp.driver.mongodb.test.TestDatabase
+import dev.mongocamp.driver.mongodb.test.TestServer
 import dev.mongocamp.driver.mongodb.BuildInfo
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSet
 import java.sql.Types
+import scala.jdk.CollectionConverters._
 
 class ExploreJdbcSuite extends BaseJdbcSuite {
 
-  val schemaPattern: String = "mongocamp-unit-test$"
+  val schemaPattern: String = "mongocamp-unit-test"
 
   test("Jdbc Connection should get table names") {
     val tableNames       = connection.getMetaData.getTables("%", schemaPattern, "", Array.empty)
@@ -49,7 +53,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
           assertEquals(columnNames.getInt(KeyDataType), Types.DOUBLE)
           assertEquals(columnNames.getInt("DECIMAL_DIGITS"), Int.MaxValue)
         case "registered" =>
-          assertEquals(columnNames.getInt(KeyDataType), Types.DATE)
+          assertEquals(columnNames.getInt(KeyDataType), Types.TIMESTAMP)
         case "tags" =>
           assertEquals(columnNames.getInt(KeyDataType), Types.ARRAY)
         case "friends" =>
@@ -73,7 +77,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("getURL should return connection string") {
-    assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test?retryWrites=true&loadBalanced=false&serverSelectionTimeoutMS=5000&connectTimeoutMS=10000")
+    assertEquals(connection.getMetaData.getURL, TestServer.jdbcUrl.stripPrefix("jdbc:"))
   }
 
   test("getUserName should return user name") {
@@ -132,8 +136,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.usesLocalFilePerTable(), false)
   }
 
-  test("supportsMixedCaseIdentifiers should return false") {
-    assertEquals(connection.getMetaData.supportsMixedCaseIdentifiers(), false)
+  test("supportsMixedCaseIdentifiers should return true") {
+    assertEquals(connection.getMetaData.supportsMixedCaseIdentifiers(), true)
   }
 
   test("storesUpperCaseIdentifiers should return false") {
@@ -164,24 +168,24 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.storesMixedCaseQuotedIdentifiers(), false)
   }
 
-  test("getIdentifierQuoteString should return null") {
-    assertEquals(connection.getMetaData.getIdentifierQuoteString, null)
+  test("getIdentifierQuoteString should return a double quote") {
+    assertEquals(connection.getMetaData.getIdentifierQuoteString, "\"")
   }
 
   test("getSQLKeywords should return empty string") {
     assertEquals(connection.getMetaData.getSQLKeywords, "")
   }
 
-  test("getNumericFunctions should return null") {
-    assertEquals(connection.getMetaData.getNumericFunctions, null)
+  test("getNumericFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getNumericFunctions, "")
   }
 
-  test("getStringFunctions should return null") {
-    assertEquals(connection.getMetaData.getStringFunctions, null)
+  test("getStringFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getStringFunctions, "")
   }
 
-  test("getSystemFunctions should return null") {
-    assertEquals(connection.getMetaData.getSystemFunctions, null)
+  test("getSystemFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getSystemFunctions, "")
   }
 
   test("getTimeDateFunctions should return date") {
@@ -220,8 +224,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsConvert(0, 0), false)
   }
 
-  test("supportsTableCorrelationNames should return false") {
-    assertEquals(connection.getMetaData.supportsTableCorrelationNames(), false)
+  test("supportsTableCorrelationNames should return true") {
+    assertEquals(connection.getMetaData.supportsTableCorrelationNames(), true)
   }
 
   test("supportsDifferentTableCorrelationNames should return false") {
@@ -252,8 +256,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsLikeEscapeClause(), true)
   }
 
-  test("supportsMultipleResultSets should return true") {
-    assertEquals(connection.getMetaData.supportsMultipleResultSets(), true)
+  test("supportsMultipleResultSets should return false") {
+    assertEquals(connection.getMetaData.supportsMultipleResultSets(), false)
   }
 
   test("supportsMultipleTransactions should return false") {
@@ -292,16 +296,16 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsIntegrityEnhancementFacility(), false)
   }
 
-  test("supportsOuterJoins should return false") {
-    assertEquals(connection.getMetaData.supportsOuterJoins(), false)
+  test("supportsOuterJoins should return true") {
+    assertEquals(connection.getMetaData.supportsOuterJoins(), true)
   }
 
   test("supportsFullOuterJoins should return false") {
     assertEquals(connection.getMetaData.supportsFullOuterJoins(), false)
   }
 
-  test("supportsLimitedOuterJoins should return false") {
-    assertEquals(connection.getMetaData.supportsLimitedOuterJoins(), false)
+  test("supportsLimitedOuterJoins should return true") {
+    assertEquals(connection.getMetaData.supportsLimitedOuterJoins(), true)
   }
 
   test("getSchemaTerm should return database") {
@@ -400,12 +404,12 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsCorrelatedSubqueries(), false)
   }
 
-  test("supportsUnion should return true") {
-    assertEquals(connection.getMetaData.supportsUnion(), true)
+  test("supportsUnion should return false") {
+    assertEquals(connection.getMetaData.supportsUnion(), false)
   }
 
-  test("supportsUnionAll should return true") {
-    assertEquals(connection.getMetaData.supportsUnionAll(), true)
+  test("supportsUnionAll should return false") {
+    assertEquals(connection.getMetaData.supportsUnionAll(), false)
   }
 
   test("supportsOpenCursorsAcrossCommit should return false") {
@@ -551,8 +555,13 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   test("getTables should return ResultSet with tables") {
     val resultSet = connection.getMetaData.getTables("", "", "", Array("TABLE"))
     assert(resultSet.isInstanceOf[MongoDbResultSet])
-    assertEquals(resultSet.next(), true)
-    assertEquals(resultSet.getString("TABLE_NAME"), "system.version")
+    var rows = 0
+    while (resultSet.next()) {
+      rows += 1
+      // system.* namespaces (for example admin's system.version) are not listed
+      assert(!resultSet.getString("TABLE_NAME").startsWith("system."), resultSet.getString("TABLE_NAME"))
+    }
+    assert(rows > 0)
   }
 
   test("getSchemas should return ResultSet with schemas") {
@@ -573,7 +582,10 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     val resultSet = connection.getMetaData.getTableTypes
     assert(resultSet.isInstanceOf[MongoDbResultSet])
     assertEquals(resultSet.next(), true)
-    assertEquals(resultSet.getString("TABLE_TYPE"), "COLLECTION")
+    assertEquals(resultSet.getString("TABLE_TYPE"), "TABLE")
+    assertEquals(resultSet.next(), true)
+    assertEquals(resultSet.getString("TABLE_TYPE"), "VIEW")
+    assertEquals(resultSet.next(), false)
   }
 
   test("getColumns should return ResultSet with columns") {
@@ -582,20 +594,28 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(resultSet.next(), false)
   }
 
-  test("getColumnPrivileges should return null") {
-    assertEquals(connection.getMetaData.getColumnPrivileges("", "", "", ""), null)
+  test("getColumnPrivileges should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getColumnPrivileges("", "", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getTablePrivileges should return null") {
-    assertEquals(connection.getMetaData.getTablePrivileges("", "", ""), null)
+  test("getTablePrivileges should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getTablePrivileges("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getBestRowIdentifier should return null") {
-    assertEquals(connection.getMetaData.getBestRowIdentifier("", "", "", 0, false), null)
+  test("getBestRowIdentifier should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getBestRowIdentifier("", "", "", 0, false)
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getVersionColumns should return null") {
-    assertEquals(connection.getMetaData.getVersionColumns("", "", ""), null)
+  test("getVersionColumns should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getVersionColumns("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
   test("getPrimaryKeys should return ResultSet with primary keys") {
@@ -604,16 +624,22 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     // Add more assertions based on the expected content of the ResultSet
   }
 
-  test("getImportedKeys should return null") {
-    assertEquals(connection.getMetaData.getImportedKeys("", "", ""), null)
+  test("getImportedKeys should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getImportedKeys("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getExportedKeys should return null") {
-    assertEquals(connection.getMetaData.getExportedKeys("", "", ""), null)
+  test("getExportedKeys should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getExportedKeys("", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
-  test("getCrossReference should return null") {
-    assertEquals(connection.getMetaData.getCrossReference("", "", "", "", "", ""), null)
+  test("getCrossReference should return an empty ResultSet") {
+    val resultSet = connection.getMetaData.getCrossReference("", "", "", "", "", "")
+    assert(resultSet != null)
+    assert(!resultSet.next())
   }
 
   test("getTypeInfo should return ResultSet with type info") {
@@ -631,12 +657,12 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsResultSetType(ResultSet.TYPE_FORWARD_ONLY), true)
   }
 
-  test("supportsResultSetConcurrency should return false") {
-    assertEquals(connection.getMetaData.supportsResultSetConcurrency(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY), false)
+  test("supportsResultSetConcurrency should return true for forward-only read-only") {
+    assertEquals(connection.getMetaData.supportsResultSetConcurrency(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY), true)
   }
 
-  test("ownUpdatesAreVisible should return false") {
-    assertEquals(connection.getMetaData.ownUpdatesAreVisible(ResultSet.TYPE_FORWARD_ONLY), false)
+  test("ownUpdatesAreVisible should return true") {
+    assertEquals(connection.getMetaData.ownUpdatesAreVisible(ResultSet.TYPE_FORWARD_ONLY), true)
   }
 
   test("ownDeletesAreVisible should return false") {
@@ -671,8 +697,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.insertsAreDetected(ResultSet.TYPE_FORWARD_ONLY), false)
   }
 
-  test("supportsBatchUpdates should return false") {
-    assertEquals(connection.getMetaData.supportsBatchUpdates(), false)
+  test("supportsBatchUpdates should return true") {
+    assertEquals(connection.getMetaData.supportsBatchUpdates(), true)
   }
 
   test("getUDTs should return empty ResultSet") {
@@ -719,20 +745,76 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(resultSet.next(), false)
   }
 
-  test("supportsResultSetHoldability should return false") {
-    assertEquals(connection.getMetaData.supportsResultSetHoldability(ResultSet.HOLD_CURSORS_OVER_COMMIT), false)
+  test("supportsResultSetHoldability should return true for HOLD_CURSORS_OVER_COMMIT only") {
+    assertEquals(connection.getMetaData.supportsResultSetHoldability(ResultSet.HOLD_CURSORS_OVER_COMMIT), true)
+    assertEquals(connection.getMetaData.supportsResultSetHoldability(ResultSet.CLOSE_CURSORS_AT_COMMIT), false)
   }
 
   test("getResultSetHoldability should return HOLD_CURSORS_OVER_COMMIT") {
     assertEquals(connection.getMetaData.getResultSetHoldability, ResultSet.HOLD_CURSORS_OVER_COMMIT)
   }
 
-  test("getDatabaseMajorVersion should return the major version") {
-    assertEquals(connection.getMetaData.getDatabaseMajorVersion, 3) // Replace with the actual major version
+  // the MongoDB server version as reported by buildInfo (not the library version)
+  private def serverBuildInfo: org.mongodb.scala.Document =
+    TestDatabase.provider.runCommand(org.mongodb.scala.Document("buildInfo" -> 1)).result()
+
+  test("getDatabaseMajorVersion and getDatabaseMinorVersion return the server version from buildInfo") {
+    val versionArray = serverBuildInfo("versionArray").asArray().getValues.asScala.map(_.asNumber().intValue()).toList
+    assertEquals(connection.getMetaData.getDatabaseMajorVersion, versionArray.head)
+    assertEquals(connection.getMetaData.getDatabaseMinorVersion, versionArray(1))
   }
 
-  test("getDatabaseMinorVersion should return the minor version") {
-    assertEquals(connection.getMetaData.getDatabaseMinorVersion, 4) // Replace with the actual minor version
+  test("the server version is read once per connection") {
+    val meta   = connection.getMetaData
+    val first  = meta.getDatabaseMajorVersion
+    val cached = connection.asInstanceOf[MongoJdbcConnection].serverBuildInfo
+    assert(cached.isDefined)
+    assertEquals(connection.getMetaData.getDatabaseMajorVersion, first)
+    assert(connection.asInstanceOf[MongoJdbcConnection].serverBuildInfo.get eq cached.get)
+  }
+
+  test("the version getters wrap an unreadable buildInfo in a SQLException") {
+    import org.mongodb.scala.Document
+    def failing(info: Document)(read: DatabaseMetaData => Any): Unit = {
+      val own = new MongoJdbcDriver().connect(TestServer.jdbcUrl, new java.util.Properties()).asInstanceOf[MongoJdbcConnection]
+      try {
+        own.serverBuildInfo = Some(info)
+        intercept[java.sql.SQLException](read(own.getMetaData))
+      }
+      finally
+        own.close()
+    }
+    failing(Document("version" -> "x"))(_.getDatabaseMajorVersion)
+    failing(Document("version" -> "x"))(_.getDatabaseMinorVersion)
+    failing(Document("versionArray" -> List("a")))(_.getDatabaseMajorVersion)
+    failing(Document("versionArray" -> List("a")))(_.getDatabaseMinorVersion)
+    failing(Document("version" -> 8))(_.getDatabaseProductVersion)
+    failing(Document("versionArray" -> List(8)))(_.getDatabaseMinorVersion)
+    failing(Document("versionArray" -> List(8)))(_.getDatabaseProductVersion)
+    failing(Document("versionArray" -> List(8, 2)))(_.getDatabaseProductVersion)
+  }
+
+  test("getDatabaseProductVersion is the buildInfo version and agrees with major and minor version") {
+    val version = serverBuildInfo("version").asString().getValue
+    val meta    = connection.getMetaData
+    assertEquals(meta.getDatabaseProductVersion, version)
+    assert(version.startsWith(s"${meta.getDatabaseMajorVersion}.${meta.getDatabaseMinorVersion}."), version)
+  }
+
+  // independent of the server: the version under test is passed in by MONGODB_VERSION (CI matrix)
+  test("the server version getters match MONGODB_VERSION when it is set") {
+    TestServer.expectedVersion match {
+      case None                        => // MONGODB_VERSION not set, the buildInfo tests above apply
+      case Some((major, minor, patch)) =>
+        val meta = connection.getMetaData
+        assertEquals(meta.getDatabaseMajorVersion, major)
+        assertEquals(meta.getDatabaseMinorVersion, minor)
+        val expectedPrefix = (List(major, minor) ++ patch).mkString(".")
+        assert(
+          meta.getDatabaseProductVersion == expectedPrefix || meta.getDatabaseProductVersion.startsWith(expectedPrefix + "."),
+          s"${meta.getDatabaseProductVersion} does not match MONGODB_VERSION $expectedPrefix"
+        )
+    }
   }
 
   test("getJDBCMajorVersion should return the JDBC major version") {
@@ -755,7 +837,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsStatementPooling(), false)
   }
 
-  test("getRowIdLifetime should return null") {
-    assertEquals(connection.getMetaData.getRowIdLifetime, null)
+  test("getRowIdLifetime should return ROWID_UNSUPPORTED") {
+    assertEquals(connection.getMetaData.getRowIdLifetime, java.sql.RowIdLifetime.ROWID_UNSUPPORTED)
   }
 }

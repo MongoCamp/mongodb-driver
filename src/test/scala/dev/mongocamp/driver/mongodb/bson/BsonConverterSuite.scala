@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.bson
 
-import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import java.time.Instant
 import java.time.ZoneId
@@ -13,6 +12,57 @@ import org.mongodb.scala.bson.ObjectId
 import scala.collection.mutable.ArrayBuffer
 
 class BsonConverterSuite extends munit.FunSuite {
+  import BsonConverterSuite._
+
+  test("BsonConverter converts arrays to BsonArray and Array[Byte] to binary") {
+    assertEquals(BsonConverter.toBson(Array("a", "b")), BsonArray("a", "b"))
+    assertEquals(BsonConverter.toBson(Array(1, 2, 3)), BsonArray(1, 2, 3))
+    assertEquals(BsonConverter.toBson(Map("tags" -> Array("x", "y"))), BsonDocument("tags" -> BsonArray("x", "y")))
+    assertEquals(BsonConverter.toBson(Array[Byte](1, 2)), BsonBinary(Array[Byte](1, 2)))
+  }
+
+  test("BsonConverter converts a java.util.Set to a BsonArray") {
+    val set = new java.util.LinkedHashSet[String]()
+    set.add("a")
+    set.add("b")
+    assertEquals(BsonConverter.toBson(set), BsonArray("a", "b"))
+    assertEquals(BsonConverter.toBson(new java.util.ArrayDeque[Int](java.util.Arrays.asList(1, 2))), BsonArray(1, 2))
+  }
+
+  test("BsonConverter converts values of Enumeration subclasses like plain Enumeration values") {
+    assertEquals(BsonConverter.toBson(PlainEnum.First), BsonString("First"))
+    assertEquals(BsonConverter.toBson(CustomEnum.Custom), BsonString("Custom"))
+    assertEquals(BsonConverter.toBson(Map("e" -> CustomEnum.Custom)), BsonDocument("e" -> BsonString("Custom")))
+  }
+
+  test("BsonConverter throws an IllegalArgumentException for cyclic collections") {
+    val map = new java.util.HashMap[String, Any]()
+    map.put("self", map)
+    val ex = intercept[IllegalArgumentException](BsonConverter.toBson(map))
+    assert(ex.getMessage.contains("cyclic"))
+
+    val list = new java.util.ArrayList[Any]()
+    list.add(list)
+    intercept[IllegalArgumentException](BsonConverter.toBson(list))
+
+    val buffer = ArrayBuffer[Any]()
+    buffer += buffer
+    intercept[IllegalArgumentException](BsonConverter.toBson(buffer))
+
+    val a = new java.util.HashMap[String, Any]()
+    val b = new java.util.HashMap[String, Any]()
+    a.put("b", b)
+    b.put("a", a)
+    intercept[IllegalArgumentException](BsonConverter.toBson(a))
+  }
+
+  test("BsonConverter accepts the same collection instance used twice without a cycle") {
+    val shared = java.util.Arrays.asList(1, 2)
+    val map    = new java.util.HashMap[String, Any]()
+    map.put("x", shared)
+    map.put("y", shared)
+    assertEquals(BsonConverter.toBson(map), BsonDocument("x" -> BsonArray(1, 2), "y" -> BsonArray(1, 2)))
+  }
 
   test("BsonConverter convert values to BSON") {
     assertEquals(BsonConverter.toBson(3), BsonInt32(3))
@@ -35,6 +85,13 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(BsonConverter.toBson(None), BsonNull())
 
     assertEquals(BsonConverter.toBson('M'), BsonString("M"))
+  }
+
+  test("BsonTimestamp becomes the right date") {
+    assertEquals(BsonConverter.fromBson(new BsonTimestamp(1700000000, 1)), new Date(1700000000000L))
+    assertEquals(BsonConverter.fromBson(new BsonTimestamp(0, 1)), new Date(0L))
+    assertEquals(BsonConverter.fromBson(new BsonTimestamp(Int.MinValue, 0)), new Date(2147483648000L))
+    assertEquals(BsonConverter.fromBson(new BsonTimestamp(1700000000, Int.MaxValue)), new Date(1700000000000L))
   }
 
   test("convert byte, short and UUID to BSON") {
@@ -198,6 +255,32 @@ class BsonConverterSuite extends munit.FunSuite {
     assert(!doc.toBsonDocument.getDocument("a").containsKey("c"))
   }
 
+  test("updateDocumentValue treats a null parent like a missing key") {
+    val r = BsonConverter.updateDocumentValue(Document("address" -> BsonNull()), "address.city", "Berlin")
+    assertEquals(r.toBsonDocument.getDocument("address").getString("city").getValue, "Berlin")
+    val nested = BsonConverter.updateDocumentValue(Document("a" -> Document("b" -> BsonNull(), "keep" -> 1)), "a.b.c", 7)
+    val a      = nested.toBsonDocument.getDocument("a")
+    assertEquals(a.getDocument("b").getInt32("c").getValue, 7)
+    assertEquals(a.getInt32("keep").getValue, 1)
+  }
+
+  test("updateDocumentValue still throws for a non-null, non-document parent") {
+    List[BsonValue](BsonString("text"), BsonInt32(5), BsonArray(1, 2)).foreach {
+      parent =>
+        intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(Document("a" -> parent), "a.b", 1))
+    }
+  }
+
+  // characterization
+  test("updateDocumentValue leaves an existing document parent and a missing key as before") {
+    val existing = BsonConverter.updateDocumentValue(Document("a" -> Document("x" -> 1)), "a.y", 2).toBsonDocument.getDocument("a")
+    assertEquals(existing.getInt32("x").getValue, 1)
+    assertEquals(existing.getInt32("y").getValue, 2)
+    val missing = BsonConverter.updateDocumentValue(Document("z" -> 1), "a.b", 3).toBsonDocument
+    assertEquals(missing.getDocument("a").getInt32("b").getValue, 3)
+    assertEquals(missing.getInt32("z").getValue, 1)
+  }
+
   test("updateDocumentValue throws when a parent is not a document") {
     val doc = Document("a" -> "text")
     intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b.c", 1))
@@ -226,10 +309,10 @@ class BsonConverterSuite extends munit.FunSuite {
     assertEquals(stored.get(1).asDocument().getInt32("k").getValue, 1)
   }
 
-  test("updateDocumentValue throws when the parent is BsonNull") {
+  test("updateDocumentValue does not modify the input when the parent is BsonNull") {
     val doc = Document("a" -> org.bson.BsonNull.VALUE)
-    val ex  = intercept[IllegalArgumentException](BsonConverter.updateDocumentValue(doc, "a.b", 1))
-    assert(ex.getMessage.contains("not a document"), ex.getMessage)
+    val r   = BsonConverter.updateDocumentValue(doc, "a.b", 1)
+    assertEquals(r.toBsonDocument.getDocument("a").getInt32("b").getValue, 1)
     assert(doc.toBsonDocument.get("a").isNull)
   }
 
@@ -244,7 +327,6 @@ class BsonConverterSuite extends munit.FunSuite {
     val field = BsonConverter.getClass.getDeclaredField("converterPlugin")
     assert(java.lang.reflect.Modifier.isVolatile(field.getModifiers))
   }
-
 
   class CustomTestException(msg: String) extends Exception(msg)
 
@@ -269,10 +351,210 @@ class BsonConverterSuite extends munit.FunSuite {
   test("converterPlugin takes precedence over the Throwable conversion") {
     val previous = BsonConverter.converterPlugin
     BsonConverter.converterPlugin = new AbstractConverterPlugin {
-      override def customClassList: List[Class[_]] = List(classOf[IllegalStateException])
+      override def customClassList: List[Class[?]] = List(classOf[IllegalStateException])
       override def toBson(value: Any): BsonValue   = BsonString("from-plugin")
     }
     try assertEquals(BsonConverter.toBson(new IllegalStateException("x")), BsonString("from-plugin"))
     finally BsonConverter.converterPlugin = previous
   }
+
+  List(
+    ("-0", org.bson.types.Decimal128.NEGATIVE_ZERO, 0),
+    ("-0.000", org.bson.types.Decimal128.parse("-0.000"), 3),
+    ("-0E+3", org.bson.types.Decimal128.parse("-0E+3"), -3)
+  ).foreach {
+    case (name, value, scale) =>
+      test(s"fromBson converts the Decimal128 negative zero $name to a zero BigDecimal of scale $scale") {
+        val result = BsonConverter.fromBson(new org.bson.BsonDecimal128(value)).asInstanceOf[BigDecimal]
+        assertEquals(result.signum, 0)
+        assertEquals(result.scale, scale)
+      }
+  }
+
+  test("negative non-zero Decimal128 and the non-finite values are unchanged") {
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-1.50"))), BigDecimal("-1.50"))
+    intercept[ArithmeticException](BsonConverter.fromBson(new org.bson.BsonDecimal128(org.bson.types.Decimal128.NaN)))
+    intercept[ArithmeticException](BsonConverter.fromBson(new org.bson.BsonDecimal128(org.bson.types.Decimal128.NEGATIVE_INFINITY)))
+  }
+
+  test("a Document with a negative zero Decimal128 goes through asMap") {
+    val d = org.mongodb.scala.Document(new org.bson.BsonDocument("v", new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-0.000"))))
+    val v = BsonConverter.asMap(d)("v").asInstanceOf[BigDecimal]
+    assertEquals(v.signum, 0)
+    assertEquals(v.scale, 3)
+  }
+
+  test("fromBson keeps the scale of a negative zero at the extreme exponents") {
+    import org.bson.types.Decimal128
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-0E-6176"))).asInstanceOf[BigDecimal].scale, 6176)
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-0E+6111"))).asInstanceOf[BigDecimal].scale, -6111)
+    assertEquals(BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-0E-6176"))).asInstanceOf[BigDecimal].signum, 0)
+  }
+
+  test("a tiny negative non-zero Decimal128 stays negative") {
+    import org.bson.types.Decimal128
+    val result = BsonConverter.fromBson(new org.bson.BsonDecimal128(Decimal128.parse("-1E-6176"))).asInstanceOf[BigDecimal]
+    assertEquals(result.signum, -1)
+    assertEquals(result.bigDecimal, new java.math.BigDecimal("-1E-6176"))
+  }
+
+  test("BsonJson and the Map path give the same JSON for the negative zero variants") {
+    import org.bson.types.Decimal128
+    List("-0", "-0.000", "-0E+3").foreach {
+      text =>
+        val doc = new org.bson.BsonDocument("v", new org.bson.BsonDecimal128(Decimal128.parse(text)))
+        assertEquals(dev.mongocamp.driver.mongodb.json.BsonJson.toJson(doc), dev.mongocamp.driver.mongodb.json.BsonJsonFixtures.currentDocumentToJson(doc))
+    }
+  }
+
+  test("BsonConverter converts a Decimal128 to a decimal, also inside a Map and a List") {
+    val value = org.bson.types.Decimal128.parse("1.50")
+    assertEquals(BsonConverter.toBson(value), new org.bson.BsonDecimal128(value))
+    val fromMap = BsonConverter.toBson(Map("d" -> value)).asDocument()
+    assertEquals(fromMap.get("d"), new org.bson.BsonDecimal128(value))
+    val fromList = BsonConverter.toBson(List(5L, value)).asArray()
+    assertEquals(fromList.get(1), new org.bson.BsonDecimal128(value))
+  }
+
+  test("BsonConverter converts the BSON types of org.bson.types instead of reflecting their fields") {
+    assertEquals(BsonConverter.toBson(new org.bson.types.Binary(Array[Byte](1, 2))), new org.bson.BsonBinary(Array[Byte](1, 2)))
+    assertEquals(BsonConverter.toBson(new org.bson.types.BSONTimestamp(5, 6)), new org.bson.BsonTimestamp(5, 6))
+    assertEquals(BsonConverter.toBson(new org.bson.types.MinKey()), new org.bson.BsonMinKey())
+    assertEquals(BsonConverter.toBson(new org.bson.types.MaxKey()), new org.bson.BsonMaxKey())
+    assertEquals(BsonConverter.toBson(new org.bson.types.Symbol("s")), new org.bson.BsonSymbol("s"))
+    assertEquals(BsonConverter.toBson(new org.bson.types.Code("x = 1")), new org.bson.BsonJavaScript("x = 1"))
+  }
+
+  test("BsonConverter converts a CodeWithScope and keeps the subtype of a Binary") {
+    assertEquals(
+      BsonConverter.toBson(new org.bson.types.CodeWithScope("x", new org.bson.Document("a", 1))),
+      new org.bson.BsonJavaScriptWithScope("x", new org.bson.BsonDocument("a", new org.bson.BsonInt32(1)))
+    )
+    assertEquals(BsonConverter.toBson(new org.bson.types.CodeWithScope("x", null)), new org.bson.BsonJavaScriptWithScope("x", new org.bson.BsonDocument()))
+    val uuid = new org.bson.types.Binary(org.bson.BsonBinarySubType.UUID_STANDARD, new Array[Byte](16))
+    assertEquals(BsonConverter.toBson(uuid).asBinary().getType, org.bson.BsonBinarySubType.UUID_STANDARD.getValue)
+  }
+
+  test("BigInt in Long range stays Int64") {
+    assertEquals(BsonConverter.toBson(BigInt(Long.MaxValue)), BsonInt64(Long.MaxValue))
+    assertEquals(BsonConverter.toBson(java.math.BigInteger.valueOf(Long.MaxValue)), BsonInt64(Long.MaxValue))
+    assertEquals(BsonConverter.toBson(BigInt(Long.MinValue)), BsonInt64(Long.MinValue))
+  }
+
+  test("BigInt over Long range becomes Decimal128") {
+    val big = "18446744073709551616"
+    assertEquals(BsonConverter.toBson(BigInt(big)), BsonDecimal128(org.bson.types.Decimal128.parse(big)))
+    assertEquals(BsonConverter.toBson(new java.math.BigInteger(big)), BsonDecimal128(org.bson.types.Decimal128.parse(big)))
+    assertEquals(BsonConverter.toBson(BigInt("-" + big)), BsonDecimal128(org.bson.types.Decimal128.parse("-" + big)))
+  }
+
+  test("too large BigInt throws") {
+    val tooLarge = "1" * 35
+    intercept[IllegalArgumentException](BsonConverter.toBson(BigInt(tooLarge)))
+    intercept[IllegalArgumentException](BsonConverter.toBson(new java.math.BigInteger(tooLarge)))
+  }
+
+  test("BigInt exactly representable as Decimal128 is stored") {
+    val value   = "1" + "0" * 34
+    val results = Seq(BsonConverter.toBson(BigInt(value)), BsonConverter.toBson(new java.math.BigInteger(value)))
+    results.foreach {
+      result =>
+        assert(result.isDecimal128)
+        val decimal = result.asDecimal128().getValue.bigDecimalValue()
+        assertEquals(decimal.compareTo(new java.math.BigDecimal("1E+34")), 0)
+        assertEquals(decimal.toBigIntegerExact, new java.math.BigInteger(value))
+    }
+  }
+
+  test("BigInt beyond the Decimal128 exponent range throws IllegalArgumentException") {
+    intercept[IllegalArgumentException](BsonConverter.toBson(BigInt(10).pow(6145)))
+    intercept[IllegalArgumentException](BsonConverter.toBson(java.math.BigInteger.TEN.pow(6145)))
+  }
+
+  test("BigInt at the upper Decimal128 boundary 10^6144 is stored") {
+    val results = Seq(BsonConverter.toBson(BigInt(10).pow(6144)), BsonConverter.toBson(java.math.BigInteger.TEN.pow(6144)))
+    results.foreach {
+      result =>
+        assert(result.isDecimal128)
+        val decimal = result.asDecimal128().getValue.bigDecimalValue()
+        assertEquals(decimal.compareTo(new java.math.BigDecimal(java.math.BigInteger.TEN.pow(6144))), 0)
+    }
+  }
+
+  test("reflection fallback stores superclass fields") {
+    val doc = BsonConverter.toBson(new ReflChild).asDocument()
+    assertEquals(doc.getString("baseField").getValue, "b")
+    assertEquals(doc.getInt32("childField").getValue, 1)
+  }
+
+  test("reflection fallback stops the superclass walk at JDK classes") {
+    val doc = BsonConverter.toBson(new ReflTask).asDocument()
+    assertEquals(doc.getString("name").getValue, "x")
+  }
+
+  test("reflection fallback throws on cyclic references") {
+    val a = new CycA
+    val b = new CycB
+    a.b = b
+    b.a = a
+    val e = intercept[IllegalArgumentException](BsonConverter.toBson(a))
+    assert(e.getMessage.toLowerCase.contains("cyclic"), e.getMessage)
+  }
+
+  test("a cycle through a list field of an object is an IllegalArgumentException, not a StackOverflowError") {
+    val node = new CycNode
+    node.children = List(node)
+    val e = intercept[IllegalArgumentException](BsonConverter.toBson(node))
+    assert(e.getMessage.toLowerCase.contains("cyclic"), e.getMessage)
+    val bean = new CycBean
+    bean.children.add(bean)
+    val e2 = intercept[IllegalArgumentException](BsonConverter.toBson(bean))
+    assert(e2.getMessage.toLowerCase.contains("cyclic"), e2.getMessage)
+  }
+
+  test("reflection fallback throws IllegalArgumentException for an inaccessible JDK class") {
+    // ReentrantLock has no converter, so it reaches objectToBson; its private fields are in the encapsulated java.base module
+    val e = intercept[IllegalArgumentException](BsonConverter.toBson(new java.util.concurrent.locks.ReentrantLock()))
+    assert(e.getMessage.contains("java.util.concurrent.locks.ReentrantLock"), e.getMessage)
+  }
+}
+
+private object BsonConverterSuite {
+  class ReflTask extends java.util.TimerTask {
+    val name        = "x"
+    def run(): Unit = ()
+  }
+
+  class ReflBase {
+    val baseField = "b"
+  }
+
+  class ReflChild extends ReflBase {
+    val childField = 1
+  }
+
+  class CycA {
+    var b: CycB = null
+  }
+
+  class CycB {
+    var a: CycA = null
+  }
+
+  object PlainEnum extends Enumeration {
+    val First = Value("First")
+  }
+
+  object CustomEnum extends Enumeration {
+    protected class CustomVal(name: String) extends Val(name)
+    val Custom: Value = new CustomVal("Custom")
+  }
+}
+
+class CycNode {
+  var children: List[CycNode] = Nil
+}
+
+class CycBean {
+  val children = new java.util.ArrayList[CycBean]()
 }

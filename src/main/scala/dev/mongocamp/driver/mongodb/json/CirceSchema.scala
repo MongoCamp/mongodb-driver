@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.json
 
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import io.circe.Decoder
 import io.circe.Decoder.Result
 import io.circe.Encoder
@@ -22,35 +21,18 @@ trait CirceSchema extends CirceProductSchema {
   implicit lazy val DocumentOneFormat: Encoder[org.mongodb.scala.Document] & io.circe.Decoder[org.mongodb.scala.Document] =
     new io.circe.Encoder[org.mongodb.scala.Document] with io.circe.Decoder[org.mongodb.scala.Document] {
       override def apply(a: org.mongodb.scala.Document): Json = {
-        encodeMapStringAny(BsonConverter.asMap(a))
+        BsonJson.toJson(a.toBsonDocument)
       }
 
-      override def apply(c: HCursor): Result[org.mongodb.scala.Document] = {
-        Decoder.decodeString
-          .map(
-            s => {
-              val document = new org.mongodb.scala.Document(org.mongodb.scala.bson.BsonDocument(s))
-              document
-            }
-          )
-          .apply(c)
-      }
+      override def apply(c: HCursor): Result[org.mongodb.scala.Document] = (
+        BsonJson.decodeDocument(c)
+      )
     }
 
   implicit lazy val DocumentTowFormat: Encoder[org.bson.Document] & io.circe.Decoder[org.bson.Document] = new io.circe.Encoder[org.bson.Document]
     with io.circe.Decoder[org.bson.Document] {
     override def apply(a: org.bson.Document): Json = {
-      val map = a
-        .keySet()
-        .asScala
-        .map(
-          key => {
-            val value = a.get(key)
-            (key, encodeAnyToJson(value))
-          }
-        )
-        .toMap
-      encodeMapStringAny(map)
+      encodeAnyToJson(a)
     }
 
     override def apply(c: HCursor): Result[org.bson.Document] = {

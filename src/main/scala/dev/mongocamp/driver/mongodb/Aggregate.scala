@@ -8,7 +8,14 @@ import org.mongodb.scala.model.Projections.computed
 object Aggregate extends Aggregate {
   object ZeroDividendStrategy extends Enumeration {
     type ZeroDividendStrategy = Value
-    val None, OutcomeZero, OutcomeOne, OutcomeDivisor = Value
+    val None, OutcomeZero, OutcomeOne = Value
+
+    /** Divisor 0 gives the dividend (deprecated alias of `OutcomeDividend`). */
+    @deprecated("use OutcomeDividend", "4.0.0")
+    val OutcomeDivisor = Value
+
+    /** Divisor 0 gives the dividend. */
+    val OutcomeDividend = Value
   }
 }
 
@@ -19,7 +26,14 @@ trait Aggregate extends Field with Filter with Sort {
       resultFieldName,
       Map[String, Any](
         "$concat" -> keys.map(
-          key => Map[String, Any]("$substr" -> List("$" + key, 0, 99999))
+          key =>
+            Map[String, Any](
+              "$cond" -> List(
+                Map("$in" -> List(Map("$type" -> ("$" + key)), List("string", "int", "long", "double", "decimal", "bool", "objectId", "date"))),
+                Map[String, Any]("$convert" -> Map[String, Any]("input" -> ("$" + key), "to" -> "string", "onError" -> "", "onNull" -> "")),
+                ""
+              )
+            )
         )
       )
     )
@@ -34,14 +48,12 @@ trait Aggregate extends Field with Filter with Sort {
       computed(resultFieldName, Map[String, Any]("$divide" -> List("$" + dividendFieldName, "$" + divisorFieldName)))
     else {
       val outcome: Any = {
-        if (ZeroDividendStrategy.OutcomeDivisor == zeroDividendStrategy)
-          "$" + dividendFieldName
-        else if (ZeroDividendStrategy.OutcomeZero == zeroDividendStrategy)
+        if (ZeroDividendStrategy.OutcomeZero == zeroDividendStrategy)
           0
         else if (ZeroDividendStrategy.OutcomeOne == zeroDividendStrategy)
           1
         else
-          0
+          "$" + dividendFieldName
       }
       computed(
         resultFieldName,

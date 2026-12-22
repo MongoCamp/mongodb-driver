@@ -19,7 +19,7 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   }
 
   test("luceneQueryBson should convert Lucene Query to Bson") {
-    val query = new MatchAllDocsQuery()
+    val query = MatchAllDocsQuery.INSTANCE
     val bson  = luceneQueryBson(query)
     assert(bson.isInstanceOf[Document])
   }
@@ -60,19 +60,20 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   test("mapFromDocument should convert Document to Map") {
     val document = Document("key" -> "value")
     val map      = mapFromDocument(document)
-    assert(map.isInstanceOf[Map[_, _]])
+    assert(map.isInstanceOf[Map[?, ?]])
     assertEquals(map("key"), "value")
   }
 
   test("mapListFromDocuments should convert List of Documents to List of Maps") {
     val documents = List(Document("key" -> "value"))
     val mapList   = mapListFromDocuments(documents)
-    assert(mapList.isInstanceOf[List[_]])
+    assert(mapList.isInstanceOf[List[?]])
     assertEquals(mapList.head("key"), "value")
   }
 
   test("stringToObjectId should convert String to ObjectId") {
-    val str      = "507f1f77bcf86cd799439011"
+    val str = "507f1f77bcf86cd799439011"
+    @annotation.nowarn("cat=deprecation")
     val objectId = stringToObjectId(str)
     assert(objectId.isInstanceOf[ObjectId])
     assertEquals(objectId.toHexString, str)
@@ -92,7 +93,7 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   }
 
   test("documentFromDocument converts nested org.bson.Document, lists and null") {
-    val inner = new org.bson.Document("c", 1)
+    val inner   = new org.bson.Document("c", 1)
     val bsonDoc = new org.bson.Document("inner", inner)
       .append("list", java.util.Arrays.asList(1, 2))
       .append("nothing", null)
@@ -108,7 +109,9 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
 
   test("documentFromDocument preserves key order for more than four entries") {
     val bsonDoc = new org.bson.Document()
-    List("z", "y", "x", "w", "v", "u", "a").foreach(k => bsonDoc.append(k, 1))
+    List("z", "y", "x", "w", "v", "u", "a").foreach(
+      k => bsonDoc.append(k, 1)
+    )
     val document = documentFromDocument(bsonDoc)
     assertEquals(document.toBsonDocument.toJson(), "{\"z\": 1, \"y\": 1, \"x\": 1, \"w\": 1, \"v\": 1, \"u\": 1, \"a\": 1}")
   }

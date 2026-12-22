@@ -1,6 +1,5 @@
 package dev.mongocamp.driver.mongodb.json
 
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import io.circe._
 import io.circe.Decoder.Result
 import java.time.Instant
@@ -12,42 +11,31 @@ import org.bson.types.ObjectId
 import org.joda.time.DateTime
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
+import scala.util.control.NonFatal
 import scala.util.Try
+
+object CirceCodecs {
+  // test seam: counts the strings that needed the fallback chain of javaZonedDateTimeFromString
+  private[json] val dateParseFallbacks: java.util.concurrent.atomic.LongAdder = new java.util.concurrent.atomic.LongAdder()
+}
 
 trait CirceCodecs extends CirceConverter {
 
   implicit lazy val DocumentOneCodec: Codec[org.mongodb.scala.Document] =
     new Codec[org.mongodb.scala.Document] {
       override def apply(a: org.mongodb.scala.Document): Json = {
-        encodeMapStringAny(BsonConverter.asMap(a))
+        BsonJson.toJson(a.toBsonDocument)
       }
 
-      override def apply(c: HCursor): Result[org.mongodb.scala.Document] = {
-        Decoder.decodeString
-          .map(
-            s => {
-              val document = new org.mongodb.scala.Document(org.mongodb.scala.bson.BsonDocument(s))
-              document
-            }
-          )
-          .apply(c)
-      }
+      override def apply(c: HCursor): Result[org.mongodb.scala.Document] = (
+        BsonJson.decodeDocument(c)
+      )
     }
 
   implicit lazy val DocumentTowCodec: Codec[org.bson.Document] =
     new Codec[org.bson.Document] {
       override def apply(a: org.bson.Document): Json = {
-        val map = a
-          .keySet()
-          .asScala
-          .map(
-            key => {
-              val value = a.get(key)
-              (key, encodeAnyToJson(value))
-            }
-          )
-          .toMap
-        encodeMapStringAny(map)
+        encodeAnyToJson(a)
       }
 
       override def apply(c: HCursor): Result[org.bson.Document] = {
@@ -74,8 +62,11 @@ trait CirceCodecs extends CirceConverter {
 
     override def apply(c: HCursor): Result[Date] = {
       Decoder.decodeString
-        .map(
-          s => new DateTime(s).toDate
+        .emap(
+          s =>
+            Try(new DateTime(s).toDate).toEither.left.map(
+              e => String.valueOf(e.getMessage)
+            )
         )
         .apply(c)
     }
@@ -92,8 +83,11 @@ trait CirceCodecs extends CirceConverter {
 
     override def apply(c: HCursor): Result[DateTime] = {
       Decoder.decodeString
-        .map(
-          s => new DateTime(s)
+        .emap(
+          s =>
+            Try(new DateTime(s)).toEither.left.map(
+              e => String.valueOf(e.getMessage)
+            )
         )
         .apply(c)
     }
@@ -158,10 +152,28 @@ trait CirceCodecs extends CirceConverter {
     stringCodec[org.joda.time.MonthDay](_.toString, org.joda.time.MonthDay.parse)
   }
 
+  // the parser is chosen by inspecting the string, so valid input does not run into (and catch) an exception per value;
+  // only a string the inspected parser rejects runs the full chain, which gives the same result and error message as before
   private def javaZonedDateTimeFromString(s: String): ZonedDateTime = {
-    Try(OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.systemDefault()))
-      .orElse(Try(java.time.LocalDateTime.parse(s).atZone(ZoneId.systemDefault())))
-      .getOrElse(java.time.LocalDate.parse(s).atStartOfDay(ZoneId.systemDefault()))
+    val timeIndex = s.indexOf('T')
+    try {
+      if (timeIndex < 0) {
+        java.time.LocalDate.parse(s).atStartOfDay(ZoneId.systemDefault())
+      }
+      else if (s.endsWith("Z") || s.indexOf('+', timeIndex) >= 0 || s.indexOf('-', timeIndex) >= 0) {
+        OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.systemDefault())
+      }
+      else {
+        java.time.LocalDateTime.parse(s).atZone(ZoneId.systemDefault())
+      }
+    }
+    catch {
+      case NonFatal(_) =>
+        CirceCodecs.dateParseFallbacks.increment()
+        Try(OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.systemDefault()))
+          .orElse(Try(java.time.LocalDateTime.parse(s).atZone(ZoneId.systemDefault())))
+          .getOrElse(java.time.LocalDate.parse(s).atStartOfDay(ZoneId.systemDefault()))
+    }
   }
 
   private def stringCodec[A](encode: A => String, decode: String => A): Codec[A] = new Codec[A] {
@@ -193,8 +205,11 @@ trait CirceCodecs extends CirceConverter {
 
     override def apply(c: HCursor): Result[ObjectId] = {
       Decoder.decodeString
-        .map(
-          s => new ObjectId(s)
+        .emap(
+          s =>
+            Try(new ObjectId(s)).toEither.left.map(
+              e => String.valueOf(e.getMessage)
+            )
         )
         .apply(c)
     }

@@ -2,8 +2,8 @@ package dev.mongocamp.driver.mongodb.operation
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.model.Person
-import dev.mongocamp.driver.mongodb.MongoDAO
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
+import dev.mongocamp.driver.mongodb.MongoDAO
 import dev.mongocamp.driver.mongodb.Sort._
 import dev.mongocamp.driver.MongoImplicits
 
@@ -14,7 +14,13 @@ class SearchSuite extends BasePersonSuite with MongoImplicits {
   test("find with limit Int.MaxValue returns all, limit 2 returns 2, with skip (characterization)") {
     LimitDao.drop().result()
     try {
-      LimitDao.insertMany((1 to 5).map(i => org.mongodb.scala.Document("_id" -> i))).result()
+      LimitDao
+        .insertMany(
+          (1 to 5).map(
+            i => org.mongodb.scala.Document("_id" -> i)
+          )
+        )
+        .result()
       val byId = org.mongodb.scala.Document("_id" -> 1)
       assertEquals(LimitDao.find(sort = byId, limit = Int.MaxValue).resultList().size, 5)
       assertEquals(LimitDao.find(sort = byId, limit = 0).resultList().size, 5)
@@ -35,7 +41,7 @@ class SearchSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support findAll") {
-    val findAllResult: List[Person] = PersonDAO.find()
+    val findAllResult: List[Person] = PersonDAO.find().resultList()
     assertEquals(findAllResult.size, PersonDAO.count().result().toInt)
     assert(findAllResult.head.name != null)
     assert(findAllResult.head.name != "")
@@ -44,8 +50,8 @@ class SearchSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support findOneById") {
-    val findAllResult: List[Person]       = PersonDAO.find()
-    val findOneByIdResult: Option[Person] = PersonDAO.findById(findAllResult.head._id)
+    val findAllResult: List[Person]       = PersonDAO.find().resultList()
+    val findOneByIdResult: Option[Person] = PersonDAO.findById(findAllResult.head._id).resultOption()
     assert(findOneByIdResult.isDefined)
     assertEquals(findOneByIdResult.get, findAllResult.head)
   }

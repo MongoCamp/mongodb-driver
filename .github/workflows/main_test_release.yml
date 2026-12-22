@@ -9,12 +9,29 @@ on:
     types: [ build ]
 
 jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: sbt
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+      - name: Check formatting
+        run: sbt --server --batch -Dsbt.server.autostart=false 'scalafmtCheckAll; scalafmtSbtCheck'
   test:
     runs-on: ubuntu-latest
+    # a normal run takes under 10 minutes; without a reachable MongoDB every test waits for its timeout and the job would run for hours
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mongodb-version: [ '4.4', '7.0', '8.0', '8.3', '9.0' ]
+        mongodb-version: [ '6.0', '7.0', '8.0', '8.3', '9.0' ]
         java: [ '21', '25' ]
     steps:
       - uses: actions/checkout@v7
@@ -36,12 +53,65 @@ jobs:
         uses: MongoCamp/mongodb-github-action@1.4.0
         with:
           mongodb-version: ${{ matrix.mongodb-version }}
+      - name: Check MongoDB
+        # the entrypoint of the image can stop the container right after the start, so the tests would wait for their timeouts until the job is cancelled
+        run: |
+          for i in 1 2 3; do
+            sleep 10
+            if [ "$(docker inspect -f '{{.State.Running}}' mongodb)" = "true" ] && docker exec mongodb mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' > /dev/null 2>&1; then
+              echo "MongoDB is running"
+              exit 0
+            fi
+            echo "MongoDB is not running (attempt $i), restarting the container"
+            docker logs --tail 20 mongodb 2>&1 || true
+            docker start mongodb || true
+          done
+          echo "MongoDB did not stay up"
+          exit 1
       - name: Run tests
+        env:
+          MONGODB_VERSION: ${{ matrix.mongodb-version }}
         run: |
           timedatectl
           sbt --server --batch -Dsbt.server.autostart=false '+testFull'
+      - name: MongoDB diagnostics
+        if: failure() || cancelled()
+        run: |
+          docker ps -a
+          for c in $(docker ps -aq); do echo "=== logs of $c"; docker logs --tail 200 "$c" 2>&1; done
+          free -m
+          sudo dmesg | grep -iE 'oom|killed process' || true
+  test-replica-set:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+      - name: Start MongoDB 8.0 as single-node replica set
+        run: |
+          docker run -d --name mongo-rs -p 27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongo-rs mongosh --quiet --eval 'db.runCommand({ ping: 1 })' && break
+            sleep 2
+          done
+          docker exec mongo-rs mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
+          for i in $(seq 1 30); do
+            docker exec mongo-rs mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' && exit 0
+            sleep 2
+          done
+          echo "the replica set did not become primary in time"
+          exit 1
+      - name: Run transaction and change stream tests
+        run: |
+          sbt --server --batch -Dsbt.server.autostart=false 'testOnly *TransactionSuite *ChangeStreamSuite'
   release:
-    needs: test
+    needs: [ format, test, test-replica-set ]
     runs-on: ubuntu-latest
     steps:
       - name: Git Checkout

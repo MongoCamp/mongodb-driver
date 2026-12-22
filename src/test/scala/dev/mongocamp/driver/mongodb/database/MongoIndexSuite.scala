@@ -35,4 +35,18 @@ class MongoIndexSuite extends FunSuite {
     assert(!MongoIndex.hasIndexForFieldInDocuments(docs, "other"))
   }
 
+  private def uniqueOf(value: Any): Boolean =
+    MongoIndex.convertIndexDocuments(Seq(Map[String, Any]("name" -> "x_1", "key" -> Map("x" -> 1), "unique" -> value))).head.unique
+
+  test("unique flag given as number 1 is true") {
+    assertEquals(uniqueOf(1), true)
+  }
+
+  test("unique flag given as number 0 is false") {
+    assertEquals(uniqueOf(0), false)
+  }
+
+  test("unique flag given as boolean true is true") {
+    assertEquals(uniqueOf(true), true)
+  }
 }

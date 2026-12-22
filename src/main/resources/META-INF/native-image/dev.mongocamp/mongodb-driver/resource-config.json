@@ -1,18 +1,8 @@
 {
   "resources": {
     "includes": [
-      {"pattern": ".*/*.xml$"},
-      {"pattern": ".*/*.properties$"},
-      {"pattern": ".*/*.conf$"},
-      {"pattern": ".*/*.dylib$"},
-      {"pattern": ".*/*.so$"},
-      {"pattern": ".*/*.jnilib$"},
-      {"pattern": ".*/*.dll$"},
-      {"pattern": ".*/*.a"}
-    ],
-    "excludes": [
+      {"pattern": "reference\\.conf"},
+      {"pattern": "META-INF/services/java\\.sql\\.Driver"}
     ]
-  },
-  "bundles" : [
-  ]
+  }
 }

@@ -1,17 +1,18 @@
 package dev.mongocamp.driver.mongodb.dao
 
-import dev.mongocamp.driver.MongoImplicits
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
+import dev.mongocamp.driver.mongodb.database.Secret
 import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase.PersonDAO
+import dev.mongocamp.driver.MongoImplicits
 import java.util.concurrent.TimeUnit
 import org.mongodb.scala.Document
+import scala.concurrent.duration.Duration
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
-import scala.concurrent.duration.Duration
 
 class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
 
@@ -30,7 +31,7 @@ class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support count") {
-    val count: Long = PersonDAO.count()
+    val count: Long = PersonDAO.count().result()
     assertEquals(count, 200L)
   }
 
@@ -47,17 +48,17 @@ class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("support results") {
-    val seq: Seq[Person] = PersonDAO.find()
+    val seq: Seq[Person] = PersonDAO.find().resultList()
     assertEquals(seq.size, 200)
   }
 
   test("support resultList") {
-    val list: List[Person] = PersonDAO.find()
+    val list: List[Person] = PersonDAO.find().resultList()
     assertEquals(list.size, 200)
   }
 
   test("support resultList with id") {
-    val option: Option[Person] = PersonDAO.find("id", 42)
+    val option: Option[Person] = PersonDAO.find("id", 42).resultOption()
     assert(option.isDefined)
   }
 
@@ -74,7 +75,7 @@ class PersonDAOSuite extends BasePersonSuite with MongoImplicits {
   }
 
   test("MongoDAO.toString does not contain the provider config") {
-    val provider = DatabaseProvider(MongoConfig("db", password = Some("s3cret-pw")))
+    val provider = DatabaseProvider(MongoConfig("db", password = Some(Secret("s3cret-pw"))))
     object SecretDao extends MongoDAO[Document](provider, "secret")
     assert(!SecretDao.toString.contains("s3cret-pw"))
     assert(!SecretDao.toString.contains("MongoConfig"))

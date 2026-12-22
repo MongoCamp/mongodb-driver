@@ -9,12 +9,12 @@ case class CollectionStatus(
   collectionType: String,
   scaleFactor: Int,
   size: Double,
-  count: Int,
+  count: Long,
   storageSize: Double,
-  avgObjSize: Int,
+  avgObjSize: Long,
   nindexes: Int,
-  indexSizes: Map[String, Int],
-  totalIndexSize: Int,
+  indexSizes: Map[String, Long],
+  totalIndexSize: Long,
   ok: Int,
   fetched: Date,
   map: Map[String, Any]
@@ -26,14 +26,14 @@ object CollectionStatus {
     CollectionStatus(
       map.getOrElse("ns", "-").toString,
       map.getOrElse("type", "Standard").toString,
-      map.getOrElse("scaleFactor", 0).asInstanceOf[Int],
+      intValue(map, "scaleFactor"),
       doubleValue(map, "size"),
-      intValue(map, "count"),
+      longValue(map, "count"),
       doubleValue(map, "storageSize"),
-      intValue(map, "avgObjSize"),
+      longValue(map, "avgObjSize"),
       intValue(map, "nindexes"),
-      map.getOrElse("indexSizes", Map()).asInstanceOf[Map[String, Int]],
-      intValue(map, "totalIndexSize"),
+      indexSizes(map),
+      longValue(map, "totalIndexSize"),
       intValue(map, "ok"),
       new Date(),
       map
@@ -42,17 +42,28 @@ object CollectionStatus {
 
   def intValue(map: Map[String, Any], key: String): Int =
     map.getOrElse(key, 0) match {
-      case i: Int    => i
-      case l: Long   => l.intValue()
-      case d: Double => d.intValue()
+      case n: Number => n.intValue()
       case _         => 0
+    }
+
+  def longValue(map: Map[String, Any], key: String): Long =
+    map.getOrElse(key, 0) match {
+      case n: Number => n.longValue()
+      case _         => 0L
     }
 
   def doubleValue(map: Map[String, Any], key: String): Double =
     map.getOrElse(key, 0) match {
-      case i: Int    => i.doubleValue()
-      case l: Long   => l.doubleValue()
-      case d: Double => d
-      case _         => 0
+      case n: Number => n.doubleValue()
+      case _         => 0.0
+    }
+
+  private def indexSizes(map: Map[String, Any]): Map[String, Long] =
+    map.getOrElse("indexSizes", Map()) match {
+      case m: scala.collection.Map[_, _] =>
+        m.collect {
+          case (k: String, n: Number) => k -> n.longValue()
+        }.toMap
+      case _ => Map.empty
     }
 }

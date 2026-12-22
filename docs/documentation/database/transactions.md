@@ -23,6 +23,9 @@ def withTransaction[T](block: ClientSession => T): T
 ### Error behavior
 
 * If `commitTransaction` fails, that error is thrown unchanged. No abort is attempted, because the driver does not allow `abortTransaction` after a commit attempt.
+* If the commit fails with the error label `UnknownTransactionCommitResult`, only the commit is retried (`dev.mongocamp.mongodb.transaction.commitRetries`, default 3 retries, so up to 4 attempts); `block` is not run again. A `MongoExecutionTimeoutException` (`MaxTimeMSExpired`) is not retried. When the retries are used up, the last error is thrown.
+* One commit attempt waits at most `dev.mongocamp.mongodb.transaction.commitMaxWait` (default 60s, a value `<= 0` falls back to 60s). The worst-case total wait is `(commitRetries + 1) × commitMaxWait`. A `TimeoutException` means the commit result is unknown: the commit may still succeed on the server.
+* Opt-in retry of the whole block: with `dev.mongocamp.mongodb.transaction.transientRetries` greater than 0 (default 0, no retry) `withTransaction` runs the block again, on a new session after the abort, when the block or the commit fails with the error label `TransientTransactionError` (up to that many extra attempts, then the last error is thrown). **The block must be safe to run more than once**: side effects outside the transaction (HTTP calls, messages, counters) are repeated.
 * If `block` throws, the transaction is aborted and the original exception is re-thrown. An error raised by the abort itself is attached to it and available via `getSuppressed`.
 
 ### Example — commit

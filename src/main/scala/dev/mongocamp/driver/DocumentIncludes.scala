@@ -13,7 +13,7 @@ import scala.jdk.CollectionConverters._
 import scala.language.implicitConversions
 
 trait DocumentIncludes {
-  implicit def mapToBson(value: Map[_, _]): Bson = Converter.toDocument(value)
+  implicit def mapToBson(value: Map[?, ?]): Bson = Converter.toDocument(value)
 
   implicit def luceneQueryBson(query: Query): Bson = LuceneQueryConverter.toDocument(query)
 
@@ -30,6 +30,7 @@ trait DocumentIncludes {
   implicit def mapListFromDocuments(documents: List[Document]): List[Map[String, Any]] = BsonConverter.asMapList(documents)
 
   // ObjectId
+  @deprecated("use new ObjectId(str) explicitly", "4.0.0")
   implicit def stringToObjectId(str: String): ObjectId = new ObjectId(str)
 
   implicit def documentToObjectId(doc: Document): ObjectId = {

@@ -52,4 +52,35 @@ class GridFSDAOSettingsSuite extends munit.FunSuite with MongoImplicits {
     }
     finally p.closeClient()
   }
+
+  test("toString shows the database the provider currently uses") {
+    val p = newProvider()
+    try {
+      val dao    = new GridFSDAO(p, "settings_tostring_test") {}
+      val before = p.DefaultDatabaseName
+      try {
+        p.setDefaultDatabaseName("gridfs_tostring_other")
+        assert(dao.toString.startsWith("gridfs_tostring_other:settings_tostring_test@"), dao.toString)
+      }
+      finally p.setDefaultDatabaseName(before)
+    }
+    finally p.closeClient()
+  }
+
+  test("uploads use the chunk size configured on the DAO") {
+    val p = newProvider()
+    try {
+      val dao = new GridFSDAO(p, "settings_chunk_upload_test") {}
+      dao.withChunkSizeBytes(1024)
+      try {
+        val id   = dao.insertOne("chunk.bin", new ByteArrayInputStream(new Array[Byte](5000))).result()
+        val file = dao.findById(id).result()
+        assertEquals(file.getChunkSize, 1024)
+        val explicit = dao.insertOne("chunk2.bin", new ByteArrayInputStream(new Array[Byte](5000)), chunkSizeBytes = 2048).result()
+        assertEquals(dao.findById(explicit).result().getChunkSize, 2048)
+      }
+      finally dao.drop().result(60)
+    }
+    finally p.closeClient()
+  }
 }

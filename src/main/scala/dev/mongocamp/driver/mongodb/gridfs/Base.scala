@@ -4,7 +4,6 @@ import better.files.File
 import com.mongodb.client.gridfs.model.GridFSUploadOptions
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.Converter
-import dev.mongocamp.driver.mongodb.operation.ObservableIncludes.DefaultMaxWaitDuration
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeoutException
@@ -22,6 +21,9 @@ import scala.concurrent.Await
 
 object Base {
   val DefaultChunkSize: Int = 1024 * 256
+
+  /** Wait time of the download overloads without `maxWait`: unlimited, as in 3.3.7. */
+  private[mongodb] val DownloadDefaultMaxWait: Duration = Duration.Inf
 }
 
 abstract class Base extends LazyLogging {
@@ -29,11 +31,7 @@ abstract class Base extends LazyLogging {
   protected def gridfsBucket: GridFSBucket
 
   def createMetadataKey(key: String): String = {
-    var metadataKey = key
-    if (!metadataKey.startsWith("metadata")) {
-      metadataKey = "%s.%s".format("metadata", key)
-    }
-    metadataKey
+    if (key == "metadata" || key.startsWith("metadata.")) key else "%s.%s".format("metadata", key)
   }
 
   def drop(): Observable[Unit] = gridfsBucket.drop()
@@ -48,7 +46,12 @@ abstract class Base extends LazyLogging {
 
   def readConcern: ReadConcern = gridfsBucket.readConcern
 
-  def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int = Base.DefaultChunkSize): Observable[ObjectId] = {
+  def upload(
+    fileName: String,
+    source: Observable[ByteBuffer],
+    metadata: AnyRef = Document(),
+    chunkSizeBytes: Int = gridfsBucket.chunkSizeBytes
+  ): Observable[ObjectId] = {
     val metadataDocument = {
       metadata match {
         case document: Document => document
@@ -59,7 +62,7 @@ abstract class Base extends LazyLogging {
     gridfsBucket.uploadFromObservable(fileName, source, options)
   }
 
-  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = Base.DefaultChunkSize): Observable[ObjectId] = {
+  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = gridfsBucket.chunkSizeBytes): Observable[ObjectId] = {
     upload(fileName, GridFSStreamObservable(() => file.newInputStream, chunkSizeBytes), metadata, chunkSizeBytes)
   }
 
@@ -67,7 +70,7 @@ abstract class Base extends LazyLogging {
 
   def download(id: ObjectId, file: File): GridFSStreamObserver = download(id, file.newOutputStream)
 
-  def downloadFileResult(id: ObjectId, file: File): Long = downloadFileResult(id, file, DefaultMaxWaitDuration)
+  def downloadFileResult(id: ObjectId, file: File): Long = downloadFileResult(id, file, Base.DownloadDefaultMaxWait)
 
   def downloadFileResult(id: ObjectId, file: File, maxWait: Duration): Long = streamObserverResult(download(id, file), maxWait)
 
@@ -78,12 +81,12 @@ abstract class Base extends LazyLogging {
     observer
   }
 
-  def downloadStreamResult(id: ObjectId, outputStream: OutputStream): Long = downloadStreamResult(id, outputStream, DefaultMaxWaitDuration)
+  def downloadStreamResult(id: ObjectId, outputStream: OutputStream): Long = downloadStreamResult(id, outputStream, Base.DownloadDefaultMaxWait)
 
   def downloadStreamResult(id: ObjectId, outputStream: OutputStream, maxWait: Duration): Long =
     streamObserverResult(download(id, outputStream), maxWait)
 
-  private[mongodb] def streamObserverResult(observer: GridFSStreamObserver, maxWait: Duration = DefaultMaxWaitDuration): Long =
+  private[mongodb] def streamObserverResult(observer: GridFSStreamObserver, maxWait: Duration = Base.DownloadDefaultMaxWait): Long =
     try Await.result(observer.done, maxWait)
     catch {
       case e: TimeoutException =>

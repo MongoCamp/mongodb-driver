@@ -10,8 +10,8 @@ import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.Filters._
 import org.mongodb.scala.ClientSession
 import org.mongodb.scala.DistinctObservable
-import org.mongodb.scala.FindObservable
 import org.mongodb.scala.Document
+import org.mongodb.scala.FindObservable
 import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 import scala.reflect.ClassTag
@@ -57,12 +57,32 @@ abstract class Search[A]()(implicit ct: ClassTag[A], decoder: Decoder[A]) extend
 
   def findAggregated(pipeline: Seq[Bson], allowDiskUse: Boolean = false): Observable[A] = {
     val aggregateObservable = coll.aggregate(pipeline).allowDiskUse(allowDiskUse)
-    aggregateObservable.map {
-      case a: A =>
-        a
-      case doc =>
-        documentToObject[A](doc, decoder)
-    }
+    aggregateObservable.map(decodeAggregated)
+  }
+
+  // the ClassTag makes `case a: A` a real runtime check: it only matches if A is Document or a supertype, otherwise the document is decoded
+  private def decodeAggregated(doc: Document): A = doc match {
+    case a: A => a
+    case _    => documentToObject[A](doc, decoder)
+  }
+
+  private[mongodb] def findCursor(filter: Bson, sort: Bson, projection: Bson, batchSize: Int): Observable[A] = {
+    coll
+      .find(filter)
+      .sort(sort)
+      .projection(projection)
+      .batchSize(batchSize)
+      .map(
+        doc => documentToObject[A](doc, decoder)
+      )
+  }
+
+  private[mongodb] def aggregateCursor(pipeline: Seq[Bson], allowDiskUse: Boolean, batchSize: Int): Observable[A] = {
+    coll
+      .aggregate(pipeline)
+      .allowDiskUse(allowDiskUse)
+      .batchSize(batchSize)
+      .map(decodeAggregated)
   }
 
   def find(session: ClientSession, filter: Bson, sort: Bson, projection: Bson, limit: Int, skip: Int): Observable[A] = {

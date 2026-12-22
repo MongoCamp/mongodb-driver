@@ -1,13 +1,11 @@
 package dev.mongocamp.driver.mongodb.database
 
-import dev.mongocamp.driver.mongodb.database.MongoPoolOptions._
-
 case class MongoPoolOptions(
-  maxConnectionIdleTime: Int = DefaultMaxConnectionIdleTime,
-  maxSize: Int = DefaultMaxSize,
-  minSize: Int = DefaultMinSize,
-  maintenanceInitialDelay: Int = DefaultMaintenanceInitialDelay
-) {}
+  maxConnectionIdleTime: Int = MongoPoolOptions.DefaultMaxConnectionIdleTime,
+  maxSize: Int = MongoPoolOptions.DefaultMaxSize,
+  minSize: Int = MongoPoolOptions.DefaultMinSize,
+  maintenanceInitialDelay: Int = MongoPoolOptions.DefaultMaintenanceInitialDelay
+)
 
 object MongoPoolOptions {
   val DefaultMaxConnectionIdleTime   = 60

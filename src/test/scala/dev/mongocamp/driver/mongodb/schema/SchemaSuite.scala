@@ -28,6 +28,24 @@ class SchemaSuite extends BasePersonSuite {
     }
   }
 
+  test("analyse a view without _id counts its documents and has finite percentages") {
+    import dev.mongocamp.driver.mongodb.test.TestDatabase
+    import org.mongodb.scala.Document
+    val viewName = "people_without_id_view"
+    TestDatabase.provider.database().getCollection(viewName).drop().result()
+    TestDatabase.provider.database().createView(viewName, "people", Seq(Document("$project" -> Document("_id" -> 0, "name" -> 1)))).result()
+    try {
+      val viewDao  = TestDatabase.provider.dao(viewName)
+      val analysis = new SchemaExplorer().analyzeSchema(viewDao)
+      assertEquals(analysis.count, 200L)
+      assertEquals(analysis.sample, 200L)
+      assert(!analysis.percentageOfAnalysed.isInfinity)
+      val nameField = analysis.fields.find(_.name == "name").get
+      assertEquals(nameField.percentageOfParent, 1.0)
+    }
+    finally TestDatabase.provider.database().getCollection(viewName).drop().result()
+  }
+
   test("analyse Json Schema from document dao") {
     // #region schema-analysis
     val schemaExplorer = new SchemaExplorer()
@@ -55,9 +73,10 @@ class SchemaSuite extends BasePersonSuite {
     assert(schemaJson.contains("\"title\":\"Friends\""))
     assert(schemaJson.contains("\"People\":"))
     assert(schemaJson.contains("\"title\":\"People\""))
-    val idPattern1 = schemaJson.contains("\"_id\":{\"pattern\":\"^([a-fA-F0-9]{2})+$\",\"type\":\"string\"}")
-    val idPattern2 = schemaJson.contains("\"_id\":{\"type\":\"string\",\"pattern\":\"^([a-fA-F0-9]{2})+$\"}")
-    assert(idPattern1 || idPattern2)
+    assertEquals(
+      schema.`$defs`(schema.`$ref`.stripPrefix("#/$defs/")).properties("_id"),
+      Map[String, Any]("type" -> "string", "pattern" -> "^[a-fA-F0-9]{24}$", "x-bsonType" -> "objectId")
+    )
     assert(schemaJson.contains("\"isActive\":{\"type\":\"boolean\"}"))
   }
 }

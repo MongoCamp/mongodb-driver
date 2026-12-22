@@ -20,38 +20,56 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertEquals(BsonDocument.parse(toJson(query, defaultField)), BsonDocument.parse(expectedJson), query)
   }
 
+  test("values with a leading zero are text, quoted or not") {
+    assertQuery("plz:\"01067\"", """{"plz": {"$eq": "01067"}}""")
+    assertQuery("-plz:\"01067\"", """{"plz": {"$ne": "01067"}}""")
+    assertQuery("-plz:01067", """{"plz": {"$ne": "01067"}}""")
+  }
+
+  test("values with a leading zero stay text, plain numbers are converted") {
+    assertQuery("plz:01067", """{"plz": {"$eq": "01067"}}""")
+    assertQuery("plz:0", """{"plz": {"$eq": 0}}""")
+    assertQuery("n:0.5", """{"n": {"$eq": 0.5}}""")
+    assertQuery("n:5", """{"n": {"$eq": 5}}""")
+  }
+
   test("email address is one term") {
     assertQuery("email:john.doe@example.com", """{"email": {"$eq": "john.doe@example.com"}}""")
     assertQuery("email:\"john.doe@example.com\"", """{"email": {"$eq": "john.doe@example.com"}}""")
     assertQuery("john.doe@example.com", """{"email": {"$eq": "john.doe@example.com"}}""", "email")
     assertQuery("email:john+tag@example.com", """{"email": {"$eq": "john+tag@example.com"}}""")
     assertQuery("email:john\\+tag@example.com", """{"email": {"$eq": "john+tag@example.com"}}""")
-    assertQuery("-email:john.doe@example.com", """{"$and": [{"email": {"$ne": "john.doe@example.com"}}]}""")
+    assertQuery("-email:john.doe@example.com", """{"email": {"$ne": "john.doe@example.com"}}""")
     assertQuery("email:'john.doe@example.com'", """{"email": {"$eq": "john.doe@example.com"}}""")
     assertQuery("email:o'brien@example.com", """{"email": {"$eq": "o'brien@example.com"}}""")
   }
 
+  test("an unquoted term of 300 characters is not split") {
+    val value = "a" * 300
+    assertQuery("name:" + value, s"""{"name": {"$$eq": "$value"}}""")
+  }
+
   test("wildcard query escapes regex characters") {
-    assertQuery("email:*@example.com", """{"email": {"$regex": "^(.*?)@example\\.com$", "$options": "is"}}""")
-    assertQuery("email:*john+tag@example.com", """{"email": {"$regex": "^(.*?)john\\+tag@example\\.com$", "$options": "is"}}""")
-    assertQuery("email:john?doe@*.com", """{"email": {"$regex": "^john.doe@(.*?)\\.com$", "$options": "is"}}""")
-    assertQuery("-email:*@example.com", """{"$and": [{"email": {"$not": {"$regex": "^(.*?)@example\\.com$", "$options": "is"}}}]}""")
+    assertQuery("email:*@example.com", """{"email": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}""")
+    assertQuery("email:*john+tag@example.com", """{"email": {"$regex": "^(.*?)john\\+tag@example\\.com\\z", "$options": "is"}}""")
+    assertQuery("email:john?doe@*.com", """{"email": {"$regex": "^john.doe@(.*?)\\.com\\z", "$options": "is"}}""")
+    assertQuery("-email:*@example.com", """{"email": {"$not": {"$regex": "^(.*?)@example\\.com\\z", "$options": "is"}}}""")
   }
 
   test("wildcard query has to match the whole value") {
-    assertQuery("name:John*", """{"$and": [{"name": {"$regex": "^John(.*?)$", "$options": "is"}}]}""")
-    assertQuery("name:*Dowe", """{"name": {"$regex": "^(.*?)Dowe$", "$options": "is"}}""")
-    assertQuery("name:*John*", """{"name": {"$regex": "^(.*?)John(.*?)$", "$options": "is"}}""")
-    assertQuery("name:\"John Dowe*\"", """{"name": {"$regex": "^John Dowe(.*?)$", "$options": "is"}}""")
-    assertQuery("name:\"*John Dowe\"", """{"name": {"$regex": "^(.*?)John Dowe$", "$options": "is"}}""")
-    assertQuery("name:\"*John Dowe*\"", """{"name": {"$regex": "^(.*?)John Dowe(.*?)$", "$options": "is"}}""")
-    assertQuery("name:J?hn", """{"name": {"$regex": "^J.hn$", "$options": "is"}}""")
+    assertQuery("name:John*", """{"$and": [{"name": {"$regex": "^John(.*?)\\z", "$options": "is"}}]}""")
+    assertQuery("name:*Dowe", """{"name": {"$regex": "^(.*?)Dowe\\z", "$options": "is"}}""")
+    assertQuery("name:*John*", """{"name": {"$regex": "^(.*?)John(.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:\"John Dowe*\"", """{"name": {"$regex": "^John Dowe(.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:\"*John Dowe\"", """{"name": {"$regex": "^(.*?)John Dowe\\z", "$options": "is"}}""")
+    assertQuery("name:\"*John Dowe*\"", """{"name": {"$regex": "^(.*?)John Dowe(.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:J?hn", """{"name": {"$regex": "^J.hn\\z", "$options": "is"}}""")
   }
 
   test("prefix query escapes regex characters") {
-    assertQuery("email:john.doe@*", """{"$and": [{"email": {"$regex": "^john\\.doe@(.*?)$", "$options": "is"}}]}""")
-    assertQuery("email:john+tag*", """{"$and": [{"email": {"$regex": "^john\\+tag(.*?)$", "$options": "is"}}]}""")
-    assertQuery("version:1.2*", """{"$and": [{"version": {"$regex": "^1\\.2(.*?)$", "$options": "is"}}]}""")
+    assertQuery("email:john.doe@*", """{"$and": [{"email": {"$regex": "^john\\.doe@(.*?)\\z", "$options": "is"}}]}""")
+    assertQuery("email:john+tag*", """{"$and": [{"email": {"$regex": "^john\\+tag(.*?)\\z", "$options": "is"}}]}""")
+    assertQuery("version:1.2*", """{"$and": [{"version": {"$regex": "^1\\.2(.*?)\\z", "$options": "is"}}]}""")
   }
 
   test("quoted value is searched as exact value") {
@@ -62,7 +80,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("name:\"a.b c+d (e)\"", """{"name": {"$eq": "a.b c+d (e)"}}""")
     assertQuery("name:\"'Hallo Welt'\"", """{"name": {"$eq": "'Hallo Welt'"}}""")
     assertQuery("name:\"Hallo Welt\"~2", """{"name": {"$eq": "Hallo Welt"}}""")
-    assertQuery("-name:\"Hallo Welt\"", """{"$and": [{"name": {"$ne": "Hallo Welt"}}]}""")
+    assertQuery("-name:\"Hallo Welt\"", """{"name": {"$ne": "Hallo Welt"}}""")
     assertQuery("name:(\"Hallo Welt\" OR \"Hello World\")", """{"$or": [{"name": {"$eq": "Hallo Welt"}}, {"name": {"$eq": "Hello World"}}]}""")
   }
 
@@ -75,10 +93,10 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
 
   test("quoted value with wildcard is a wildcard query") {
     assertQuery("name:\"Wie geht's?\"", """{"name": {"$eq": "Wie geht's?"}}""")
-    assertQuery("name:\"Latasha *millan\"", """{"name": {"$regex": "^Latasha (.*?)millan$", "$options": "is"}}""")
-    assertQuery("name:\"a.b *\"", """{"name": {"$regex": "^a\\.b (.*?)$", "$options": "is"}}""")
-    assertQuery("name:\"Latasha*millan\"", """{"name": {"$regex": "^Latasha(.*?)millan$", "$options": "is"}}""")
-    assertQuery("-name:\"Latasha*millan\"", """{"$and": [{"name": {"$not": {"$regex": "^Latasha(.*?)millan$", "$options": "is"}}}]}""")
+    assertQuery("name:\"Latasha *millan\"", """{"name": {"$regex": "^Latasha (.*?)millan\\z", "$options": "is"}}""")
+    assertQuery("name:\"a.b *\"", """{"name": {"$regex": "^a\\.b (.*?)\\z", "$options": "is"}}""")
+    assertQuery("name:\"Latasha*millan\"", """{"name": {"$regex": "^Latasha(.*?)millan\\z", "$options": "is"}}""")
+    assertQuery("-name:\"Latasha*millan\"", """{"name": {"$not": {"$regex": "^Latasha(.*?)millan\\z", "$options": "is"}}}""")
   }
 
   test("date with time zone offset keeps the offset") {
@@ -229,7 +247,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("n:[* TO 5}", """{"n": {"$lt": 5}}""")
     assertQuery("n:[5 TO 50]", """{"n": {"$gte": 5, "$lte": 50}}""")
     assertQuery("n:{5 TO 50}", """{"n": {"$gt": 5, "$lt": 50}}""")
-    assertQuery("-n:[5 TO *]", """{"$and": [{"n": {"$not": {"$gte": 5}}}]}""")
+    assertQuery("-n:[5 TO *]", """{"n": {"$not": {"$gte": 5}}}""")
     assertQuery("d:[2018-01-01T00:00:00Z TO *]", """{"d": {"$gte": {"$date": "2018-01-01T00:00:00Z"}}}""")
     assertQuery("d:[* TO 2018-01-01T00:00:00Z]", """{"d": {"$lte": {"$date": "2018-01-01T00:00:00Z"}}}""")
     assertQuery("n:[* TO *]", """{"n": {"$exists": true}}""")
@@ -241,7 +259,7 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     assertQuery("n:<=5", """{"n": {"$lte": 5}}""")
     assertQuery("n:<5", """{"n": {"$lt": 5}}""")
     assertQuery("n:>=2.5", """{"n": {"$gte": 2.5}}""")
-    assertQuery("-n:>=5", """{"$and": [{"n": {"$not": {"$gte": 5}}}]}""")
+    assertQuery("-n:>=5", """{"n": {"$not": {"$gte": 5}}}""")
     assertQuery("n:>=5 AND n:<10", """{"$and": [{"n": {"$gte": 5}}, {"n": {"$lt": 10}}]}""")
     assertQuery("d:>=2018-01-01T00\\:00\\:00Z", """{"d": {"$gte": {"$date": "2018-01-01T00:00:00Z"}}}""")
     // quoted values are exact values
@@ -250,13 +268,13 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
 
   test("exists") {
     assertQuery("_exists_:opt", """{"opt": {"$exists": true}}""")
-    assertQuery("-_exists_:opt", """{"$and": [{"opt": {"$exists": false}}]}""")
-    assertQuery("NOT _exists_:opt", """{"$and": [{"opt": {"$exists": false}}]}""")
+    assertQuery("-_exists_:opt", """{"opt": {"$exists": false}}""")
+    assertQuery("NOT _exists_:opt", """{"opt": {"$exists": false}}""")
     assertQuery("_exists_:opt AND a:b", """{"$and": [{"opt": {"$exists": true}}, {"a": {"$eq": "b"}}]}""")
     assertQuery("n:*", """{"n": {"$exists": true}}""")
     assertQuery("_id:*", """{"_id": {"$exists": true}}""")
     assertQuery("name:*", """{"name": {"$exists": true}}""")
-    assertQuery("-n:*", """{"$and": [{"n": {"$exists": false}}]}""")
+    assertQuery("-n:*", """{"n": {"$exists": false}}""")
   }
 
   test("operator-like field in exists queries is rejected") {
@@ -269,6 +287,94 @@ class LuceneQueryConverterSuite extends munit.FunSuite {
     List("name:foo~", "name:foo~^2").foreach(
       query => intercept[IllegalArgumentException](toJson(query))
     )
+  }
+
+  // ---- review 4.0.0: ReDoS protection of wildcard terms ----
+
+  private def regexOf(query: String): String = {
+    val value = BsonDocument.parse(toJson(query)).get("name")
+    if (value.isRegularExpression) value.asRegularExpression().getPattern else value.asDocument().get("$regex").asString().getValue
+  }
+
+  test("consecutive wildcards collapse to one") {
+    val regex = regexOf("name:a**b")
+    assertEquals(regex.sliding(2).count(_ == ".*"), 1, regex)
+    assert(!regex.contains("**"), regex)
+  }
+
+  test("a term with more than 10 wildcards is rejected with an IllegalArgumentException") {
+    val error = intercept[IllegalArgumentException](toJson("name:" + List.fill(11)("a").mkString("*") + "*"))
+    assert(error.getMessage != null && error.getMessage.nonEmpty)
+    // 10 wildcards are still fine
+    toJson("name:" + List.fill(10)("a").mkString("*"))
+  }
+
+  test("a term longer than 1000 characters is rejected with an IllegalArgumentException") {
+    intercept[IllegalArgumentException](toJson("name:*" + "a" * 1001 + "*"))
+  }
+
+  test("a normal wildcard term still converts and matches") {
+    val regex = regexOf("name:*abc*")
+    assert(java.util.regex.Pattern.compile(regex, java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL).matcher("xxABCyy").find())
+    assert(!java.util.regex.Pattern.compile(regex, java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL).matcher("xxabyy").find())
+  }
+
+  // characterization of the value type inference, independent of the default time zone of the JVM
+  private def convertedDoc(query: String, searchWithValueAndString: Boolean = false): BsonDocument =
+    LuceneQueryConverter.toDocument(LuceneQueryConverter.parse(query, "default"), searchWithValueAndString).toBsonDocument
+
+  private def eqValue(doc: BsonDocument, field: String): org.bson.BsonValue = doc.getDocument(field).get("$eq")
+
+  private def yearAndMonthInDefaultZone(value: org.bson.BsonValue): (Int, Int) = {
+    val zoned = java.time.Instant.ofEpochMilli(value.asDateTime().getValue).atZone(java.time.ZoneId.of(TimeZone.getDefault.getID))
+    (zoned.getYear, zoned.getMonthValue)
+  }
+
+  test("a value with leading zeros is text") {
+    assertEquals(eqValue(convertedDoc("zip:01234"), "zip"), new org.bson.BsonString("01234"))
+  }
+
+  test("a quoted value is inferred like an unquoted value") {
+    assertEquals(eqValue(convertedDoc("zip:\"01234\""), "zip"), new org.bson.BsonString("01234"))
+    assert(eqValue(convertedDoc("age:\"25\""), "age").isNumber)
+    assert(eqValue(convertedDoc("age:25"), "age").isNumber)
+  }
+
+  test("true is inferred as boolean") {
+    assertEquals(eqValue(convertedDoc("flag:true"), "flag"), new org.bson.BsonBoolean(true))
+    assertEquals(eqValue(convertedDoc("flag:false"), "flag"), new org.bson.BsonBoolean(false))
+  }
+
+  test("a number is inferred as number") {
+    assert(eqValue(convertedDoc("n:42"), "n").isNumber)
+    assertEquals(eqValue(convertedDoc("n:1.5"), "n").asDouble().getValue, 1.5)
+  }
+
+  test("a bare year is inferred as number, not as date") {
+    val value = eqValue(convertedDoc("y:2020"), "y")
+    assert(!value.isDateTime, value.toString)
+    assert(value.isInt64, value.toString)
+    assertEquals(value.asInt64().getValue, 2020L)
+  }
+
+  test("a year and month is inferred as date in the default time zone") {
+    val value = eqValue(convertedDoc("v:2020-01"), "v")
+    assert(value.isDateTime, value.toString)
+    assertEquals(yearAndMonthInDefaultZone(value), (2020, 1))
+  }
+
+  test("searchWithValueAndString searches the inferred value and the string") {
+    val doc = convertedDoc("zip:2020-01", searchWithValueAndString = true)
+    val or  = doc.getArray("$or")
+    assertEquals(or.size(), 2)
+    val first  = or.get(0).asDocument().getDocument("zip").get("$eq")
+    val second = or.get(1).asDocument().getDocument("zip").get("$eq")
+    assert(first.isDateTime, first.toString)
+    assertEquals(second, new org.bson.BsonString("2020-01"))
+  }
+
+  test("searchWithValueAndString adds no alternative for a plain string") {
+    assertEquals(convertedDoc("name:abc", searchWithValueAndString = true), BsonDocument.parse("""{"name": {"$eq": "abc"}}"""))
   }
 
 }
