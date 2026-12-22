@@ -40,9 +40,11 @@ A field without any detected type is `{}` (any value). A field with several type
 ### Schema for a MongoDB validator
 The `$jsonSchema` validator of MongoDB supports neither `$ref` nor `$defs`, and it rejects the keywords `$schema`, `format`, `contentEncoding` and `x-bsonType`. `JsonSchema.inlined` returns the schema with every `$ref` replaced by its definition and without `$defs`; it is finite because the definition names are unique per path and the analysis depth is limited. `JsonSchema.toValidatorSchema` converts the inlined schema further for a validator: `x-bsonType` becomes `bsonType`, `integer` becomes `bsonType` `["int", "long"]` and the unsupported keywords are removed.
 
+The example needs `import dev.mongocamp.driver.mongodb._` (`documentFromScalaMap`, `.result()` on observables), `import dev.mongocamp.driver.mongodb.schema.SchemaExplorer` and the classes `CreateCollectionOptions`, `ValidationOptions`, `ValidationLevel` and `ValidationAction` from `org.mongodb.scala.model`. `source` is the `MongoDAO` of the analysed collection, `TestDatabase.provider` stands for your `DatabaseProvider` and `target` is the `MongoDAO` of the new collection (use its collection name).
+
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/schema/SchemaBsonTypesSuite.scala#schema-validator
 
-`validator` is the `validator` option of `createCollection` (or of `collMod`).
+`validator` is the `validator` option of `createCollection` (or of `collMod`); the example creates the collection with the validator, strict level and error action.
 
 :::warning
 The validator is strict and built from the sampled documents: `additionalProperties` is `false` and `required` lists the fields every sampled document has. Documents with other fields or without a required field are rejected, so analyse a representative (or the full) collection and review the schema before you enable it with `validationAction: error`.

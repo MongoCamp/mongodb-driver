@@ -175,6 +175,8 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
       "minKey"              -> ("object", Some("minKey")),
       "maxKey"              -> ("object", Some("maxKey"))
     )
+    // every BSON alias is checked, a new alias cannot slip through
+    assertEquals(expected.keySet, JsonSchema.BsonTypeAliases)
     expected.filterNot(e => Set("object", "array").contains(e._1)).foreach {
       case (bson, (json, annotation)) =>
         val schema = explorer.scalarSchema(bson)
@@ -244,6 +246,7 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
       .append("maxK", new BsonMaxKey())
       .append("sym", new BsonSymbol("sym"))
       .append("dbp", new BsonDbPointer("db.coll", new ObjectId()))
+    // BsonUndefined is not inserted: undefined is deprecated in BSON and it is unverified that the server accepts it (insert and bsonType validator)
     val second = new BsonDocument()
       .append("name", new BsonString("b"))
       .append("big", new BsonInt32(3))
@@ -260,11 +263,27 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
       // #region schema-validator
       val schema    = new SchemaExplorer().detectSchema(source)
       val validator = documentFromScalaMap(Map[String, Any]("$jsonSchema" -> schema.toValidatorSchema))
-      // #endregion schema-validator
       val options   = CreateCollectionOptions().validationOptions(ValidationOptions().validator(validator).validationLevel(ValidationLevel.STRICT).validationAction(ValidationAction.ERROR))
       TestDatabase.provider.database().createCollection(target.name, options).result()
+      // #endregion schema-validator
       source.find().resultList().foreach(d => target.insertOne(d).result())
       assertEquals(target.count().result(), 2L)
+      // every field keeps its type in the validator, a field degraded to {} would accept any value
+      val validatorProps = schema.toValidatorSchema("properties").asInstanceOf[Map[String, Map[String, Any]]]
+      def typeOf(field: String): Option[Any] = validatorProps(field).get("bsonType").orElse(validatorProps(field).get("type"))
+      val expectedTypes = Map[String, Any](
+        "name" -> "string", "oid" -> "objectId", "created" -> "date", "dec" -> "decimal", "bin" -> "binData", "small" -> List("int", "long"), "flag" -> "boolean",
+        "nothing" -> "null", "empty" -> "object", "nested" -> "object", "items" -> "array", "mixed" -> "array", "ts" -> "timestamp", "rx" -> "regex", "js" -> "javascript",
+        "jsws" -> "javascriptWithScope", "minK" -> "minKey", "maxK" -> "maxKey", "sym" -> "symbol", "dbp" -> "dbPointer"
+      )
+      expectedTypes.foreach { case (field, expectedType) => assertEquals(typeOf(field), Some(expectedType), field) }
+      // fields of several types: an anyOf over the branches (or a merged type), never the empty schema
+      def branchTypes(field: String): Set[Any] =
+        validatorProps(field).get("anyOf").map(_.asInstanceOf[List[Map[String, Any]]].flatMap(b => b.get("bsonType").orElse(b.get("type"))).toSet).getOrElse(typeOf(field).toSet)
+      assertEquals(branchTypes("big"), Set[Any](List("int", "long")), validatorProps("big").toString)
+      assertEquals(branchTypes("ratio"), Set[Any]("number"), validatorProps("ratio").toString)
+      assertEquals(branchTypes("sb"), Set[Any]("binData", "string"), validatorProps("sb").toString)
+      assertEquals(branchTypes("ns"), Set[Any]("null", "string"), validatorProps("ns").toString)
       val props = schema.`$defs`(schema.`$ref`.stripPrefix("#/$defs/")).properties
       assert(props("sb").contains("anyOf") && props("ns").contains("anyOf"), props.toString)
       assert(props("mixed")("items").asInstanceOf[Map[String, Any]].contains("anyOf"), props.toString)
@@ -291,6 +310,19 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
         assert(f.exists(_.get("x-bsonType").contains("binData")), f.toString)
         val g = props("g")("anyOf").asInstanceOf[List[Map[String, Any]]]
         assertEquals(g.toSet, Set[Map[String, Any]](Map("type" -> "string"), Map("type" -> "null")))
+    }
+  }
+
+  test("an array of strings and objects has an items anyOf with a string and an object branch") {
+    val doc = new BsonDocument().append("arr", new BsonArray(java.util.Arrays.asList(new BsonString("s"), new BsonDocument("k", new BsonInt32(1)))))
+    withSchema("itemsanyof", doc) {
+      schema =>
+        val arr      = schema.inlined("properties").asInstanceOf[Map[String, Map[String, Any]]]("arr")
+        val items    = arr("items").asInstanceOf[Map[String, Any]]
+        val branches = items("anyOf").asInstanceOf[List[Map[String, Any]]]
+        assertEquals(branches.size, 2, branches.toString)
+        assert(branches.exists(_.get("type").contains("string")), branches.toString)
+        assert(branches.exists(b => b.get("type").contains("object") && b("properties").asInstanceOf[Map[String, Any]].contains("k")), branches.toString)
     }
   }
 
