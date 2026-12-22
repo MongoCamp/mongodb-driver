@@ -53,6 +53,21 @@ jobs:
         uses: MongoCamp/mongodb-github-action@1.4.0
         with:
           mongodb-version: ${{ matrix.mongodb-version }}
+      - name: Check MongoDB
+        # the entrypoint of the image can stop the container right after the start, so the tests would wait for their timeouts until the job is cancelled
+        run: |
+          for i in 1 2 3; do
+            sleep 10
+            if [ "$(docker inspect -f '{{.State.Running}}' mongodb)" = "true" ] && docker exec mongodb mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' > /dev/null 2>&1; then
+              echo "MongoDB is running"
+              exit 0
+            fi
+            echo "MongoDB is not running (attempt $i), restarting the container"
+            docker logs --tail 20 mongodb 2>&1 || true
+            docker start mongodb || true
+          done
+          echo "MongoDB did not stay up"
+          exit 1
       - name: Run tests
         env:
           MONGODB_VERSION: ${{ matrix.mongodb-version }}
