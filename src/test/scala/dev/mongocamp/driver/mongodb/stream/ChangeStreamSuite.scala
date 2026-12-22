@@ -21,28 +21,16 @@ import org.mongodb.scala.model.Updates.set
 
 class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
 
+  // change streams need a replica set: on a standalone server the tests are reported as skipped, every other failure fails the test
+  private lazy val isReplicaSet: Boolean =
+    provider.runCommand(Document("hello" -> 1)).result().contains("setName")
+
   private def withChangeStreamSupport(thunk: => Unit): Unit = {
-    try thunk
-    catch {
-      case e: Exception if isChangeStreamUnsupported(e) =>
-        logger.warn(s"Skipping change-stream test (requires replica set): ${e.getMessage}")
-    }
+    assume(isReplicaSet, "change streams require a MongoDB replica set")
+    thunk
   }
 
-  private def isChangeStreamUnsupported(e: Throwable): Boolean =
-    e != null && e.getMessage != null && (
-      e.getMessage.contains("$changeStream") ||
-        e.getMessage.contains("replica set") ||
-        e.getMessage.contains("not supported") ||
-        e.getMessage.contains("Unsupported") ||
-        isChangeStreamUnsupported(e.getCause)
-    )
-
-  private def assertEventsOrSkip(count: => Int, msg: String): Unit = {
-    val c = count
-    if (c == 0) logger.warn(s"Skipping stream assertion (requires replica set for event delivery): $msg")
-    else assert(c >= 1, msg)
-  }
+  private def assertEventsOrSkip(count: => Int, msg: String): Unit = assert(count >= 1, msg)
 
   object FriendDAO extends MongoDAO[Friend](provider, "friends")
 
@@ -209,12 +197,8 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
       PersonDAO.updateOne(equal("guid", "stream-pipeline-test"), set("favoriteFruit", "filtered-peach")).result()
 
       Thread.sleep(500)
-      if (receivedInserts.get() > 0) {
-        assertEquals(receivedUpdates.get(), 0, "Update event should be filtered out by the pipeline")
-      }
-      else {
-        logger.warn("Skipping pipeline-filter assertion: no events received (requires replica set)")
-      }
+      assert(receivedInserts.get() > 0, "Insert event should be delivered")
+      assertEquals(receivedUpdates.get(), 0, "Update event should be filtered out by the pipeline")
 
       PersonDAO.deleteMany(equal("guid", "stream-pipeline-test")).result()
     }
@@ -237,10 +221,8 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
       PersonDAO.updateOne(equal("guid", target.guid), set("favoriteFruit", target.favoriteFruit)).result()
 
       val token = capturedToken.get()
-      if (token.isEmpty) {
-        logger.warn("Skipping resume-token test: no events received (requires replica set)")
-      }
-      else {
+      assert(token.nonEmpty, "A resume token should be captured from the first event")
+      locally {
         val secondCount = new AtomicInteger(0)
         val secondObserver = ChangeObserver[Person](
           _ => secondCount.incrementAndGet()

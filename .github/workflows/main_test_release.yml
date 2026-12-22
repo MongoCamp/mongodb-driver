@@ -51,8 +51,37 @@ jobs:
           for c in $(docker ps -aq); do echo "=== logs of $c"; docker logs --tail 200 "$c" 2>&1; done
           free -m
           sudo dmesg | grep -iE 'oom|killed process' || true
+  test-replica-set:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+      - name: Start MongoDB 8.0 as single-node replica set
+        run: |
+          docker run -d --name mongo-rs -p 27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongo-rs mongosh --quiet --eval 'db.runCommand({ ping: 1 })' && break
+            sleep 2
+          done
+          docker exec mongo-rs mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
+          for i in $(seq 1 30); do
+            docker exec mongo-rs mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' && exit 0
+            sleep 2
+          done
+          echo "the replica set did not become primary in time"
+          exit 1
+      - name: Run transaction and change stream tests
+        run: |
+          sbt --server --batch -Dsbt.server.autostart=false 'testOnly *TransactionSuite *ChangeStreamSuite'
   release:
-    needs: test
+    needs: [ test, test-replica-set ]
     runs-on: ubuntu-latest
     steps:
       - name: Git Checkout
