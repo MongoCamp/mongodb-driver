@@ -79,14 +79,15 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(encodeAnyToJson(new BsonDouble(Double.NaN)), Json.Null)
   }
 
-  test("characterization: unknown raw BsonValues keep the toString fallback without endless recursion") {
+  test("unknown raw BsonValues keep the toString fallback without endless recursion, a BsonBinary is a JSON number array") {
     val js = new BsonJavaScript("x = 1")
     assertEquals(encodeAnyToJson(js), Json.fromString(js.toString))
     val sym = new BsonSymbol("s")
     assertEquals(encodeAnyToJson(Map[String, Any]("v" -> sym)), Json.obj("v" -> Json.fromString(sym.toString)))
     assertEquals(encodeAnyToJson(Map[String, Any]("v" -> js)), Json.obj("v" -> Json.fromString(js.toString)))
-    assert(encodeAnyToJson(new BsonBinary(Array[Byte](1, 2, 3))).isString)
-    assert(encodeAnyToJson(Map[String, Any]("v" -> new BsonBinary(Array[Byte](1, 2, 3)))).hcursor.downField("v").focus.exists(_.isString))
+    val numbers = Json.arr(Json.fromInt(1), Json.fromInt(2), Json.fromInt(3))
+    assertEquals(encodeAnyToJson(new BsonBinary(Array[Byte](1, 2, 3))), numbers)
+    assertEquals(encodeAnyToJson(Map[String, Any]("v" -> new BsonBinary(Array[Byte](1, 2, 3)))), Json.obj("v" -> numbers))
   }
 
   test("a mutable Document is a JSON object") {
@@ -128,8 +129,8 @@ class EncodeAnyToJsonSuite extends munit.FunSuite {
     assertEquals(json, Json.obj("outer" -> Json.obj("l" -> Json.arr(Json.obj("b" -> Json.fromInt(1))))))
   }
 
-  test("characterization: Array[Byte] keeps the toString fallback") {
-    assert(encodeAnyToJson(Array[Byte](1, 2)).isString)
+  test("an Array[Byte] is a JSON number array") {
+    assertEquals(encodeAnyToJson(Array[Byte](1, -2)), Json.arr(Json.fromInt(1), Json.fromInt(-2)))
   }
 
   test("BsonTimestamp and BsonRegularExpression keep toString (a conversion would lose the increment or the options)") {
