@@ -893,7 +893,7 @@ object MongoDatabaseMetaData {
   private val CredentialOptions = Set("authmechanismproperties")
 
   private def isCredentialOption(option: String): Boolean = {
-    val key = option.takeWhile(_ != '=').toLowerCase
+    val key = option.takeWhile(_ != '=').toLowerCase(java.util.Locale.ROOT)
     CredentialOptions.contains(key) || key.contains("password") || key.contains("secret") || key.contains("token")
   }
 

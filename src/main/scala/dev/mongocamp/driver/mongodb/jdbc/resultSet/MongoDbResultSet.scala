@@ -1120,7 +1120,7 @@ class MongoDbResultSet private[jdbc] (
           else if (target == classOf[java.lang.Boolean]) value match {
             case n: Number  => java.lang.Boolean.valueOf(n.doubleValue() != 0)
             case s: String  =>
-              s.trim.toLowerCase match {
+              s.trim.toLowerCase(java.util.Locale.ROOT) match {
                 case "true" | "1"  => java.lang.Boolean.TRUE
                 case "false" | "0" => java.lang.Boolean.FALSE
                 case _             => fail()
