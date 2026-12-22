@@ -149,4 +149,65 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
     assertEquals(aborts, 0)
   }
 
+  private def transientError(): com.mongodb.MongoException = {
+    val ex = new com.mongodb.MongoException("transient")
+    ex.addLabel("TransientTransactionError")
+    ex
+  }
+
+  test("retryTransient repeats the block after a TransientTransactionError") {
+    var attempts = 0
+    val result = DatabaseProvider.retryTransient(2) {
+      attempts += 1
+      if (attempts < 3) throw transientError() else "done"
+    }
+    assertEquals(result, "done")
+    assertEquals(attempts, 3)
+  }
+
+  test("retryTransient does not retry by default (0 retries)") {
+    var attempts = 0
+    intercept[com.mongodb.MongoException] {
+      DatabaseProvider.retryTransient(0) {
+        attempts += 1
+        throw transientError()
+      }
+    }
+    assertEquals(attempts, 1)
+  }
+
+  test("retryTransient rethrows the last error when the retries are used up") {
+    var attempts = 0
+    val ex = intercept[com.mongodb.MongoException] {
+      DatabaseProvider.retryTransient(2) {
+        attempts += 1
+        throw transientError()
+      }
+    }
+    assert(ex.hasErrorLabel("TransientTransactionError"))
+    assertEquals(attempts, 3)
+  }
+
+  test("retryTransient does not retry errors without the label or other exceptions") {
+    var attempts = 0
+    intercept[com.mongodb.MongoException] {
+      DatabaseProvider.retryTransient(3) {
+        attempts += 1
+        throw new com.mongodb.MongoException("other")
+      }
+    }
+    assertEquals(attempts, 1)
+    intercept[IllegalStateException] {
+      DatabaseProvider.retryTransient(3) {
+        attempts += 1
+        throw new IllegalStateException("x")
+      }
+    }
+    assertEquals(attempts, 2)
+  }
+
+  test("withTransaction does not retry transient errors by default") {
+    assertEquals(DatabaseProvider.configuredTransientRetries, 0)
+  }
+
 }

@@ -113,6 +113,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 * A failed commit in `withTransaction` throws the driver exception (for example `MongoException`) instead of `IllegalStateException`. Errors of the abort are suppressed. `runTransaction` rethrows the original exception when abort rethrows the same instance.
 * **Breaking:** `withTransaction` retries the commit when it fails with the error label `UnknownTransactionCommitResult` (`dev.mongocamp.mongodb.transaction.commitRetries`, default 3 retries, so up to 4 attempts). The block is not run again. A `MongoExecutionTimeoutException` (`MaxTimeMSExpired`) is not retried. When the retries are used up, the last commit error is rethrown and the transaction is not aborted. Before, the commit waited `operation.maxWait` (default 10s). It now uses `transaction.commitMaxWait` (default 60s, a value `<= 0` falls back to 60s) and no longer follows `operation.maxWait`. The worst-case total wait is `(commitRetries + 1) × commitMaxWait`. A `TimeoutException` means the commit result is unknown: the commit may still succeed on the server.
+* New and opt-in: `dev.mongocamp.mongodb.transaction.transientRetries` (default `0`, behaviour unchanged) runs the whole `withTransaction` block again on a new session when it fails with the error label `TransientTransactionError`. The block must be safe to run more than once.
 
 ### Config and TLS
 
