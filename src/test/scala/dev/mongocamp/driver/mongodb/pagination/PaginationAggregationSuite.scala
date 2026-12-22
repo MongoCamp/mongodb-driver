@@ -122,21 +122,25 @@ class PaginationAggregationSuite extends BasePersonSuite {
     assert(!stages.exists(_.containsKey("$facet")), stages.toString)
   }
 
-  test("facet result without metadata or data yields an empty page with total 0") {
-    val aggregation = MongoPaginatedAggregation(PersonDAO, List(filterStage))
-    val page        = aggregation.pageFrom(Document(), 10, 1)
-    assertEquals(page.databaseObjects, List.empty[Document])
-    assertEquals(page.paginationInfo.allCount, 0L)
-    assertEquals(page.paginationInfo.pagesCount, 0L)
-  }
-
-  test("facet result with empty metadata keeps the data and reports total 0") {
-    val aggregation = MongoPaginatedAggregation(PersonDAO, List(filterStage))
-    val response    = Document("metadata" -> org.mongodb.scala.bson.BsonArray(), "data" -> org.mongodb.scala.bson.BsonArray(Document("name" -> "x")))
-    val page        = aggregation.pageFrom(response, 10, 3)
-    assertEquals(page.databaseObjects.map(_.toBsonDocument.getString("name").getValue), List("x"))
-    assertEquals(page.paginationInfo.allCount, 0L)
-    assertEquals(page.paginationInfo.page, 3L)
+  test("paginate a page that is bigger than 16 MB in total") {
+    object LargePagesDAO extends MongoDAO[Document](provider, "pagination-large-pages")
+    val text = "x" * (1024 * 1024)
+    LargePagesDAO.drop().result()
+    try {
+      LargePagesDAO.insertMany((1 to 20).map(i => Document("index" -> i, "text" -> text))).result()
+      val pagination = MongoPaginatedAggregation(LargePagesDAO, List(sort(sortByKey("index"))), allowDiskUse = true)
+      val page       = pagination.paginate(1, 20)
+      assertEquals(page.databaseObjects.size, 20)
+      assertEquals(page.databaseObjects.map(_.get("index").get.asInt32().getValue), (1 to 20).toList)
+      assertEquals(page.paginationInfo.allCount, 20L)
+      assertEquals(page.paginationInfo.pagesCount, 1L)
+      val second = pagination.paginate(2, 15)
+      assertEquals(second.databaseObjects.size, 5)
+      assertEquals(second.paginationInfo.allCount, 20L)
+    }
+    finally {
+      LargePagesDAO.drop().result()
+    }
   }
 
 }
