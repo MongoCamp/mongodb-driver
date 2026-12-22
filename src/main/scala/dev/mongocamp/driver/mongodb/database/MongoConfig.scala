@@ -129,6 +129,13 @@ case class MongoConfig(
         )
       }
 
+      if (userName.isDefined != password.isDefined) {
+        throw new IllegalArgumentException(
+          "MongoConfig: userName and password must be set together (userName defined: %s, password defined: %s), refusing to connect without credentials."
+            .format(userName.isDefined, password.isDefined)
+        )
+      }
+
       if (userName.isDefined && password.isDefined) {
         val credential: MongoCredential = createCredential(userName.get, authDatabase, password.get.value.toCharArray)
         builder.credential(credential).build()
