@@ -27,6 +27,8 @@ dev.mongocamp.mongodb.pagination.rows = 100
 * `foreach(rows)` with `rows < 1` throws a `MongoCampPaginationException`.
 * `paginate(page, rows)` with `rows <= 0` or `page <= 0` throws a `MongoCampPaginationException`, as does a skip above `Int.MaxValue`.
 
+`MongoPaginatedAggregation.paginate` loads the page and the total count with two queries. The queries are not a snapshot: documents that change between them can make the total differ from the page.
+
 ## Foreach over Pagination result
 
 ### With default row count

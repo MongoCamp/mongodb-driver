@@ -312,7 +312,12 @@ object LuceneQueryConverter extends LazyLogging {
     }.mkString
   }
 
+  // an all-digit value with a leading zero (zip code, id), quoted or not, is text, not a number and not a date
   private def checkAndConvertValue(s: String): Any = {
+    if (s.matches("0\\d+")) s else convertValue(s)
+  }
+
+  private def convertValue(s: String): Any = {
 
     def checkOrReturn[A <: Any](f: () => A): Option[A] = {
       try {
