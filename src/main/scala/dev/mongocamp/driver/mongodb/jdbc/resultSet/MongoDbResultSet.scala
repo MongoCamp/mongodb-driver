@@ -680,7 +680,12 @@ class MongoDbResultSet private[jdbc] (
 
   override def previous(): Boolean = forwardOnly[Boolean]()
 
-  override def setFetchDirection(direction: Int): Unit = sqlFeatureNotSupported()
+  override def setFetchDirection(direction: Int): Unit = {
+    checkClosed()
+    if (direction != ResultSet.FETCH_FORWARD) {
+      sqlFeatureNotSupported(s"fetch direction $direction, only FETCH_FORWARD is supported")
+    }
+  }
 
   override def getFetchDirection: Int = {
     checkClosed()
@@ -1184,12 +1189,12 @@ class MongoDbResultSet private[jdbc] (
 
   override def getURL(columnIndex: Int): URL = {
     checkClosed()
-    Option(getString(columnIndex)).map(new URI(_).toURL).orNull
+    Option(getString(columnIndex)).map(MongoDbResultSet.toUrl).orNull
   }
 
   override def getURL(columnLabel: String): URL = {
     checkClosed()
-    Option(getString(columnLabel)).map(new URI(_).toURL).orNull
+    Option(getString(columnLabel)).map(MongoDbResultSet.toUrl).orNull
   }
 
   override def getRowId(columnIndex: Int): RowId                = sqlFeatureNotSupported()
@@ -1352,4 +1357,11 @@ class MongoDbResultSet private[jdbc] (
 private object MongoDbResultSet {
   private val MaxLongDecimal = java.math.BigDecimal.valueOf(Long.MaxValue)
   private val MinLongDecimal = java.math.BigDecimal.valueOf(Long.MinValue)
+
+  def toUrl(value: String): java.net.URL =
+    try new URI(value).toURL
+    catch {
+      case e @ (_: java.net.MalformedURLException | _: IllegalArgumentException | _: java.net.URISyntaxException) =>
+        throw new java.sql.SQLException(s"'$value' is not a valid URL", e)
+    }
 }
