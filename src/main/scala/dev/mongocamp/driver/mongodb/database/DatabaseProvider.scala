@@ -174,19 +174,25 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     cachedDatabaseMap.getOrElse(databaseName, synchronized(cachedDatabaseMap.getOrElseUpdate(databaseName, client.getDatabase(databaseName))))
   }
 
-  def withTransaction[T](block: ClientSession => T): T = {
-    val session = client.startSession().result()
-    try {
-      session.startTransaction()
-      DatabaseProvider.runTransaction(
-        block(session),
-        awaitVoidPublisher(session.commitTransaction(), DatabaseProvider.configuredCommitMaxWait),
-        awaitVoidPublisher(session.abortTransaction()),
-        DatabaseProvider.configuredCommitRetries
-      )
+  /** Runs the block in a transaction on a new session and commits it.
+    *
+    * With `dev.mongocamp.mongodb.transaction.transientRetries` greater than 0 the whole block is run again on a new session when it (or the commit) fails with the
+    * error label `TransientTransactionError`. The block then has to be safe to run more than once. The default is 0 (no retry).
+    */
+  def withTransaction[T](block: ClientSession => T): T =
+    DatabaseProvider.retryTransient(DatabaseProvider.configuredTransientRetries) {
+      val session = client.startSession().result()
+      try {
+        session.startTransaction()
+        DatabaseProvider.runTransaction(
+          block(session),
+          awaitVoidPublisher(session.commitTransaction(), DatabaseProvider.configuredCommitMaxWait),
+          awaitVoidPublisher(session.abortTransaction()),
+          DatabaseProvider.configuredCommitRetries
+        )
+      }
+      finally session.close()
     }
-    finally session.close()
-  }
 
   def createCappedCollection(
     collectionName: String,
@@ -392,6 +398,29 @@ object DatabaseProvider {
     catch {
       case _: com.typesafe.config.ConfigException => DefaultCommitRetries
     }
+
+  private[mongodb] val TransientTransactionErrorLabel = "TransientTransactionError"
+
+  // maximum number of repeated runs of the whole transaction block after a TransientTransactionError, 0 (default) = no retry
+  private[database] def configuredTransientRetries: Int =
+    try math.max(TransactionConfig.intConfig(TransactionConfigPath, "transientRetries", 0), 0)
+    catch {
+      case _: com.typesafe.config.ConfigException => 0
+    }
+
+  /** Runs `attempt` and repeats it (at most `maxRetries` times) when it fails with a `MongoException` labelled `TransientTransactionError`. */
+  private[mongodb] def retryTransient[T](maxRetries: Int)(attempt: => T): T = {
+    var retriesLeft = maxRetries
+    var result: Option[T] = None
+    while (result.isEmpty) {
+      try result = Some(attempt)
+      catch {
+        case ex: com.mongodb.MongoException if retriesLeft > 0 && ex.hasErrorLabel(TransientTransactionErrorLabel) =>
+          retriesLeft -= 1
+      }
+    }
+    result.get
+  }
 
   private[database] def configuredCommitMaxWait: FiniteDuration =
     try {
