@@ -216,8 +216,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         // the timeouts are those of the execution (as for insertRow/updateRow/deleteRow), a later setQueryTimeout does not change them
         val refreshServerTimeout = serverTimeout
         val refreshClientWait    = clientWait
-        resultSet.refetchRow = id =>
-          runQuery(queryHolder, 0, refreshServerTimeout, RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), rowId = Some(id))).results(refreshClientWait).headOption
+        resultSet.refetchRow = id => refetchRow(queryHolder, id, refreshServerTimeout, refreshClientWait)
         resultSet.checkWritable = () => connection.checkWritable()
         resultSet.serverTimeout = _queryTimeoutSet
         _lastResultSet = resultSet
@@ -261,6 +260,14 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
   // test seam: the observable of the query, tests override it to inject a stub observable without a server
   private[jdbc] def runQuery(queryHolder: MongoSqlQueryHolder, maxRows: Int, maxTime: Duration, options: RunOptions): Observable[Document] =
     queryHolder.run(connection.getDatabaseProvider, allowDiskUsage = true, maxRows, maxTime, options)
+
+  // test seam: the (server timeout, client wait) the last refreshRow of a result set of this statement received
+  @volatile private[jdbc] var lastRefreshTimeouts: Option[(Duration, Duration)] = None
+
+  private def refetchRow(queryHolder: MongoSqlQueryHolder, id: org.bson.BsonValue, refreshServerTimeout: Duration, refreshClientWait: Duration): Option[Document] = {
+    lastRefreshTimeouts = Some((refreshServerTimeout, refreshClientWait))
+    runQuery(queryHolder, 0, refreshServerTimeout, RunOptions(excludeUnselectedId = !queryHolder.selectsField("_id"), rowId = Some(id))).results(refreshClientWait).headOption
+  }
 
   // an explicit query timeout in seconds is the server operation timeout (maxTimeMS); 0 or no setQueryTimeout call is no server limit
   private def serverTimeout: Duration =
