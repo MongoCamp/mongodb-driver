@@ -35,7 +35,7 @@ class SchemaSuite extends BasePersonSuite {
     TestDatabase.provider.database().getCollection(viewName).drop().result()
     TestDatabase.provider.database().createView(viewName, "people", Seq(Document("$project" -> Document("_id" -> 0, "name" -> 1)))).result()
     try {
-      val viewDao  = new MongoDAO[Document](TestDatabase.provider, viewName)
+      val viewDao  = TestDatabase.provider.dao(viewName)
       val analysis = new SchemaExplorer().analyzeSchema(viewDao)
       assertEquals(analysis.count, 200L)
       assertEquals(analysis.sample, 200L)
