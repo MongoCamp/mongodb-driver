@@ -429,8 +429,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     * lives only for this call; a result is cached on the connection for its column cache time (cleared by every statement that is not a query).
     */
   private def analyseColumns(targets: List[(String, String)], sampleSize: Option[Int]): Map[(String, String), List[SchemaAnalysisField]] = {
-    val now      = System.currentTimeMillis()
-    val ttl      = connection.columnCacheMillis
+    val now        = System.currentTimeMillis()
+    val ttl        = connection.columnCacheMillis
+    val generation = connection.columnCacheGeneration.get()
     val cacheKey = (target: (String, String)) => s"${target._1}$CollectionSeparator${target._2}#${sampleSize.getOrElse(0)}"
     val cached = targets.flatMap(
       target =>
@@ -473,7 +474,13 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
         }
         finally pool.shutdownNow()
       }
-    if (ttl > 0) computed.foreach { case (target, fields) => connection.columnCache.put(cacheKey(target), (now, fields)) }
+    // an invalidation during the analysis (a write on the connection) makes the result possibly stale: it is returned but not cached
+    if (ttl > 0) computed.foreach {
+      case (target, fields) =>
+        connection.columnCache.synchronized {
+          if (connection.columnCacheGeneration.get() == generation) connection.columnCache.put(cacheKey(target), (now, fields))
+        }
+    }
     cached ++ computed
   }
 

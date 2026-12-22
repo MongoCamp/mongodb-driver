@@ -79,6 +79,8 @@ class MongoDbResultSet private[jdbc] (
 
   // the row of the cursor: a getter before the first next() or after the last row has no row to read
   private def row: Document = {
+    // on the insert row the getters return the values set with update* (a column that was not set reads as NULL)
+    if (onInsertRow) return Document(insertLabelValues.toSeq*)
     val r = currentRow
     if (r == null) {
       throw new SQLException("no current row")
@@ -870,7 +872,9 @@ class MongoDbResultSet private[jdbc] (
       val path = updateSourcePath(columnLabel).getOrElse(
         throw new SQLException(s"The column '$columnLabel' is an expression, it cannot be set")
       )
-      insertValues.put(path, BsonConverter.toBson(x))
+      val bson = BsonConverter.toBson(x)
+      insertValues.put(path, bson)
+      insertLabelValues.put(columnLabel, bson)
       return
     }
     if (currentRow == null || rawRow == null) {
@@ -917,6 +921,7 @@ class MongoDbResultSet private[jdbc] (
     // moving the cursor leaves the insert row
     onInsertRow = false
     insertValues.clear()
+    insertLabelValues.clear()
     snapshotRow = currentRow
     snapshotRaw = rawRow
     originalId = if (rawRow == null) None else rawRow.get("_id")
@@ -926,6 +931,11 @@ class MongoDbResultSet private[jdbc] (
   // the insert row (moveToInsertRow): the values set by update* with the field they are written to, nothing of the current row
   private var onInsertRow = false
   private val insertValues = scala.collection.mutable.LinkedHashMap[String, BsonValue]()
+  // the same values by the label they were set with, read by the getters of the insert row
+  private val insertLabelValues = scala.collection.mutable.LinkedHashMap[String, BsonValue]()
+
+  /** Set by the statement: called before and after a write of the result set (insertRow, updateRow, deleteRow), clears the column cache of the connection. */
+  @volatile private[jdbc] var afterWrite: () => Unit = () => ()
 
   // the columns changed by update* since the cursor moved to the row (only these are written by updateRow)
   private val changedColumns = scala.collection.mutable.LinkedHashMap[String, BsonValue]()
@@ -972,8 +982,11 @@ class MongoDbResultSet private[jdbc] (
     val row = insertValues.foldLeft(Document()) {
       case (document, (path, value)) => setNested(document, path.split('.').toList, value)
     }
-    timed(timedCollection.insertOne(row).resultOption(clientWait))
+    afterWrite()
+    try timed(timedCollection.insertOne(row).resultOption(clientWait))
+    finally afterWrite()
     insertValues.clear()
+    insertLabelValues.clear()
   }
 
   override def updateRow(): Unit = {
@@ -984,7 +997,9 @@ class MongoDbResultSet private[jdbc] (
       val sets = changedColumns.toList.map(
         entry => Updates.set(entry._1, entry._2)
       )
-      timed(timedCollection.updateOne(idFilter(), Updates.combine(sets*)).resultOption(clientWait))
+      afterWrite()
+      try timed(timedCollection.updateOne(idFilter(), Updates.combine(sets*)).resultOption(clientWait))
+      finally afterWrite()
       changedColumns.clear()
       snapshotRow = currentRow
       snapshotRaw = rawRow
@@ -995,7 +1010,9 @@ class MongoDbResultSet private[jdbc] (
     requireWritable()
     requireNotOnInsertRow()
     writableRow
-    timed(timedCollection.deleteOne(idFilter()).resultOption(clientWait))
+    afterWrite()
+    try timed(timedCollection.deleteOne(idFilter()).resultOption(clientWait))
+    finally afterWrite()
   }
 
   override def refreshRow(): Unit = {
@@ -1026,6 +1043,7 @@ class MongoDbResultSet private[jdbc] (
 
   override def cancelRowUpdates(): Unit = {
     requireUpdatable()
+    requireNotOnInsertRow()
     if (currentRow == null || rawRow == null) {
       throw new SQLException("the result set is not positioned on a row")
     }
@@ -1040,6 +1058,7 @@ class MongoDbResultSet private[jdbc] (
   override def moveToInsertRow(): Unit = {
     requireUpdatable()
     insertValues.clear()
+    insertLabelValues.clear()
     onInsertRow = true
   }
 
@@ -1047,6 +1066,7 @@ class MongoDbResultSet private[jdbc] (
     requireUpdatable()
     onInsertRow = false
     insertValues.clear()
+    insertLabelValues.clear()
   }
 
   /** Set by the statement that created the result set; stays null for the result sets of the DatabaseMetaData. */

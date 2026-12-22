@@ -147,6 +147,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
 
   // the parse happens inside the by-name argument: a parse error is mapped like every other error, after a streaming result set was closed
   private def executeQueryOf(parsed: => MongoSqlQueryHolder): ResultSet = {
+    var wrote = false
     try {
       // a streaming result set of this statement is cancelled by the next query, also by one that does not parse
       closeStreamingResultSet()
@@ -165,6 +166,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         connection.checkWritable()
         // an insert, update or DDL changes the columns that getColumns reports
         connection.invalidateColumnCache()
+        wrote = true
       }
       _lastIsQuery = queryHolder.returnsRows
       // a fetch size reads a SELECT lazily with a server cursor, everything else is loaded completely
@@ -222,6 +224,7 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
         val refreshClientWait    = clientWait
         resultSet.refetchRow = id => refetchRow(queryHolder, id, refreshServerTimeout, refreshClientWait)
         resultSet.checkWritable = () => connection.checkWritable()
+        resultSet.afterWrite = () => connection.invalidateColumnCache()
         resultSet.serverTimeout = _queryTimeoutSet
         _lastResultSet = resultSet
         // a warning only for a query that succeeded
@@ -239,6 +242,8 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
     catch {
       case e: Exception => throw MongoPreparedStatement.toSqlException(e)
     }
+    // invalidate again after the write completed: an analysis that ran meanwhile has seen the old data
+    finally if (wrote) connection.invalidateColumnCache()
   }
 
   private def closeStreamingResultSet(): Unit = {
@@ -992,43 +997,46 @@ class MongoPreparedStatement(val connection: MongoJdbcConnection) extends Callab
       throw new BatchUpdateException(cause.getMessage, (counts ++ extra).toArray, cause)
     }
     var rest = holders
-    while (rest.nonEmpty) {
-      val head = rest.head
-      if (head.isInsert) {
-        val group = rest.takeWhile(h => h.isInsert && h.getCollection == head.getCollection)
-        rest = rest.drop(group.size)
-        _batchRoundTrips += 1
-        try {
-          insertGroup(head.getCollection, group.flatMap(_.insertDocuments))
-          counts ++= group.map(_.insertDocuments.size)
+    try {
+      while (rest.nonEmpty) {
+        val head = rest.head
+        if (head.isInsert) {
+          val group = rest.takeWhile(h => h.isInsert && h.getCollection == head.getCollection)
+          rest = rest.drop(group.size)
+          _batchRoundTrips += 1
+          try {
+            insertGroup(head.getCollection, group.flatMap(_.insertDocuments))
+            counts ++= group.map(_.insertDocuments.size)
+          }
+          catch {
+            case e: Exception =>
+              val inserted = findBulkWriteException(e).map(_.getWriteResult.getInsertedCount).getOrElse(0)
+              var done     = 0
+              val completed = mutable.ArrayBuffer[Int]()
+              var partial   = false
+              group.foreach {
+                h =>
+                  val size = h.insertDocuments.size
+                  if (!partial && done + size <= inserted) completed += size
+                  else if (!partial && inserted > done) completed += java.sql.Statement.EXECUTE_FAILED
+                  if (done + size > inserted) partial = true
+                  done += size
+              }
+              // the entries after the failed one did not run; a failed entry without any inserted row is not reported
+              fail(e, completed.toSeq)
+          }
         }
-        catch {
-          case e: Exception =>
-            val inserted = findBulkWriteException(e).map(_.getWriteResult.getInsertedCount).getOrElse(0)
-            var done     = 0
-            val completed = mutable.ArrayBuffer[Int]()
-            var partial   = false
-            group.foreach {
-              h =>
-                val size = h.insertDocuments.size
-                if (!partial && done + size <= inserted) completed += size
-                else if (!partial && inserted > done) completed += java.sql.Statement.EXECUTE_FAILED
-                if (done + size > inserted) partial = true
-                done += size
-            }
-            // the entries after the failed one did not run; a failed entry without any inserted row is not reported
-            fail(e, completed.toSeq)
-        }
-      }
-      else {
-        rest = rest.tail
-        _batchRoundTrips += 1
-        try counts += updateCountOf(executeQueryOf(head))
-        catch {
-          case e: Exception => fail(e)
+        else {
+          rest = rest.tail
+          _batchRoundTrips += 1
+          try counts += updateCountOf(executeQueryOf(head))
+          catch {
+            case e: Exception => fail(e)
+          }
         }
       }
     }
+    finally if (holders.exists(!_.returnsRows)) connection.invalidateColumnCache()
     counts.toArray
   }
 
