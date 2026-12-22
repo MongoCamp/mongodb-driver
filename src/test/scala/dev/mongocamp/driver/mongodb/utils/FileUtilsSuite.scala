@@ -129,4 +129,15 @@ class FileUtilsSuite extends munit.FunSuite {
     }
     finally jarFile.delete(swallowIOExceptions = true)
   }
+
+  test("getFile accepts a java.nio Path and plain path strings") {
+    val tempFile = File.newTemporaryFile(prefix = "file-utils-path", suffix = ".json")
+    try {
+      tempFile.appendLine(jsonLine)
+      assertEquals(FileUtils.getFile(tempFile.path).contentAsString.trim, jsonLine)
+      assertEquals(FileUtils.getFile(tempFile.pathAsString).contentAsString.trim, jsonLine)
+      assertEquals(FileUtils.getFile(tempFile.toJava.toURI.toString).contentAsString.trim, jsonLine)
+    }
+    finally tempFile.delete(swallowIOExceptions = true)
+  }
 }
