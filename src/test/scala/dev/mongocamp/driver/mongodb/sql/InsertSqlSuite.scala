@@ -53,9 +53,16 @@ class InsertSqlSuite extends BasePersonSuite {
     assertEquals(errorCaught, true)
   }
 
-
   private val columnSets: List[(String, List[String])] =
-    List("2 columns" -> List("name", "data"), "5 columns" -> List("z", "y", "x", "w", "v"), "20 columns" -> (19 to 0 by -1).map(i => s"c$i").toList)
+    List(
+      "2 columns"  -> List("name", "data"),
+      "5 columns"  -> List("z", "y", "x", "w", "v"),
+      "20 columns" -> (19 to 0 by -1)
+        .map(
+          i => s"c$i"
+        )
+        .toList
+    )
 
   private def storedKeys(table: String): List[List[String]] =
     TestDatabase.provider.dao(table).find().resultList().map(_.toBsonDocument.keySet.asScala.toList.filterNot(_ == "_id")).toList
@@ -63,7 +70,16 @@ class InsertSqlSuite extends BasePersonSuite {
   private def insertColumns(table: String, columns: List[String], rows: Int): Unit = {
     val dao = TestDatabase.provider.dao(table)
     dao.drop().resultList()
-    val values = (1 to rows).map(r => columns.indices.map(i => s"${r * 100 + i}").mkString("(", ", ", ")")).mkString(", ")
+    val values = (1 to rows)
+      .map(
+        r =>
+          columns.indices
+            .map(
+              i => s"${r * 100 + i}"
+            )
+            .mkString("(", ", ", ")")
+      )
+      .mkString(", ")
     MongoSqlQueryHolder(s"INSERT INTO $table (${columns.mkString(", ")}) VALUES $values").run(TestDatabase.provider).resultList()
   }
 
@@ -239,7 +255,9 @@ class InsertSqlSuite extends BasePersonSuite {
     val docs = insertAndRead("insert_nested", "INSERT INTO insert_nested (address.city, name) VALUES ('x', 'n1'), ('y', 'n2')")
     assertEquals(docs.size, 2)
     assertEquals(docs.map(_.getDocument("address").getString("city").getValue).sorted, List("x", "y"))
-    docs.foreach(d => assertEquals(d.keySet.asScala.toList, List("_id", "address", "name")))
+    docs.foreach(
+      d => assertEquals(d.keySet.asScala.toList, List("_id", "address", "name"))
+    )
   }
 
   test("insert keeps the column order with nested columns") {
@@ -360,5 +378,60 @@ class InsertSqlSuite extends BasePersonSuite {
     assertEquals(MongoSqlQueryHolder("INSERT INTO `db.t` (a) VALUES (1)").getCollection, "db:t")
     assertEquals(MongoSqlQueryHolder("SELECT * FROM \"db.t\"").getCollection, "db:t")
     assertEquals(MongoSqlQueryHolder("SELECT * FROM `db.t`").getCollection, "db:t")
+  }
+
+  private def notSupported(sql: String) =
+    intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder(sql))
+
+  test("H2 INSERT, UPDATE and DELETE clauses that were ignored are rejected") {
+    List(
+      "insert into t (a) values (1) on conflict (a) do nothing"    -> "ON CONFLICT",
+      "insert into t (a) values (1) on duplicate key update a = 2" -> "ON DUPLICATE KEY UPDATE",
+      "insert ignore into t (a) values (1)"                        -> "INSERT IGNORE",
+      "insert into t (a) values (1) returning a"                   -> "RETURNING",
+      "update t set a = 1 returning a"                             -> "RETURNING",
+      "delete from t returning a"                                  -> "RETURNING"
+    ).foreach {
+      case (sql, fragment) => assert(notSupported(sql).getMessage.contains(fragment), sql)
+    }
+  }
+
+  test("M3 CURRENT_DATE is the start of the day, CURRENT_TIMESTAMP and NOW() are the current time") {
+    val dao = TestDatabase.provider.dao("insert_time_keys")
+    dao.drop().resultList()
+    val before = System.currentTimeMillis()
+    MongoSqlQueryHolder("INSERT INTO insert_time_keys (d, ts, n, lts) VALUES (CURRENT_DATE, CURRENT_TIMESTAMP(), NOW(), LOCALTIMESTAMP)")
+      .run(TestDatabase.provider)
+      .resultList()
+    val document = dao.find().resultList().head
+    val today    = java.time.LocalDate.now(java.time.ZoneId.systemDefault()).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli
+    assertEquals(document("d").asDateTime().getValue, today)
+    List("ts", "n", "lts").foreach(
+      key => assert(document(key).asDateTime().getValue >= before - 1000, key)
+    )
+    dao.drop().resultList()
+  }
+
+  test("DB2 style CURRENT TIMESTAMP and CURRENT DATE and a precision CURRENT_TIMESTAMP(3) are the current time") {
+    val dao = TestDatabase.provider.dao("insert_time_keys")
+    dao.drop().resultList()
+    val before = System.currentTimeMillis()
+    MongoSqlQueryHolder("INSERT INTO insert_time_keys (d, ts, p, l) VALUES (CURRENT DATE, CURRENT TIMESTAMP, CURRENT_TIMESTAMP(3), LOCALTIMESTAMP(3))")
+      .run(TestDatabase.provider)
+      .resultList()
+    val document = dao.find().resultList().head
+    val today    = java.time.LocalDate.now(java.time.ZoneId.systemDefault()).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli
+    assertEquals(document("d").asDateTime().getValue, today)
+    List("ts", "p", "l").foreach(
+      key => assert(document(key).asDateTime().getValue >= before - 1000, key)
+    )
+    dao.drop().resultList()
+  }
+
+  test("M3 DEFAULT, LOCALTIME and CURRENT_TIME are rejected instead of stored as text") {
+    List("default", "localtime", "current_time").foreach {
+      value =>
+        assert(scala.util.Try(MongoSqlQueryHolder(s"INSERT INTO insert_time_keys (a) VALUES ($value)")).isFailure, value)
+    }
   }
 }

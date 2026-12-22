@@ -14,7 +14,18 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
   test("getTables lists its columns in JDBC order") {
     assertEquals(
       labelsByPosition(connection.getMetaData.getTables(null, schema, "people", null)),
-      List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "TABLE_TYPE", "REMARKS", "TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "SELF_REFERENCING_COL_NAME", "REF_GENERATION")
+      List(
+        "TABLE_CAT",
+        "TABLE_SCHEM",
+        "TABLE_NAME",
+        "TABLE_TYPE",
+        "REMARKS",
+        "TYPE_CAT",
+        "TYPE_SCHEM",
+        "TYPE_NAME",
+        "SELF_REFERENCING_COL_NAME",
+        "REF_GENERATION"
+      )
     )
   }
 
@@ -22,9 +33,31 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
     assertEquals(
       labelsByPosition(connection.getMetaData.getColumns(null, schema, "people", "")),
       List(
-        "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "TYPE_NAME", "COLUMN_SIZE", "BUFFER_LENGTH", "DECIMAL_DIGITS", "NUM_PREC_RADIX", "NULLABLE",
-        "REMARKS", "COLUMN_DEF", "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SCOPE_CATALOG", "SCOPE_SCHEMA", "SCOPE_TABLE",
-        "SOURCE_DATA_TYPE", "IS_AUTOINCREMENT", "IS_GENERATEDCOLUMN", "SCOPE_CATLOG"
+        "TABLE_CAT",
+        "TABLE_SCHEM",
+        "TABLE_NAME",
+        "COLUMN_NAME",
+        "DATA_TYPE",
+        "TYPE_NAME",
+        "COLUMN_SIZE",
+        "BUFFER_LENGTH",
+        "DECIMAL_DIGITS",
+        "NUM_PREC_RADIX",
+        "NULLABLE",
+        "REMARKS",
+        "COLUMN_DEF",
+        "SQL_DATA_TYPE",
+        "SQL_DATETIME_SUB",
+        "CHAR_OCTET_LENGTH",
+        "ORDINAL_POSITION",
+        "IS_NULLABLE",
+        "SCOPE_CATALOG",
+        "SCOPE_SCHEMA",
+        "SCOPE_TABLE",
+        "SOURCE_DATA_TYPE",
+        "IS_AUTOINCREMENT",
+        "IS_GENERATEDCOLUMN",
+        "SCOPE_CATLOG"
       )
     )
   }
@@ -38,8 +71,24 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
     assertEquals(
       labelsByPosition(connection.getMetaData.getTypeInfo),
       List(
-        "TYPE_NAME", "DATA_TYPE", "PRECISION", "LITERAL_PREFIX", "LITERAL_SUFFIX", "CREATE_PARAMS", "NULLABLE", "CASE_SENSITIVE", "SEARCHABLE", "UNSIGNED_ATTRIBUTE",
-        "FIXED_PREC_SCALE", "AUTO_INCREMENT", "LOCAL_TYPE_NAME", "MINIMUM_SCALE", "MAXIMUM_SCALE", "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "NUM_PREC_RADIX"
+        "TYPE_NAME",
+        "DATA_TYPE",
+        "PRECISION",
+        "LITERAL_PREFIX",
+        "LITERAL_SUFFIX",
+        "CREATE_PARAMS",
+        "NULLABLE",
+        "CASE_SENSITIVE",
+        "SEARCHABLE",
+        "UNSIGNED_ATTRIBUTE",
+        "FIXED_PREC_SCALE",
+        "AUTO_INCREMENT",
+        "LOCAL_TYPE_NAME",
+        "MINIMUM_SCALE",
+        "MAXIMUM_SCALE",
+        "SQL_DATA_TYPE",
+        "SQL_DATETIME_SUB",
+        "NUM_PREC_RADIX"
       )
     )
   }
@@ -48,8 +97,19 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
     assertEquals(
       labelsByPosition(connection.getMetaData.getIndexInfo(null, schema, "people", false, false)),
       List(
-        "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "NON_UNIQUE", "INDEX_QUALIFIER", "INDEX_NAME", "TYPE", "ORDINAL_POSITION", "COLUMN_NAME", "ASC_OR_DESC", "CARDINALITY",
-        "PAGES", "FILTER_CONDITION"
+        "TABLE_CAT",
+        "TABLE_SCHEM",
+        "TABLE_NAME",
+        "NON_UNIQUE",
+        "INDEX_QUALIFIER",
+        "INDEX_NAME",
+        "TYPE",
+        "ORDINAL_POSITION",
+        "COLUMN_NAME",
+        "ASC_OR_DESC",
+        "CARDINALITY",
+        "PAGES",
+        "FILTER_CONDITION"
       )
     )
   }
@@ -81,7 +141,9 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
       byIndex.update(name, byIndex.getOrElse(name, Nil) :+ resultSet.getInt("ORDINAL_POSITION"))
     }
     assert(byIndex.nonEmpty)
-    byIndex.foreach { case (name, positions) => assertEquals(positions, (1 to positions.size).toList, name) }
+    byIndex.foreach {
+      case (name, positions) => assertEquals(positions, (1 to positions.size).toList, name)
+    }
   }
 
   // JDBC types of the javadoc: S String, I int, H short (stored as int, getShort reads it), L long, B boolean; null is allowed everywhere
@@ -95,7 +157,7 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
       expected.foreach {
         case (column, kind) =>
           val value = resultSet.getObject(column)
-          val ok = value == null || (kind match {
+          val ok    = value == null || (kind match {
             case "S" => value.isInstanceOf[String]
             case "I" => value.isInstanceOf[java.lang.Integer]
             case "H" => value.isInstanceOf[java.lang.Integer] && resultSet.getInt(column) == resultSet.getShort(column)
@@ -112,7 +174,18 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
     val md = connection.getMetaData
     assertTypes(
       md.getTables(null, schema, "people", null),
-      List("TABLE_CAT" -> S, "TABLE_SCHEM" -> S, "TABLE_NAME" -> S, "TABLE_TYPE" -> S, "REMARKS" -> S, "TYPE_CAT" -> S, "TYPE_SCHEM" -> S, "TYPE_NAME" -> S, "SELF_REFERENCING_COL_NAME" -> S, "REF_GENERATION" -> S),
+      List(
+        "TABLE_CAT"                 -> S,
+        "TABLE_SCHEM"               -> S,
+        "TABLE_NAME"                -> S,
+        "TABLE_TYPE"                -> S,
+        "REMARKS"                   -> S,
+        "TYPE_CAT"                  -> S,
+        "TYPE_SCHEM"                -> S,
+        "TYPE_NAME"                 -> S,
+        "SELF_REFERENCING_COL_NAME" -> S,
+        "REF_GENERATION"            -> S
+      ),
       "getTables"
     )
     assertTypes(md.getSchemas, List("TABLE_SCHEM" -> S, "TABLE_CATALOG" -> S), "getSchemas")
@@ -121,9 +194,30 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
     assertTypes(
       md.getColumns(null, schema, "people", ""),
       List(
-        "TABLE_CAT" -> S, "TABLE_SCHEM" -> S, "TABLE_NAME" -> S, "COLUMN_NAME" -> S, "DATA_TYPE" -> I, "TYPE_NAME" -> S, "COLUMN_SIZE" -> I, "BUFFER_LENGTH" -> I, "DECIMAL_DIGITS" -> I,
-        "NUM_PREC_RADIX" -> I, "NULLABLE" -> I, "REMARKS" -> S, "COLUMN_DEF" -> S, "SQL_DATA_TYPE" -> I, "SQL_DATETIME_SUB" -> I, "CHAR_OCTET_LENGTH" -> I, "ORDINAL_POSITION" -> I,
-        "IS_NULLABLE" -> S, "SCOPE_CATALOG" -> S, "SCOPE_SCHEMA" -> S, "SCOPE_TABLE" -> S, "SOURCE_DATA_TYPE" -> H, "IS_AUTOINCREMENT" -> S, "IS_GENERATEDCOLUMN" -> S
+        "TABLE_CAT"          -> S,
+        "TABLE_SCHEM"        -> S,
+        "TABLE_NAME"         -> S,
+        "COLUMN_NAME"        -> S,
+        "DATA_TYPE"          -> I,
+        "TYPE_NAME"          -> S,
+        "COLUMN_SIZE"        -> I,
+        "BUFFER_LENGTH"      -> I,
+        "DECIMAL_DIGITS"     -> I,
+        "NUM_PREC_RADIX"     -> I,
+        "NULLABLE"           -> I,
+        "REMARKS"            -> S,
+        "COLUMN_DEF"         -> S,
+        "SQL_DATA_TYPE"      -> I,
+        "SQL_DATETIME_SUB"   -> I,
+        "CHAR_OCTET_LENGTH"  -> I,
+        "ORDINAL_POSITION"   -> I,
+        "IS_NULLABLE"        -> S,
+        "SCOPE_CATALOG"      -> S,
+        "SCOPE_SCHEMA"       -> S,
+        "SCOPE_TABLE"        -> S,
+        "SOURCE_DATA_TYPE"   -> H,
+        "IS_AUTOINCREMENT"   -> S,
+        "IS_GENERATEDCOLUMN" -> S
       ),
       "getColumns"
     )
@@ -135,17 +229,43 @@ class MongoDatabaseMetaDataColumnOrderSuite extends BaseJdbcSuite {
     assertTypes(
       md.getTypeInfo,
       List(
-        "TYPE_NAME" -> S, "DATA_TYPE" -> I, "PRECISION" -> I, "LITERAL_PREFIX" -> S, "LITERAL_SUFFIX" -> S, "CREATE_PARAMS" -> S, "NULLABLE" -> H, "CASE_SENSITIVE" -> B, "SEARCHABLE" -> H,
-        "UNSIGNED_ATTRIBUTE" -> B, "FIXED_PREC_SCALE" -> B, "AUTO_INCREMENT" -> B, "LOCAL_TYPE_NAME" -> S, "MINIMUM_SCALE" -> H, "MAXIMUM_SCALE" -> H, "SQL_DATA_TYPE" -> I,
-        "SQL_DATETIME_SUB" -> I, "NUM_PREC_RADIX" -> I
+        "TYPE_NAME"          -> S,
+        "DATA_TYPE"          -> I,
+        "PRECISION"          -> I,
+        "LITERAL_PREFIX"     -> S,
+        "LITERAL_SUFFIX"     -> S,
+        "CREATE_PARAMS"      -> S,
+        "NULLABLE"           -> H,
+        "CASE_SENSITIVE"     -> B,
+        "SEARCHABLE"         -> H,
+        "UNSIGNED_ATTRIBUTE" -> B,
+        "FIXED_PREC_SCALE"   -> B,
+        "AUTO_INCREMENT"     -> B,
+        "LOCAL_TYPE_NAME"    -> S,
+        "MINIMUM_SCALE"      -> H,
+        "MAXIMUM_SCALE"      -> H,
+        "SQL_DATA_TYPE"      -> I,
+        "SQL_DATETIME_SUB"   -> I,
+        "NUM_PREC_RADIX"     -> I
       ),
       "getTypeInfo"
     )
     assertTypes(
       md.getIndexInfo(null, schema, "people", false, false),
       List(
-        "TABLE_CAT" -> S, "TABLE_SCHEM" -> S, "TABLE_NAME" -> S, "NON_UNIQUE" -> B, "INDEX_QUALIFIER" -> S, "INDEX_NAME" -> S, "TYPE" -> H, "ORDINAL_POSITION" -> H, "COLUMN_NAME" -> S,
-        "ASC_OR_DESC" -> S, "CARDINALITY" -> L, "PAGES" -> L, "FILTER_CONDITION" -> S
+        "TABLE_CAT"        -> S,
+        "TABLE_SCHEM"      -> S,
+        "TABLE_NAME"       -> S,
+        "NON_UNIQUE"       -> B,
+        "INDEX_QUALIFIER"  -> S,
+        "INDEX_NAME"       -> S,
+        "TYPE"             -> H,
+        "ORDINAL_POSITION" -> H,
+        "COLUMN_NAME"      -> S,
+        "ASC_OR_DESC"      -> S,
+        "CARDINALITY"      -> L,
+        "PAGES"            -> L,
+        "FILTER_CONDITION" -> S
       ),
       "getIndexInfo"
     )

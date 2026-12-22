@@ -74,14 +74,24 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
         }
     )
     val bson = new org.bson.BsonDocument()
-    union.foreach { case (key, value) => bson.put(key, value) }
+    union.foreach {
+      case (key, value) => bson.put(key, value)
+    }
     // a nested path label takes the first hit in row order (the literal key or the nested value), written directly into the union
     nested.foreach {
       case (label, path) =>
-        val values = data.iterator.map(doc => doc.get(label).orElse(NestedPath.resolve(doc, path))).collect { case Some(v) => v }
+        val values = data.iterator
+          .map(
+            doc => doc.get(label).orElse(NestedPath.resolve(doc, path))
+          )
+          .collect {
+            case Some(v) => v
+          }
         // the first non-null value, else the first value
-        val first  = if (values.hasNext) Some(values.next()) else None
-        first.foreach(f => bson.put(label, if (!f.isNull) f else values.find(!_.isNull).getOrElse(f)))
+        val first = if (values.hasNext) Some(values.next()) else None
+        first.foreach(
+          f => bson.put(label, if (!f.isNull) f else values.find(!_.isNull).getOrElse(f))
+        )
     }
     Document(bson)
   }
@@ -111,9 +121,12 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
       )
       val explicit = cleaned.filterNot(isStarMarker).toSet
       val expanded = documentKeys.filterNot(explicit.contains)
-      cleaned.flatMap(
-        key => if (isStarMarker(key)) expanded else Vector(key)
-      ).distinct.toVector
+      cleaned
+        .flatMap(
+          key => if (isStarMarker(key)) expanded else Vector(key)
+        )
+        .distinct
+        .toVector
     }
   }
 
@@ -140,7 +153,7 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   override def isSigned(column: Int): Boolean = getColumnType(column) match {
     case java.sql.Types.INTEGER | java.sql.Types.BIGINT | java.sql.Types.DOUBLE | java.sql.Types.DECIMAL => true
-    case _                                                                      => false
+    case _                                                                                               => false
   }
 
   override def getColumnDisplaySize(column: Int): Int = Int.MaxValue
@@ -157,30 +170,30 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   override def getColumnType(column: Int): Int = {
     document.get(getColumnLabel(column)).orNull match {
-      case _: BsonInt32   => java.sql.Types.INTEGER
-      case _: BsonInt64   => java.sql.Types.BIGINT
+      case _: BsonInt32      => java.sql.Types.INTEGER
+      case _: BsonInt64      => java.sql.Types.BIGINT
       case _: BsonDecimal128 => java.sql.Types.DECIMAL
-      case _: BsonNumber  => java.sql.Types.DOUBLE
-      case _: BsonString  => java.sql.Types.VARCHAR
-      case _: BsonBoolean  => java.sql.Types.BOOLEAN
-      case _: BsonDateTime => java.sql.Types.TIMESTAMP
-      case _: BsonTimestamp => java.sql.Types.TIMESTAMP
-      case _: BsonObjectId => java.sql.Types.VARCHAR
-      case _ => java.sql.Types.NULL
+      case _: BsonNumber     => java.sql.Types.DOUBLE
+      case _: BsonString     => java.sql.Types.VARCHAR
+      case _: BsonBoolean    => java.sql.Types.BOOLEAN
+      case _: BsonDateTime   => java.sql.Types.TIMESTAMP
+      case _: BsonTimestamp  => java.sql.Types.TIMESTAMP
+      case _: BsonObjectId   => java.sql.Types.VARCHAR
+      case _                 => java.sql.Types.NULL
     }
   }
 
   override def getColumnTypeName(column: Int): String = {
     getColumnType(column) match {
-      case java.sql.Types.INTEGER => "INTEGER"
-      case java.sql.Types.BIGINT  => "BIGINT"
-      case java.sql.Types.DOUBLE  => "DOUBLE"
-      case java.sql.Types.VARCHAR => "VARCHAR"
-      case java.sql.Types.BOOLEAN => "BOOLEAN"
+      case java.sql.Types.INTEGER   => "INTEGER"
+      case java.sql.Types.BIGINT    => "BIGINT"
+      case java.sql.Types.DOUBLE    => "DOUBLE"
+      case java.sql.Types.VARCHAR   => "VARCHAR"
+      case java.sql.Types.BOOLEAN   => "BOOLEAN"
       case java.sql.Types.TIMESTAMP => "TIMESTAMP"
-      case java.sql.Types.DECIMAL => "DECIMAL"
-      case java.sql.Types.STRUCT  => "STRUCT"
-      case _                      => "NULL"
+      case java.sql.Types.DECIMAL   => "DECIMAL"
+      case java.sql.Types.STRUCT    => "STRUCT"
+      case _                        => "NULL"
     }
   }
 
@@ -194,15 +207,15 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
     // an ObjectId column is a VARCHAR, but getObject returns the ObjectId
     if (document.get(getColumnLabel(column)).orNull.isInstanceOf[BsonObjectId]) return classOf[org.bson.types.ObjectId].getName
     getColumnType(column) match {
-      case java.sql.Types.INTEGER => classOf[java.lang.Integer].getName
-      case java.sql.Types.BIGINT  => classOf[java.lang.Long].getName
-      case java.sql.Types.DOUBLE  => classOf[java.lang.Double].getName
-      case java.sql.Types.VARCHAR => classOf[java.lang.String].getName
-      case java.sql.Types.BOOLEAN => classOf[java.lang.Boolean].getName
+      case java.sql.Types.INTEGER   => classOf[java.lang.Integer].getName
+      case java.sql.Types.BIGINT    => classOf[java.lang.Long].getName
+      case java.sql.Types.DOUBLE    => classOf[java.lang.Double].getName
+      case java.sql.Types.VARCHAR   => classOf[java.lang.String].getName
+      case java.sql.Types.BOOLEAN   => classOf[java.lang.Boolean].getName
       case java.sql.Types.TIMESTAMP => classOf[java.sql.Timestamp].getName
-      case java.sql.Types.DECIMAL => classOf[java.math.BigDecimal].getName
-      case java.sql.Types.STRUCT  => classOf[java.lang.Object].getName
-      case _                      => classOf[java.lang.String].getName
+      case java.sql.Types.DECIMAL   => classOf[java.math.BigDecimal].getName
+      case java.sql.Types.STRUCT    => classOf[java.lang.Object].getName
+      case _                        => classOf[java.lang.String].getName
     }
   }
 
@@ -212,7 +225,9 @@ class MongoDbResultSetMetaData extends ResultSetMetaData {
 
   override def isWrapperFor(iface: Class[?]): Boolean = iface != null && iface.isInstance(this)
 
-  private lazy val labelIndex: Map[String, Int] = columns.zipWithIndex.map { case (label, position) => label -> (position + 1) }.toMap
+  private lazy val labelIndex: Map[String, Int] = columns.zipWithIndex.map {
+    case (label, position) => label -> (position + 1)
+  }.toMap
 
   def getColumnIndex(columnLabel: String): Int = labelIndex.getOrElse(columnLabel, 0)
 }
@@ -237,6 +252,11 @@ private[jdbc] object NestedPath {
   /** The value at the path (`address.city` as `Array("address", "city")`) in the row, if every step is a document. */
   def resolve(row: Document, path: Array[String]): Option[org.mongodb.scala.bson.BsonValue] =
     path.foldLeft(Option(row.toBsonDocument: org.mongodb.scala.bson.BsonValue))(
-      (node, key) => node.filter(_.isDocument).flatMap(n => Option(n.asDocument().get(key)))
+      (node, key) =>
+        node
+          .filter(_.isDocument)
+          .flatMap(
+            n => Option(n.asDocument().get(key))
+          )
     )
 }

@@ -79,9 +79,9 @@ object BsonConverter {
     }
   }
 
-  /** Sets a (possibly nested, dot separated) key on a copy of the document. Existing BSON types are preserved, missing parent
-    * documents are created, a `null` parent is treated like a missing one. If a parent key exists but is neither null nor a document an [[IllegalArgumentException]] is thrown, so no data
-    * is silently dropped. The input document is never modified.
+  /** Sets a (possibly nested, dot separated) key on a copy of the document. Existing BSON types are preserved, missing parent documents are created, a `null`
+    * parent is treated like a missing one. If a parent key exists but is neither null nor a document an [[IllegalArgumentException]] is thrown, so no data is
+    * silently dropped. The input document is never modified.
     */
   def updateDocumentValue(document: Document, key: String, value: Any): Document = {
     val copy = document.toBsonDocument.clone()
@@ -101,7 +101,7 @@ object BsonConverter {
     if (hasRelation(key)) {
       val relation = relationKey(key)
       val newKey   = newKeyFromRelation(key)
-      val child =
+      val child    =
         if (document.containsKey(relation) && !document.get(relation).isNull) {
           val existing = document.get(relation)
           if (!existing.isDocument) {
@@ -122,13 +122,25 @@ object BsonConverter {
 
   @volatile var converterPlugin: AbstractConverterPlugin = new BaseConverterPlugin()
 
-  def toBson(value: Any): BsonValue =
+  def toBson(value: Any): BsonValue = convert(value, new java.util.IdentityHashMap[AnyRef, AnyRef]())
+
+  // containers that are currently being converted (identity based): meeting one of them again is a cycle, which would end in a StackOverflowError
+  private def guarded(container: AnyRef, visiting: java.util.IdentityHashMap[AnyRef, AnyRef])(body: => BsonValue): BsonValue = {
+    if (visiting.containsKey(container)) {
+      throw new IllegalArgumentException(s"Cannot convert a cyclic structure to BSON: a ${container.getClass.getName} contains itself (directly or indirectly)")
+    }
+    visiting.put(container, container)
+    try body
+    finally visiting.remove(container)
+  }
+
+  private def convert(value: Any, visiting: java.util.IdentityHashMap[AnyRef, AnyRef]): BsonValue =
     value match {
       case bsonValue: BsonValue => bsonValue
       case _: Secret            => BsonString(Secret.Mask)
-      case option: Option[Any] =>
+      case option: Option[Any]  =>
         if (option.isDefined) {
-          toBson(option.get)
+          convert(option.get, visiting)
         }
         else {
           BsonNull()
@@ -160,62 +172,92 @@ object BsonConverter {
         BsonString(v.toString)
       case t: Throwable =>
         // reflective conversion of JDK internals fails on modern JVMs, so only keep the readable parts
-        val message: BsonValue = Option(t.getMessage).map(m => BsonString(m): BsonValue).getOrElse(BsonNull())
+        val message: BsonValue = Option(t.getMessage)
+          .map(
+            m => BsonString(m): BsonValue
+          )
+          .getOrElse(BsonNull())
         // an exception read back from the sync log keeps the class name it was stored with
         val className = t match {
           case stored: HasStoredClassName => stored.className.getOrElse(t.getClass.getName)
-          case _                                                             => t.getClass.getName
+          case _                          => t.getClass.getName
         }
         BsonDocument("message" -> message, "className" -> BsonString(className))
-      case oid: ObjectId            => BsonObjectId(oid)
-      case b: Byte                  => BsonInt32(b.toInt)
-      case s: Short                 => BsonInt32(s.toInt)
-      case i: Int                   => BsonInt32(i)
-      case l: Long                  => BsonInt64(l)
-      case bi: BigInt               => bigIntegerToBson(bi.bigInteger)
-      case bi: BigInteger           => bigIntegerToBson(bi)
-      case d: Double                => BsonDouble(d)
-      case f: Float                 => BsonDouble(f)
-      case bd: BigDecimal           => BsonDecimal128(bd)
-      case bd: java.math.BigDecimal => BsonDecimal128(bd)
-      case d: org.bson.types.Decimal128 => new org.bson.BsonDecimal128(d)
-      case b: org.bson.types.Binary     => new org.bson.BsonBinary(b.getType, b.getData)
+      case oid: ObjectId                   => BsonObjectId(oid)
+      case b: Byte                         => BsonInt32(b.toInt)
+      case s: Short                        => BsonInt32(s.toInt)
+      case i: Int                          => BsonInt32(i)
+      case l: Long                         => BsonInt64(l)
+      case bi: BigInt                      => bigIntegerToBson(bi.bigInteger)
+      case bi: BigInteger                  => bigIntegerToBson(bi)
+      case d: Double                       => BsonDouble(d)
+      case f: Float                        => BsonDouble(f)
+      case bd: BigDecimal                  => BsonDecimal128(bd)
+      case bd: java.math.BigDecimal        => BsonDecimal128(bd)
+      case d: org.bson.types.Decimal128    => new org.bson.BsonDecimal128(d)
+      case b: org.bson.types.Binary        => new org.bson.BsonBinary(b.getType, b.getData)
       case t: org.bson.types.BSONTimestamp => new org.bson.BsonTimestamp(t.getTime, t.getInc)
-      case _: org.bson.types.MinKey     => new org.bson.BsonMinKey()
-      case _: org.bson.types.MaxKey     => new org.bson.BsonMaxKey()
-      case s: org.bson.types.Symbol     => new org.bson.BsonSymbol(s.getSymbol)
-      case c: org.bson.types.CodeWithScope => new org.bson.BsonJavaScriptWithScope(c.getCode, Option(c.getScope).map(scope => toBson(scope).asDocument()).getOrElse(new org.bson.BsonDocument()))
-      case c: org.bson.types.Code       => new org.bson.BsonJavaScript(c.getCode)
-      case doc: Document            => BsonDocument(doc)
-      case e: java.lang.Enum[_]     => BsonString(e.name())
-      case v: AnyRef if Option(v.getClass.getSuperclass).map(_.getName).contains("scala.Enumeration$Value") =>
-        BsonString(v.toString)
+      case _: org.bson.types.MinKey        => new org.bson.BsonMinKey()
+      case _: org.bson.types.MaxKey        => new org.bson.BsonMaxKey()
+      case s: org.bson.types.Symbol        => new org.bson.BsonSymbol(s.getSymbol)
+      case c: org.bson.types.CodeWithScope =>
+        new org.bson.BsonJavaScriptWithScope(
+          c.getCode,
+          Option(c.getScope)
+            .map(
+              scope => toBson(scope).asDocument()
+            )
+            .getOrElse(new org.bson.BsonDocument())
+        )
+      case c: org.bson.types.Code => new org.bson.BsonJavaScript(c.getCode)
+      case doc: Document          => BsonDocument(doc)
+      case e: java.lang.Enum[_]   => BsonString(e.name())
+      // also values of Enumeration subclasses that extend Val
+      case v: Enumeration#Value            => BsonString(v.toString)
       case map: scala.collection.Map[_, _] =>
-        val doc = new org.bson.BsonDocument()
-        map.foreach {
-          case (key, v) => doc.put(key.toString, toBson(v))
+        guarded(map, visiting) {
+          val doc = new org.bson.BsonDocument()
+          map.foreach {
+            case (key, v) => doc.put(key.toString, convert(v, visiting))
+          }
+          doc
         }
-        doc
       case map: java.util.Map[_, _] =>
-        val doc = new org.bson.BsonDocument()
-        map.entrySet().asScala.foreach {
-          entry => doc.put(entry.getKey.toString, toBson(entry.getValue))
+        guarded(map, visiting) {
+          val doc = new org.bson.BsonDocument()
+          map.entrySet().asScala.foreach {
+            entry => doc.put(entry.getKey.toString, convert(entry.getValue, visiting))
+          }
+          doc
         }
-        doc
       case it: Iterable[Any] =>
-        fromIterable(
-          it.map(
-            v => toBson(v)
+        guarded(it, visiting) {
+          fromIterable(
+            it.map(
+              v => convert(v, visiting)
+            )
           )
-        )
-      case list: java.util.List[_] =>
-        fromIterable(
-          list.asScala.map(
-            v => toBson(v)
+        }
+      // java.util.List, java.util.Set and every other java.util.Collection
+      case collection: java.util.Collection[_] =>
+        guarded(collection, visiting) {
+          fromIterable(
+            collection.asScala.map(
+              v => convert(v, visiting)
+            )
           )
-        )
+        }
+      // Array[Byte] is handled above as binary, all other arrays are stored like a Seq
+      case array: Array[_] =>
+        guarded(array, visiting) {
+          fromIterable(
+            array.toSeq.map(
+              v => convert(v, visiting)
+            )
+          )
+        }
       case v: AnyRef => converterPlugin.objectToBson(v)
-      case _ =>
+      case _         =>
         BsonNull()
     }
 
@@ -235,7 +277,7 @@ object BsonConverter {
       case d: BsonDouble                                                                => d.doubleValue()
       case d: BsonDecimal128                                                            => new scala.math.BigDecimal(decimalToBigDecimal(d.getValue))
       case doc: BsonDocument                                                            => Document(doc)
-      case array: BsonArray =>
+      case array: BsonArray                                                             =>
         array.getValues.asScala.toList.map(
           v => fromBson(v)
         )

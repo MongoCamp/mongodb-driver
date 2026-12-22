@@ -93,7 +93,7 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
   }
 
   test("documentFromDocument converts nested org.bson.Document, lists and null") {
-    val inner = new org.bson.Document("c", 1)
+    val inner   = new org.bson.Document("c", 1)
     val bsonDoc = new org.bson.Document("inner", inner)
       .append("list", java.util.Arrays.asList(1, 2))
       .append("nothing", null)
@@ -109,7 +109,9 @@ class DocumentIncludesSuite extends FunSuite with DocumentIncludes {
 
   test("documentFromDocument preserves key order for more than four entries") {
     val bsonDoc = new org.bson.Document()
-    List("z", "y", "x", "w", "v", "u", "a").foreach(k => bsonDoc.append(k, 1))
+    List("z", "y", "x", "w", "v", "u", "a").foreach(
+      k => bsonDoc.append(k, 1)
+    )
     val document = documentFromDocument(bsonDoc)
     assertEquals(document.toBsonDocument.toJson(), "{\"z\": 1, \"y\": 1, \"x\": 1, \"w\": 1, \"v\": 1, \"u\": 1, \"a\": 1}")
   }

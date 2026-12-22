@@ -53,7 +53,7 @@ object BsonLazyValSuite {
   }
 
   object ObjectWithLazy {
-    val value: Int        = 1
+    val value: Int          = 1
     lazy val lazyValue: Int = 2
   }
 }

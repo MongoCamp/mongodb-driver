@@ -1,15 +1,13 @@
 package dev.mongocamp.driver.mongodb.bson
 
-import java.time.{ DayOfWeek, Instant, LocalDate, LocalDateTime, ZonedDateTime }
-import java.util.concurrent.{ CountDownLatch, Executors, TimeUnit }
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.Date
-import org.bson.{ BsonDocument, BsonValue }
-import org.mongodb.scala.bson.{ BsonNull, BsonString }
-import org.mongodb.scala.Document
-import scala.collection.mutable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.bson.BsonValue
+import org.mongodb.scala.bson.BsonNull
+import org.mongodb.scala.bson.BsonString
 import scala.jdk.CollectionConverters._
-
 
 class BsonConverterPerformanceSuite extends munit.FunSuite {
   import BsonConverterPerformanceFixtures._
@@ -28,11 +26,15 @@ class BsonConverterPerformanceSuite extends munit.FunSuite {
   test("16 threads converting 50 unique classes reflect each class once (bounded), share the cached fields and give single threaded results") {
     val threads      = 16
     val factories    = uniqueFactories
-    val sampleValues = factories.zipWithIndex.map { case (f, n) => f(n + 1) }
+    val sampleValues = factories.zipWithIndex.map {
+      case (f, n) => f(n + 1)
+    }
     assertEquals(sampleValues.map(_.getClass).distinct.size, 50)
 
     // the old reference does not use the cache, so the counter is not touched before the concurrent run
-    val expected = sampleValues.map(v => normalize(referenceToBson(v)))
+    val expected = sampleValues.map(
+      v => normalize(referenceToBson(v))
+    )
 
     val before   = ClassUtil.reflectionLookups.get()
     val pool     = Executors.newFixedThreadPool(threads)
@@ -51,8 +53,8 @@ class BsonConverterPerformanceSuite extends munit.FunSuite {
                 // every thread walks all classes, starting at a different offset to provoke races
                 (0 until 50).foreach {
                   step =>
-                    val n = (step + t * 3) % 50
-                    results.add(n -> normalize(BsonConverter.toBson(factories(n)(n + 1))))
+                    val n                       = (step + t * 3) % 50
+                    results.add(n                       -> normalize(BsonConverter.toBson(factories(n)(n + 1))))
                     fields.add(sampleValues(n).getClass -> ClassUtil.cachedFields(sampleValues(n).getClass))
                 }
               }
@@ -71,10 +73,14 @@ class BsonConverterPerformanceSuite extends munit.FunSuite {
     assert(delta <= 800L, s"expected at most 800 lookups (a ClassValue may compute twice under a race), delta was $delta")
 
     assertEquals(results.size(), threads * 50)
-    results.asScala.foreach { case (n, value) => assertEquals(value, expected(n), s"class $n") }
+    results.asScala.foreach {
+      case (n, value) => assertEquals(value, expected(n), s"class $n")
+    }
 
     // single threaded results afterwards (served from the cache) are equal as well
-    sampleValues.zipWithIndex.foreach { case (v, n) => assertEquals(normalize(BsonConverter.toBson(v)), expected(n), s"class $n sequential") }
+    sampleValues.zipWithIndex.foreach {
+      case (v, n) => assertEquals(normalize(BsonConverter.toBson(v)), expected(n), s"class $n sequential")
+    }
 
     // one cached Field array instance per class, identical for every call from every thread
     val byClass = fields.asScala.toList.groupBy(_._1)
@@ -94,15 +100,21 @@ class BsonConverterPerformanceSuite extends munit.FunSuite {
 
   test("characterization a map with 20 000 entries converts correctly (no timing assertion)") {
     val size   = 20000
-    val scalaM = (1 to size).map(i => s"key$i" -> i).toMap
-    val doc    = BsonConverter.toBson(scalaM).asDocument()
+    val scalaM = (1 to size)
+      .map(
+        i => s"key$i" -> i
+      )
+      .toMap
+    val doc = BsonConverter.toBson(scalaM).asDocument()
     assertEquals(doc.size(), size)
     assertEquals(doc.getInt32("key1").getValue, 1)
     assertEquals(doc.getInt32("key10000").getValue, 10000)
     assertEquals(doc.getInt32(s"key$size").getValue, size)
 
     val javaM = new java.util.LinkedHashMap[String, Any]()
-    (1 to size).foreach(i => javaM.put(s"key$i", s"v$i"))
+    (1 to size).foreach(
+      i => javaM.put(s"key$i", s"v$i")
+    )
     val javaDoc = BsonConverter.toBson(javaM).asDocument()
     assertEquals(javaDoc.size(), size)
     assertEquals(javaDoc.getString("key7").getValue, "v7")
@@ -121,7 +133,7 @@ class BsonConverterPerformanceSuite extends munit.FunSuite {
 
   test("a plugin evaluates customClassList at most once per class") {
     val evaluations = new AtomicInteger(0)
-    val plugin = new BaseConverterPlugin {
+    val plugin      = new BaseConverterPlugin {
       override def customClassList: List[Class[?]] = {
         evaluations.incrementAndGet()
         List(classOf[CustomA])

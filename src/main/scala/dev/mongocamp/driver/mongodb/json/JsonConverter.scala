@@ -20,7 +20,9 @@ class JsonConverter(dropNullValues: Boolean = false, defaultShouldLogAsError: Bo
 
   def readJsonMap(fileContent: String): Map[String, Any] = {
     val decoded = decode[Map[String, Any]](fileContent)
-    decoded.swap.foreach(error => logger.warn(s"Error while reading json map: ${decodeErrorMessage(error)}"))
+    decoded.swap.foreach(
+      error => logger.warn(s"Error while reading json map: ${decodeErrorMessage(error)}")
+    )
     decoded.getOrElse(Map())
   }
 

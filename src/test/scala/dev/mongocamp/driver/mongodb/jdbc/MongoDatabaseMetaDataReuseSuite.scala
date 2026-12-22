@@ -2,7 +2,6 @@ package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
-import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.Document
 import scala.collection.mutable.ArrayBuffer
 
@@ -30,7 +29,9 @@ class MongoDatabaseMetaDataReuseSuite extends BaseJdbcSuite {
     val rs     = connection.getMetaData.getColumns(null, "mongocamp-unit-test", s"reuse_cols_%_$suffix", null)
     val buffer = ArrayBuffer[(String, String)]()
     while (rs.next()) buffer += ((rs.getString("TABLE_NAME"), rs.getString("COLUMN_NAME")))
-    val byTable = buffer.toList.groupBy(_._1).map { case (table, rows) => table -> rows.map(_._2).toList }
+    val byTable = buffer.toList.groupBy(_._1).map {
+      case (table, rows) => table -> rows.map(_._2).toList
+    }
     assertEquals(byTable.keySet, Set(first, second))
     assertEquals(byTable(first).sorted, List("_id", "alpha", "bravo"))
     assertEquals(byTable(second).sorted, List("_id", "delta", "echo"))

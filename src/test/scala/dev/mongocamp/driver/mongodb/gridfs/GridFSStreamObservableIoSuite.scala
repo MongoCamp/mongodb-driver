@@ -4,13 +4,13 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 
@@ -19,13 +19,13 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   private val timeoutSeconds = 5L
 
   private class QueueObserver extends Observer[ByteBuffer] {
-    val buffers                    = new LinkedBlockingQueue[ByteBuffer]()
-    val threadNames                = new LinkedBlockingQueue[String]()
-    val errors                     = new LinkedBlockingQueue[Throwable]()
-    val concurrentOnNext           = new AtomicBoolean(false)
-    val completes                  = new AtomicInteger(0)
-    val completed                  = new CountDownLatch(1)
-    private val inOnNext           = new AtomicInteger(0)
+    val buffers                              = new LinkedBlockingQueue[ByteBuffer]()
+    val threadNames                          = new LinkedBlockingQueue[String]()
+    val errors                               = new LinkedBlockingQueue[Throwable]()
+    val concurrentOnNext                     = new AtomicBoolean(false)
+    val completes                            = new AtomicInteger(0)
+    val completed                            = new CountDownLatch(1)
+    private val inOnNext                     = new AtomicInteger(0)
     @volatile var subscription: Subscription = null
 
     override def onSubscribe(s: Subscription): Unit = subscription = s
@@ -82,7 +82,11 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
 
   private def runInThread(body: => Unit): CountDownLatch = {
     val done   = new CountDownLatch(1)
-    val thread = new Thread(() => try body finally done.countDown())
+    val thread = new Thread(
+      () =>
+        try body
+        finally done.countDown()
+    )
     thread.setDaemon(true)
     thread.start()
     done
@@ -175,16 +179,20 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   }
 
   test("cancel while a read is blocked (default executor): closed once, no onNext, no deadlock") {
-    cancelWhileReadIsBlocked(_ => ())
+    cancelWhileReadIsBlocked(
+      _ => ()
+    )
   }
 
   test("cancel while a read is blocked (direct executor): closed once, no onNext, no deadlock") {
-    cancelWhileReadIsBlocked(o => o.executor = (r: Runnable) => r.run())
+    cancelWhileReadIsBlocked(
+      o => o.executor = (r: Runnable) => r.run()
+    )
   }
 
   test("the close after a cancel runs on an I/O pool thread, not on the cancelling thread") {
     val closeThreads = new LinkedBlockingQueue[String]()
-    val stream = new CountingStream(Array[Byte](1, 2, 3, 4)) {
+    val stream       = new CountingStream(Array[Byte](1, 2, 3, 4)) {
       override def close(): Unit = {
         closeThreads.add(Thread.currentThread().getName)
         super.close()
@@ -204,7 +212,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   test("a cancel with a close that does not release the read: no onNext when the blocked read returns data later") {
     val readStarted = new CountDownLatch(1)
     val release     = new CountDownLatch(1)
-    val stream = new CountingStream(Array[Byte](1, 2, 3, 4)) {
+    val stream      = new CountingStream(Array[Byte](1, 2, 3, 4)) {
       override def read(b: Array[Byte]): Int = {
         readStarted.countDown()
         release.await(10, TimeUnit.SECONDS)
@@ -224,12 +232,12 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val polled = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
     assertEquals(polled, null, "onNext after cancel")
     assert(observer.errors.isEmpty && observer.completes.get() == 0, "signal after cancel")
-    assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
+    awaitCloses(stream, 1, "stream is closed exactly once")
   }
 
   test("a read error closes the stream before onError is signalled") {
     val closedAtError = new AtomicBoolean(false)
-    val stream = new CountingStream(Array[Byte](1, 2, 3, 4)) {
+    val stream        = new CountingStream(Array[Byte](1, 2, 3, 4)) {
       override def read(b: Array[Byte]): Int = throw new IOException("read failed")
     }
     val observer = new QueueObserver {
@@ -251,7 +259,15 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val observer = new QueueObserver
     GridFSStreamObservable(new CountingStream(data), 1).subscribe(observer)
     val start   = new CountDownLatch(1)
-    val workers = (1 to 4).map(_ => runInThread { start.await(); (1 to 25).foreach(_ => observer.subscription.request(1)) })
+    val workers = (1 to 4).map(
+      _ =>
+        runInThread {
+          start.await();
+          (1 to 25).foreach(
+            _ => observer.subscription.request(1)
+          )
+        }
+    )
     start.countDown()
     workers.foreach(awaitLatch(_, "requesting thread did not finish"))
     val received = (1 to 100).map {
@@ -271,7 +287,12 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val fatals     = new LinkedBlockingQueue[Throwable]()
     val observable = GridFSStreamObservable(stream, 4)
     // the pool thread would only print the error: the wrapper records it and rethrows nothing
-    observable.executor = (r: Runnable) => GridFSIo.Executor.execute(() => try r.run() catch { case e: LinkageError => fatals.add(e) })
+    observable.executor = (r: Runnable) =>
+      GridFSIo.Executor.execute(
+        () =>
+          try r.run()
+          catch { case e: LinkageError => fatals.add(e) }
+      )
     val observer = new QueueObserver {
       override def onNext(b: ByteBuffer): Unit = {
         super.onNext(b)
@@ -311,7 +332,12 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     }
     val fatals     = new LinkedBlockingQueue[Throwable]()
     val observable = GridFSStreamObservable(stream, 4)
-    observable.executor = (r: Runnable) => GridFSIo.Executor.execute(() => try r.run() catch { case e: LinkageError => fatals.add(e) })
+    observable.executor = (r: Runnable) =>
+      GridFSIo.Executor.execute(
+        () =>
+          try r.run()
+          catch { case e: LinkageError => fatals.add(e) }
+      )
     val observer = new QueueObserver
     observable.subscribe(observer)
     observer.subscription.request(1)
@@ -343,7 +369,12 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val thrown     = new LinkedBlockingQueue[Throwable]()
     val failed     = new CountDownLatch(1)
     val observable = GridFSStreamObservable(stream, 4)
-    observable.executor = (r: Runnable) => GridFSIo.Executor.execute(() => try r.run() catch { case e: Throwable => thrown.add(e) })
+    observable.executor = (r: Runnable) =>
+      GridFSIo.Executor.execute(
+        () =>
+          try r.run()
+          catch { case e: Throwable => thrown.add(e) }
+      )
     val observer = new QueueObserver {
       override def onError(t: Throwable): Unit = {
         failed.countDown()
@@ -389,7 +420,14 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     GridFSStreamObservable(new CountingStream(data), 1).subscribe(observer)
     observer.subscription.request(1)
     awaitLatch(observer.completed, "onComplete was not delivered")
-    assertEquals((1 to 5).map(_ => observer.buffers.poll().get(0).toInt).toList, List(1, 2, 3, 4, 5))
+    assertEquals(
+      (1 to 5)
+        .map(
+          _ => observer.buffers.poll().get(0).toInt
+        )
+        .toList,
+      List(1, 2, 3, 4, 5)
+    )
     assertEquals(observer.buffers.size(), 0)
     assert(!observer.concurrentOnNext.get())
     assertEquals(observer.completes.get(), 1)
@@ -418,7 +456,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   }
 
   test("eager variant: a second subscriber still gets onError") {
-    val stream = new CountingStream(Array[Byte](1, 2, 3, 4))
+    val stream     = new CountingStream(Array[Byte](1, 2, 3, 4))
     val observable = GridFSStreamObservable(stream: InputStream, 4)
     val first      = new QueueObserver
     val second     = new QueueObserver
@@ -465,8 +503,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   }
 
   test("request(1) then unsubscribe inside onSubscribe: no read, no onNext, stream closed once") {
-    val reads  = new AtomicInteger(0)
-    val stream = new CountingStream(Array[Byte](1, 2, 3, 4), () => { reads.incrementAndGet(); () })
+    val reads    = new AtomicInteger(0)
+    val stream   = new CountingStream(Array[Byte](1, 2, 3, 4), () => { reads.incrementAndGet(); () })
     val observer = new QueueObserver {
       override def onSubscribe(s: Subscription): Unit = {
         super.onSubscribe(s)
@@ -480,8 +518,8 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   }
 
   test("request(1) then a NonFatal throw inside onSubscribe: no read, no onNext, stream closed once") {
-    val reads  = new AtomicInteger(0)
-    val stream = new CountingStream(Array[Byte](1, 2, 3, 4), () => { reads.incrementAndGet(); () })
+    val reads    = new AtomicInteger(0)
+    val stream   = new CountingStream(Array[Byte](1, 2, 3, 4), () => { reads.incrementAndGet(); () })
     val observer = new QueueObserver {
       override def onSubscribe(s: Subscription): Unit = {
         super.onSubscribe(s)
@@ -524,7 +562,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   test("lazy variant: open() runs on an I/O pool thread") {
     val openThreads = new LinkedBlockingQueue[String]()
     val observer    = new QueueObserver
-    val observable = GridFSStreamObservable(
+    val observable  = GridFSStreamObservable(
       () => {
         openThreads.add(Thread.currentThread().getName)
         new ByteArrayInputStream(Array[Byte](1, 2, 3, 4))
@@ -544,7 +582,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
   test("a fatal error thrown by onSubscribe reaches the caller of subscribe, ends the subscription and closes the stream") {
     val stream     = new CountingStream(Array[Byte](1, 2, 3, 4))
     val observable = GridFSStreamObservable(stream: InputStream, 4)
-    val observer = new QueueObserver {
+    val observer   = new QueueObserver {
       override def onSubscribe(s: Subscription): Unit = {
         super.onSubscribe(s)
         throw new LinkageError("fatal")
@@ -552,7 +590,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     }
     assert(thrownLinkageError(observable.subscribe(observer)).isDefined, "the fatal error was swallowed")
     assert(!observable.isPublishing.get())
-    assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
+    awaitCloses(stream, 1, "stream is closed by the cancel")
     assert(observer.subscription.isUnsubscribed)
   }
 }

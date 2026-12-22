@@ -17,16 +17,20 @@ class MongoDatabaseMetaDataFixRound4Suite extends BaseJdbcSuite {
   private def dao(name: String) = TestDatabase.provider.dao(s"$schema$CollectionSeparator$name")
 
   private def withCollection[A](names: String*)(body: => A): A = {
-    names.foreach(n => dao(n).drop().result())
+    names.foreach(
+      n => dao(n).drop().result()
+    )
     try body
-    finally names.foreach(n => dao(n).drop().result())
+    finally
+      names.foreach(
+        n => dao(n).drop().result()
+      )
   }
 
   private def readRows[A](resultSet: ResultSet)(read: ResultSet => A): List[A] = {
     val buffer = scala.collection.mutable.ListBuffer[A]()
-    try {
+    try
       while (resultSet.next()) buffer += read(resultSet)
-    }
     finally resultSet.close()
     buffer.toList
   }
@@ -45,7 +49,9 @@ class MongoDatabaseMetaDataFixRound4Suite extends BaseJdbcSuite {
       val d = dao("fix4_filter")
       d.insertOne(Document("zulu" -> 1)).result()
       val filter = new org.bson.BsonDocument()
-      filterKeys.foreach(k => filter.put(k, new org.bson.BsonDocument("$exists", org.bson.BsonBoolean.TRUE)))
+      filterKeys.foreach(
+        k => filter.put(k, new org.bson.BsonDocument("$exists", org.bson.BsonBoolean.TRUE))
+      )
       d.createIndex(Indexes.ascending("zulu"), IndexOptions().name("zulu_partial").partialFilterExpression(filter)).result()
 
       val serverFilter = d.collection
@@ -57,7 +63,9 @@ class MongoDatabaseMetaDataFixRound4Suite extends BaseJdbcSuite {
         .getOrElse(fail("partial index not found"))
       assertEquals(serverFilter.keySet().asScala.toList, filterKeys, "the server keeps the filter key order")
 
-      val rows = readRows(connection.getMetaData.getIndexInfo(null, schema, "fix4_filter", false, false))(rs => (rs.getString("INDEX_NAME"), rs.getString("FILTER_CONDITION")))
+      val rows = readRows(connection.getMetaData.getIndexInfo(null, schema, "fix4_filter", false, false))(
+        rs => (rs.getString("INDEX_NAME"), rs.getString("FILTER_CONDITION"))
+      )
       assertEquals(rows.filter(_._1 == "zulu_partial").map(_._2), List(serverFilter.toJson))
     }
   }
@@ -95,7 +103,9 @@ class MongoDatabaseMetaDataFixRound4Suite extends BaseJdbcSuite {
 
   test("getIndexInfo with table null succeeds on a schema with a view and has no rows for the view") {
     withViewSchema {
-      val rows = readRows(connection.getMetaData.getIndexInfo(null, viewSchema, null, false, false))(rs => (rs.getString("TABLE_NAME"), rs.getString("INDEX_NAME")))
+      val rows = readRows(connection.getMetaData.getIndexInfo(null, viewSchema, null, false, false))(
+        rs => (rs.getString("TABLE_NAME"), rs.getString("INDEX_NAME"))
+      )
       assert(rows.contains(("fix4_base", "_id_")), rows.toString)
       assert(!rows.exists(_._1 == "fix4_view"), rows.toString)
       assert(!rows.exists(_._1.startsWith("system.")), rows.toString)
@@ -118,7 +128,9 @@ class MongoDatabaseMetaDataFixRound4Suite extends BaseJdbcSuite {
       assert(!pkTables.contains("fix4_ts"), pkTables.toString)
       assert(!pkTables.exists(_.startsWith("system.")), pkTables.toString)
 
-      val indexRows = readRows(connection.getMetaData.getIndexInfo(null, viewSchema, null, false, false))(rs => (rs.getString("TABLE_NAME"), rs.getString("INDEX_NAME")))
+      val indexRows = readRows(connection.getMetaData.getIndexInfo(null, viewSchema, null, false, false))(
+        rs => (rs.getString("TABLE_NAME"), rs.getString("INDEX_NAME"))
+      )
       assert(indexRows.contains(("fix4_base", "_id_")), indexRows.toString)
       assert(!indexRows.contains(("fix4_ts", "_id_")), indexRows.toString)
       assert(!indexRows.exists(_._1.startsWith("system.")), indexRows.toString)
@@ -128,9 +140,13 @@ class MongoDatabaseMetaDataFixRound4Suite extends BaseJdbcSuite {
   // ---- M7: compound text index with a normal field before or after the text field
 
   private def textIndexColumns(collection: String, indexName: String): List[(Int, String)] =
-    readRows(connection.getMetaData.getIndexInfo(null, schema, collection, false, false))(rs => (rs.getString("INDEX_NAME"), rs.getInt("ORDINAL_POSITION"), rs.getString("COLUMN_NAME")))
+    readRows(connection.getMetaData.getIndexInfo(null, schema, collection, false, false))(
+      rs => (rs.getString("INDEX_NAME"), rs.getInt("ORDINAL_POSITION"), rs.getString("COLUMN_NAME"))
+    )
       .filter(_._1 == indexName)
-      .map(r => (r._2, r._3))
+      .map(
+        r => (r._2, r._3)
+      )
       .sortBy(_._1)
 
   test("getIndexInfo lists a, then t for the text index {a: 1, t: text}") {

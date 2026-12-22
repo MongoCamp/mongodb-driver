@@ -52,7 +52,9 @@ class JdbcSpecBundleSuite extends BaseJdbcSuite {
 
   test("holdability is HOLD_CURSORS_OVER_COMMIT") {
     assertEquals(connection.getHoldability, ResultSet.HOLD_CURSORS_OVER_COMMIT)
-    withStatement(statement => assertEquals(statement.getResultSetHoldability, ResultSet.HOLD_CURSORS_OVER_COMMIT))
+    withStatement(
+      statement => assertEquals(statement.getResultSetHoldability, ResultSet.HOLD_CURSORS_OVER_COMMIT)
+    )
     val prepared = connection.prepareStatement("SELECT * FROM people")
     try assertEquals(prepared.getResultSetHoldability, ResultSet.HOLD_CURSORS_OVER_COMMIT)
     finally prepared.close()
@@ -184,33 +186,87 @@ class JdbcSpecBundleSuite extends BaseJdbcSuite {
     withCallable {
       callable =>
         val getters: List[(String, () => Any)] = List(
-          "getString"          -> (() => callable.getString(1)),
-          "getBoolean"         -> (() => callable.getBoolean(1)),
-          "getByte"            -> (() => callable.getByte(1)),
-          "getShort"           -> (() => callable.getShort(1)),
-          "getInt"             -> (() => callable.getInt(1)),
-          "getLong"            -> (() => callable.getLong(1)),
-          "getFloat"           -> (() => callable.getFloat(1)),
-          "getDouble"          -> (() => callable.getDouble(1)),
-          "getBigDecimal"      -> (() => callable.getBigDecimal(1)),
-          "getBytes"           -> (() => callable.getBytes(1)),
-          "getDate"            -> (() => callable.getDate(1)),
-          "getTime"            -> (() => callable.getTime(1)),
-          "getTimestamp"       -> (() => callable.getTimestamp(1)),
-          "getObject"          -> (() => callable.getObject(1)),
-          "getRef"             -> (() => callable.getRef(1)),
-          "getBlob"            -> (() => callable.getBlob(1)),
-          "getClob"            -> (() => callable.getClob(1)),
-          "getArray"           -> (() => callable.getArray(1)),
-          "getURL"             -> (() => callable.getURL(1)),
-          "getRowId"           -> (() => callable.getRowId(1)),
-          "getNClob"           -> (() => callable.getNClob(1)),
-          "getSQLXML"          -> (() => callable.getSQLXML(1)),
-          "getNString"         -> (() => callable.getNString(1)),
-          "getNCharacterStream" -> (() => callable.getNCharacterStream(1)),
-          "getCharacterStream" -> (() => callable.getCharacterStream(1)),
-          "wasNull"            -> (() => callable.wasNull()),
-          "registerOutParameter" -> (() => callable.registerOutParameter(1, java.sql.Types.INTEGER))
+          "getString" -> (
+            () => callable.getString(1)
+          ),
+          "getBoolean" -> (
+            () => callable.getBoolean(1)
+          ),
+          "getByte" -> (
+            () => callable.getByte(1)
+          ),
+          "getShort" -> (
+            () => callable.getShort(1)
+          ),
+          "getInt" -> (
+            () => callable.getInt(1)
+          ),
+          "getLong" -> (
+            () => callable.getLong(1)
+          ),
+          "getFloat" -> (
+            () => callable.getFloat(1)
+          ),
+          "getDouble" -> (
+            () => callable.getDouble(1)
+          ),
+          "getBigDecimal" -> (
+            () => callable.getBigDecimal(1)
+          ),
+          "getBytes" -> (
+            () => callable.getBytes(1)
+          ),
+          "getDate" -> (
+            () => callable.getDate(1)
+          ),
+          "getTime" -> (
+            () => callable.getTime(1)
+          ),
+          "getTimestamp" -> (
+            () => callable.getTimestamp(1)
+          ),
+          "getObject" -> (
+            () => callable.getObject(1)
+          ),
+          "getRef" -> (
+            () => callable.getRef(1)
+          ),
+          "getBlob" -> (
+            () => callable.getBlob(1)
+          ),
+          "getClob" -> (
+            () => callable.getClob(1)
+          ),
+          "getArray" -> (
+            () => callable.getArray(1)
+          ),
+          "getURL" -> (
+            () => callable.getURL(1)
+          ),
+          "getRowId" -> (
+            () => callable.getRowId(1)
+          ),
+          "getNClob" -> (
+            () => callable.getNClob(1)
+          ),
+          "getSQLXML" -> (
+            () => callable.getSQLXML(1)
+          ),
+          "getNString" -> (
+            () => callable.getNString(1)
+          ),
+          "getNCharacterStream" -> (
+            () => callable.getNCharacterStream(1)
+          ),
+          "getCharacterStream" -> (
+            () => callable.getCharacterStream(1)
+          ),
+          "wasNull" -> (
+            () => callable.wasNull()
+          ),
+          "registerOutParameter" -> (
+            () => callable.registerOutParameter(1, java.sql.Types.INTEGER)
+          )
         )
         getters.foreach {
           case (name, call) =>

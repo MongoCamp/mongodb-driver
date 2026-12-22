@@ -40,11 +40,19 @@ class NativeImageConfigSuite extends munit.FunSuite {
   // all non-class resources of the library itself (classes directory or jar), not of the whole classpath
   private def libraryResources: List[String] = {
     val location = new File(mainLocation.toURI)
-    val names =
+    val names    =
       if (location.isDirectory) {
         val root   = location.toPath
         val stream = java.nio.file.Files.walk(root)
-        try stream.iterator().asScala.filter(java.nio.file.Files.isRegularFile(_)).map(p => root.relativize(p).toString.replace(File.separatorChar, '/')).toList
+        try
+          stream
+            .iterator()
+            .asScala
+            .filter(java.nio.file.Files.isRegularFile(_))
+            .map(
+              p => root.relativize(p).toString.replace(File.separatorChar, '/')
+            )
+            .toList
         finally stream.close()
       }
       else {
@@ -56,8 +64,8 @@ class NativeImageConfigSuite extends munit.FunSuite {
   }
 
   test("reflection config only names library classes") {
-    val json    = parse(readResource("reflection-config.json")).toOption.get
-    val entries = json.asArray.get.toList
+    val json     = parse(readResource("reflection-config.json")).toOption.get
+    val entries  = json.asArray.get.toList
     val expected = List(
       "dev.mongocamp.driver.mongodb.Aggregate$ZeroDividendStrategy$",
       "dev.mongocamp.driver.mongodb.database.TopologyType$",
@@ -67,12 +75,15 @@ class NativeImageConfigSuite extends munit.FunSuite {
       "dev.mongocamp.driver.mongodb.sync.SyncStrategy$"
     )
     assertEquals(entries.flatMap(_.hcursor.get[String]("name").toOption).sorted, expected)
-    entries.foreach { entry =>
-      val name = entry.hcursor.get[String]("name").toOption.get
-      assert(name.startsWith("dev.mongocamp."), s"$name is not a library class")
-      val cls = Class.forName(name, false, getClass.getClassLoader)
-      assertEquals(cls.getProtectionDomain.getCodeSource.getLocation, mainLocation, s"$name is not a main class")
-      List("allDeclaredFields", "allDeclaredMethods", "allPublicMethods").foreach(flag => assertEquals(entry.hcursor.get[Boolean](flag).toOption, Some(true), s"$name $flag"))
+    entries.foreach {
+      entry =>
+        val name = entry.hcursor.get[String]("name").toOption.get
+        assert(name.startsWith("dev.mongocamp."), s"$name is not a library class")
+        val cls = Class.forName(name, false, getClass.getClassLoader)
+        assertEquals(cls.getProtectionDomain.getCodeSource.getLocation, mainLocation, s"$name is not a main class")
+        List("allDeclaredFields", "allDeclaredMethods", "allPublicMethods").foreach(
+          flag => assertEquals(entry.hcursor.get[Boolean](flag).toOption, Some(true), s"$name $flag")
+        )
     }
   }
 
@@ -81,11 +92,29 @@ class NativeImageConfigSuite extends munit.FunSuite {
     val resources = libraryResources
     assertEquals(patterns.sorted, List("META-INF/services/java\\.sql\\.Driver", "reference\\.conf"))
     assert(resources.contains("reference.conf"))
-    patterns.foreach { pattern =>
-      assert(resources.exists(r => Pattern.matches(pattern, r)), s"pattern $pattern matches no resource of the library")
+    patterns.foreach {
+      pattern =>
+        assert(
+          resources.exists(
+            r => Pattern.matches(pattern, r)
+          ),
+          s"pattern $pattern matches no resource of the library"
+        )
     }
-    List("application.conf", "logback.xml", "META-INF/maven/x/y/pom.properties", "native/lib.so", "native/lib.dll", "native/lib.dylib", "native/lib.a", "native/lib.jnilib").foreach { foreign =>
-      patterns.foreach(pattern => assert(!Pattern.matches(pattern, foreign), s"pattern $pattern matches foreign resource $foreign"))
+    List(
+      "application.conf",
+      "logback.xml",
+      "META-INF/maven/x/y/pom.properties",
+      "native/lib.so",
+      "native/lib.dll",
+      "native/lib.dylib",
+      "native/lib.a",
+      "native/lib.jnilib"
+    ).foreach {
+      foreign =>
+        patterns.foreach(
+          pattern => assert(!Pattern.matches(pattern, foreign), s"pattern $pattern matches foreign resource $foreign")
+        )
     }
   }
 

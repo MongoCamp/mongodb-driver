@@ -2,13 +2,12 @@ package dev.mongocamp.driver.mongodb.json
 
 import io.circe.Json
 import java.time.Instant
-import java.util.UUID
 import org.bson.BsonValue
 import scala.jdk.CollectionConverters._
 
-/** Task 10a: pins the behaviour of the OLD pipeline (`asMap` -> `encodeMapStringAny` / `encodeAnyToJson`, `javaZonedDateTimeFromString`). Uses no new seams
-  * and has to stay green before and after the implementation (content only, key order is not asserted here). `fromBson` is called live: since 4.0.0 it reads
-  * a `Decimal128` negative zero as a zero (3.3.7 threw an `ArithmeticException`) and the references follow that.
+/** Task 10a: pins the behaviour of the OLD pipeline (`asMap` -> `encodeMapStringAny` / `encodeAnyToJson`, `javaZonedDateTimeFromString`). Uses no new seams and
+  * has to stay green before and after the implementation (content only, key order is not asserted here). `fromBson` is called live: since 4.0.0 it reads a
+  * `Decimal128` negative zero as a zero (3.3.7 threw an `ArithmeticException`) and the references follow that.
   */
 class BsonJsonCharacterizationSuite extends munit.FunSuite {
   import BsonJsonFixtures._
@@ -115,9 +114,9 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
     assertEquals(json.asObject.get.size, 3)
   }
 
-  test("characterization: generic binary is encoded with the toString of the byte array, uuid subtypes as uuid strings") {
+  test("characterization: generic binary is encoded as an array of numbers, uuid subtypes as uuid strings") {
     val binary = oldDocumentToJson(corpus(14)._2)
-    assert(field(binary, "b").asString.exists(_.startsWith("[B@")), binary.noSpaces)
+    assertEquals(field(binary, "b"), Json.arr(Json.fromInt(1), Json.fromInt(2), Json.fromInt(3)))
     assertEquals(field(oldDocumentToJson(corpus(15)._2), "u"), Json.fromString(fixedUuid.toString))
     val legacy = oldDocumentToJson(corpus(16)._2)
     assertEquals(field(legacy, "u"), Json.fromString(fixedUuid.toString))
@@ -126,7 +125,7 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
     assertEquals(field(legacy, "c"), Json.fromString(csharpAsJava.toString))
     assertEquals(csharpAsJava.toString, "12d3e89b-123e-4567-0040-1714664256a4")
     val other = oldDocumentToJson(corpus(17)._2)
-    assert(field(other, "md5").asString.exists(_.startsWith("[B@")), other.noSpaces)
+    assertEquals(field(other, "md5").asArray.map(_.size), Some(16))
   }
 
   test("characterization: regular expressions keep only the pattern") {
@@ -217,7 +216,9 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
   }
 
   // characterizes the REFERENCE (old 3.3.7) path only, which keeps the bug on purpose. The new expectation (JSON objects) is in BsonJsonSuite.
-  test("characterization: a document inside an array inside an array is NOT converted by the old asMap (Document is a Product: field 'underlying' holds BsonDocument.toString)") {
+  test(
+    "characterization: a document inside an array inside an array is NOT converted by the old asMap (Document is a Product: field 'underlying' holds BsonDocument.toString)"
+  ) {
     val json  = oldDocumentToJson(quirkDocument)
     val inner = field(json, "a").asArray.get.head.asArray.get.head
     val bson  = quirkDocument.getArray("a").get(0).asArray().get(0).asDocument()
@@ -237,7 +238,7 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
   }
 
   test("characterization: Map encoding keeps the content of every entry") {
-    val map = Map[String, Any]("a" -> 1, "b" -> "x", "c" -> List(1, 2), "d" -> Some(2L), "e" -> None, "f" -> Map("n" -> 1.5), "g" -> Set(1))
+    val map      = Map[String, Any]("a" -> 1, "b" -> "x", "c" -> List(1, 2), "d" -> Some(2L), "e" -> None, "f" -> Map("n" -> 1.5), "g" -> Set(1))
     val expected = Json.obj(
       "a" -> Json.fromInt(1),
       "b" -> Json.fromString("x"),
@@ -269,7 +270,10 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
 
   test("characterization: fixed results of the four formats") {
     assertEquals(decodeDate("2024-05-01T10:00:00Z"), Right(java.time.OffsetDateTime.parse("2024-05-01T10:00:00Z").atZoneSameInstant(systemZone).toLocalDate))
-    assertEquals(decodeDateTime("2024-05-01T10:00:00+02:00"), Right(java.time.OffsetDateTime.parse("2024-05-01T10:00:00+02:00").atZoneSameInstant(systemZone).toLocalDateTime))
+    assertEquals(
+      decodeDateTime("2024-05-01T10:00:00+02:00"),
+      Right(java.time.OffsetDateTime.parse("2024-05-01T10:00:00+02:00").atZoneSameInstant(systemZone).toLocalDateTime)
+    )
     // local date time and local date are interpreted in the system zone and keep their wall clock value
     assertEquals(decodeDateTime("2024-05-01T10:00:00"), Right(java.time.LocalDateTime.of(2024, 5, 1, 10, 0, 0)))
     assertEquals(decodeDate("2024-05-01"), Right(java.time.LocalDate.of(2024, 5, 1)))
@@ -283,11 +287,11 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
         assertEquals(expected, localDateMessage(s), s)
         decodeDate(s) match {
           case Left(failure) => assertEquals(failure.message, expected, s)
-          case other                          => fail(s"expected a DecodingFailure for '$s' but got $other")
+          case other         => fail(s"expected a DecodingFailure for '$s' but got $other")
         }
         decodeDateTime(s) match {
           case Left(failure) => assertEquals(failure.message, expected, s)
-          case other                          => fail(s"expected a DecodingFailure for '$s' but got $other")
+          case other         => fail(s"expected a DecodingFailure for '$s' but got $other")
         }
     }
   }

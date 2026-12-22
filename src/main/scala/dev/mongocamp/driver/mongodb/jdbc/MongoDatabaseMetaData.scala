@@ -1,14 +1,15 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
-import com.mongodb.ConnectionString
 import com.mongodb.spi.dns.DnsClient
+import com.mongodb.ConnectionString
 import com.vdurmont.semver4j.Semver
+import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.database.CollectionInfo
 import dev.mongocamp.driver.mongodb.database.ConfigHelper
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.database.MongoIndex
-import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
+import dev.mongocamp.driver.mongodb.schema.SchemaAnalysisField
 import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
 import dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
 import dev.mongocamp.driver.mongodb.BuildInfo
@@ -18,14 +19,13 @@ import java.nio.charset.StandardCharsets
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSet
-import java.sql.SQLException
 import java.sql.RowIdLifetime
+import java.sql.SQLException
 import java.sql.Types
 import java.util.regex.Pattern
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.bson.BsonNull
 import org.mongodb.scala.bson.BsonString
-import org.mongodb.scala.documentToUntypedDocument
 import scala.collection.immutable.ListMap
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
@@ -39,7 +39,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   // the columns of the metadata result sets are in the order of the JDBC specification, a plain Map would list them in hash order
   private def ordered(entries: ListMap[String, Any]): Document = {
     val bson = new org.bson.BsonDocument()
-    entries.foreach { case (key, value) => bson.put(key, BsonConverter.toBson(value)) }
+    entries.foreach {
+      case (key, value) => bson.put(key, BsonConverter.toBson(value))
+    }
     Document(bson)
   }
 
@@ -66,16 +68,18 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     }
   }
 
-  /**
-    * Matcher for a JDBC search pattern: `%` is any sequence, `_` any single character, the escape character (see `getSearchStringEscape`) makes them literal and
-    * everything else, including regex metacharacters, is literal. `null` and the empty string match everything; the whole name must match.
+  /** Matcher for a JDBC search pattern: `%` is any sequence, `_` any single character, the escape character (see `getSearchStringEscape`) makes them literal
+    * and everything else, including regex metacharacters, is literal. `null` and the empty string match everything; the whole name must match.
     */
   private def patternMatcher(pattern: String): String => Boolean = {
     if (pattern == null || pattern.isEmpty) {
       _ => true
     }
     else {
-      val regex = Pattern.compile(MongoSqlQueryHolder.likeToRegex(pattern, Some(getSearchStringEscape.charAt(0)), lenientEscape = true, maxWildcards = None), Pattern.DOTALL)
+      val regex = Pattern.compile(
+        MongoSqlQueryHolder.likeToRegex(pattern, Some(getSearchStringEscape.charAt(0)), lenientEscape = true, maxWildcards = None),
+        Pattern.DOTALL
+      )
       // a pattern with a trailing % is an anchored prefix without end anchor, one without is anchored at the end
       name => regex.matcher(name).lookingAt()
     }
@@ -178,11 +182,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getSQLKeywords: String = ""
 
-  override def getNumericFunctions: String = null
+  override def getNumericFunctions: String = ""
 
-  override def getStringFunctions: String = null
+  override def getStringFunctions: String = ""
 
-  override def getSystemFunctions: String = null
+  override def getSystemFunctions: String = ""
 
   override def getTimeDateFunctions: String = "date"
 
@@ -218,7 +222,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsLikeEscapeClause(): Boolean = true
 
-  override def supportsMultipleResultSets(): Boolean = true
+  override def supportsMultipleResultSets(): Boolean = false
 
   override def supportsMultipleTransactions(): Boolean = false
 
@@ -238,11 +242,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsIntegrityEnhancementFacility(): Boolean = false
 
-  override def supportsOuterJoins(): Boolean = false
+  override def supportsOuterJoins(): Boolean = true
 
   override def supportsFullOuterJoins(): Boolean = false
 
-  override def supportsLimitedOuterJoins(): Boolean = false
+  override def supportsLimitedOuterJoins(): Boolean = true
 
   override def getSchemaTerm: String = "database"
 
@@ -360,50 +364,61 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def dataDefinitionIgnoredInTransactions(): Boolean = false
 
-  override def getProcedures(catalog: String, schemaPattern: String, procedureNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.ProceduresColumns)
+  override def getProcedures(catalog: String, schemaPattern: String, procedureNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.ProceduresColumns
+  )
 
-  override def getProcedureColumns(catalog: String, schemaPattern: String, procedureNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.ProcedureColumnsColumns)
+  override def getProcedureColumns(catalog: String, schemaPattern: String, procedureNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.ProcedureColumnsColumns
+  )
 
   override def getTables(catalog: String, schemaPattern: String, tableNamePattern: String, types: Array[String]): ResultSet = sqlErrors {
     val schemaMatches    = patternMatcher(schemaPattern)
     val tableNameMatches = patternMatcher(tableNamePattern)
     // collections (also time-series) are `TABLE`, the legacy `COLLECTION` of earlier versions is accepted as well; views are `VIEW`;
     // null or an empty array (which tools and 3.3.7 callers pass for "any type") returns all; system.* namespaces are never listed
-    val anyType     = types == null || types.isEmpty
-    def typeRequested(names: String*): Boolean = anyType || types.exists(t => t != null && names.exists(name => t.equalsIgnoreCase(name)))
-    val wantTables  = typeRequested("TABLE", "COLLECTION")
-    val wantViews   = typeRequested("VIEW")
-    val documents: List[Document] = if (!wantTables && !wantViews) List.empty else connection.getDatabaseProvider.databaseNames
-      .filter(
-        schemaMatches
-      )
-      .flatMap(
-        dbName => {
-          val collDocuments: List[Document] = userCollections(dbName, tableNameMatches)
-            .map(info => (info.name, tableType(info)))
-            .filter {
-              case (_, tableTypeName) => if (tableTypeName == "VIEW") wantViews else wantTables
-            }
-            .map {
-              case (collName, tableTypeName) => {
-                val remarks = if (tableTypeName == "VIEW") "VIEW" else "COLLECTION"
-                Document(
-                  "TABLE_CAT"                 -> BsonString(DatabaseNameKey),
-                  "TABLE_SCHEM"               -> BsonString(dbName),
-                  "TABLE_NAME"                -> BsonString(collName),
-                  "TABLE_TYPE"                -> BsonString(tableTypeName),
-                  "REMARKS"                   -> BsonString(remarks),
-                  "TYPE_CAT"                  -> BsonString(DatabaseNameKey),
-                  "TYPE_SCHEM"                -> BsonString(dbName),
-                  "TYPE_NAME"                 -> BsonString(remarks),
-                  "SELF_REFERENCING_COL_NAME" -> BsonNull(),
-                  "REF_GENERATION"            -> BsonNull()
+    val anyType                                = types == null || types.isEmpty
+    def typeRequested(names: String*): Boolean = anyType || types.exists(
+      t =>
+        t != null && names.exists(
+          name => t.equalsIgnoreCase(name)
+        )
+    )
+    val wantTables                = typeRequested("TABLE", "COLLECTION")
+    val wantViews                 = typeRequested("VIEW")
+    val documents: List[Document] =
+      if (!wantTables && !wantViews) List.empty
+      else
+        connection.getDatabaseProvider.databaseNames
+          .filter(schemaMatches)
+          .flatMap(
+            dbName => {
+              val collDocuments: List[Document] = userCollections(dbName, tableNameMatches)
+                .map(
+                  info => (info.name, tableType(info))
                 )
-              }
+                .filter {
+                  case (_, tableTypeName) => if (tableTypeName == "VIEW") wantViews else wantTables
+                }
+                .map {
+                  case (collName, tableTypeName) =>
+                    val remarks = if (tableTypeName == "VIEW") "VIEW" else "COLLECTION"
+                    Document(
+                      "TABLE_CAT"                 -> BsonString(DatabaseNameKey),
+                      "TABLE_SCHEM"               -> BsonString(dbName),
+                      "TABLE_NAME"                -> BsonString(collName),
+                      "TABLE_TYPE"                -> BsonString(tableTypeName),
+                      "REMARKS"                   -> BsonString(remarks),
+                      "TYPE_CAT"                  -> BsonString(DatabaseNameKey),
+                      "TYPE_SCHEM"                -> BsonString(dbName),
+                      "TYPE_NAME"                 -> BsonString(remarks),
+                      "SELF_REFERENCING_COL_NAME" -> BsonNull(),
+                      "REF_GENERATION"            -> BsonNull()
+                    )
+                }
+              collDocuments
             }
-          collDocuments
-        }
-      )
+          )
     resultSetOf(documents, MongoDatabaseMetaData.TablesColumns)
   }
 
@@ -423,36 +438,113 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   /** Sample size for the column analysis of `getColumns` (config `dev.mongocamp.mongodb.jdbc.schemaSampleSize`); `None` analyses every document. */
   private[jdbc] def schemaSampleSize: Option[Int] = MongoDatabaseMetaData.configuredSchemaSampleSize
 
+  /** The analysed fields of every (database, collection) pair. At most `MongoDatabaseMetaData.MaxParallelAnalysis` collections are analysed at the same time on
+    * a pool that lives only for this call; a result is cached on the connection for its column cache time (cleared by every statement that is not a query).
+    */
+  private def analyseColumns(targets: List[(String, String)], sampleSize: Option[Int]): Map[(String, String), List[SchemaAnalysisField]] = {
+    val now        = System.currentTimeMillis()
+    val ttl        = connection.columnCacheMillis
+    val generation = connection.columnCacheGeneration.get()
+    val cacheKey   = (target: (String, String)) => s"${target._1}$CollectionSeparator${target._2}#${sampleSize.getOrElse(0)}"
+    val cached     = targets
+      .flatMap(
+        target =>
+          Option(connection.columnCache.get(cacheKey(target)))
+            .filter(
+              entry => ttl > 0 && now - entry._1 < ttl
+            )
+            .map(
+              entry => target -> entry._2
+            )
+      )
+      .toMap
+    val missing                                                      = targets.filterNot(cached.contains).distinct
+    def analyse(target: (String, String)): List[SchemaAnalysisField] = {
+      val dao = connection.getDatabaseProvider.dao(s"${target._1}$CollectionSeparator${target._2}")
+      new SchemaExplorer().analyzeFields(dao, sample = sampleSize)._2.toList
+    }
+    val computed: Map[(String, String), List[SchemaAnalysisField]] =
+      if (missing.size <= 1)
+        missing
+          .map(
+            target => target -> analyse(target)
+          )
+          .toMap
+      else {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(
+          math.min(MongoDatabaseMetaData.MaxParallelAnalysis, missing.size),
+          new java.util.concurrent.ThreadFactory {
+            override def newThread(runnable: Runnable): Thread = {
+              val thread = new Thread(runnable, "mongocamp-jdbc-getcolumns")
+              thread.setDaemon(true)
+              thread
+            }
+          }
+        )
+        try {
+          val futures = missing.map(
+            target =>
+              target -> pool.submit(new java.util.concurrent.Callable[List[SchemaAnalysisField]] {
+                override def call(): List[SchemaAnalysisField] = analyse(target)
+              })
+          )
+          futures.map {
+            case (target, future) =>
+              target -> (try future.get()
+              catch {
+                case e: java.util.concurrent.ExecutionException => throw Option(e.getCause).getOrElse(e)
+              })
+          }.toMap
+        }
+        finally pool.shutdownNow()
+      }
+    // an invalidation during the analysis (a write on the connection) makes the result possibly stale: it is returned but not cached
+    if (ttl > 0) computed.foreach {
+      case (target, fields) =>
+        connection.columnCache.synchronized {
+          if (connection.columnCacheGeneration.get() == generation) connection.columnCache.put(cacheKey(target), (now, fields))
+        }
+    }
+    cached ++ computed
+  }
+
   override def getColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = sqlErrors {
     val schemaMatches     = patternMatcher(schemaPattern)
     val tableNameMatches  = patternMatcher(tableNamePattern)
     val columnNameMatches = patternMatcher(columnNamePattern)
     val databaseNames     = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
-    val documents      = ArrayBuffer[Document]()
-    val schemaExplorer = new SchemaExplorer()
-    val sampleSize     = schemaSampleSize
+    val documents         = ArrayBuffer[Document]()
+    val sampleSize        = schemaSampleSize
+    // views are listed (JDBC lists view columns), system.* namespaces are not
+    val targets = databaseNames.flatMap(
+      dbName =>
+        userCollections(dbName, tableNameMatches)
+          .map(_.name)
+          .map(
+            table => (dbName, table)
+          )
+    )
+    val analysed = analyseColumns(targets, sampleSize)
     databaseNames.map(
       dbName => {
-        // views are listed (JDBC lists view columns), system.* namespaces are not
-        val filtered = userCollections(dbName, tableNameMatches).map(_.name)
+        val filtered = targets.filter(_._1 == dbName).map(_._2)
         filtered.map(
           table => {
-            val dao            = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$table")
-            val (_, analysedFields) = schemaExplorer.analyzeFields(dao, sample = sampleSize)
+            val analysedFields = analysed((dbName, table))
             // the position is the position of the field in the table, the pattern only selects the rows
             val relevantColumns = analysedFields.zipWithIndex.filter {
               case (field, _) => columnNameMatches(field.name)
             }
             relevantColumns.foreach {
-              case (schemaAnalysis, position) => {
+              case (schemaAnalysis, position) =>
                 val fieldTypeName              = schemaAnalysis.fieldTypes.head.fieldType
                 var decimalDigits: Option[Int] = None
-                val fieldType = fieldTypeName match {
+                val fieldType                  = fieldTypeName match {
                   case "string"   => Types.LONGVARCHAR
                   case "null"     => Types.VARCHAR
                   case "objectId" => Types.VARCHAR
                   case "date"     => Types.TIMESTAMP
-                  case "int" =>
+                  case "int"      =>
                     decimalDigits = Some(0)
                     Types.INTEGER
                   case "long" =>
@@ -470,29 +562,29 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                   case "array"  => Types.ARRAY
                   case "bool"   => Types.BOOLEAN
                   case "object" => Types.JAVA_OBJECT
-                  case _ =>
+                  case _        =>
                     Types.VARCHAR
                 }
                 documents += ordered(
                   ListMap(
-                    "TABLE_CAT"         -> DatabaseNameKey,
-                    "TABLE_SCHEM"       -> dbName,
-                    "TABLE_NAME"        -> table,
-                    "COLUMN_NAME"       -> schemaAnalysis.name,
-                    "DATA_TYPE"         -> fieldType,
-                    "TYPE_NAME"         -> fieldTypeName,
-                    "COLUMN_SIZE"       -> null,
-                    "BUFFER_LENGTH"     -> null,
-                    "DECIMAL_DIGITS"    -> decimalDigits.getOrElse(null),
-                    "NUM_PREC_RADIX"    -> null,
-                    "NULLABLE"          -> DatabaseMetaData.columnNullable, // how to check
-                    "REMARKS"           -> null,
-                    "COLUMN_DEF"        -> null,
-                    "SQL_DATA_TYPE"     -> null,
-                    "SQL_DATETIME_SUB"  -> null,
-                    "CHAR_OCTET_LENGTH" -> null,
-                    "ORDINAL_POSITION"  -> (position + 1),
-                    "IS_NULLABLE"       -> "YES",
+                    "TABLE_CAT"          -> DatabaseNameKey,
+                    "TABLE_SCHEM"        -> dbName,
+                    "TABLE_NAME"         -> table,
+                    "COLUMN_NAME"        -> schemaAnalysis.name,
+                    "DATA_TYPE"          -> fieldType,
+                    "TYPE_NAME"          -> fieldTypeName,
+                    "COLUMN_SIZE"        -> null,
+                    "BUFFER_LENGTH"      -> null,
+                    "DECIMAL_DIGITS"     -> decimalDigits.getOrElse(null),
+                    "NUM_PREC_RADIX"     -> null,
+                    "NULLABLE"           -> DatabaseMetaData.columnNullable, // how to check
+                    "REMARKS"            -> null,
+                    "COLUMN_DEF"         -> null,
+                    "SQL_DATA_TYPE"      -> null,
+                    "SQL_DATETIME_SUB"   -> null,
+                    "CHAR_OCTET_LENGTH"  -> null,
+                    "ORDINAL_POSITION"   -> (position + 1),
+                    "IS_NULLABLE"        -> "YES",
                     "SCOPE_CATALOG"      -> null,
                     "SCOPE_SCHEMA"       -> null,
                     "SCOPE_TABLE"        -> null,
@@ -500,10 +592,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                     "IS_AUTOINCREMENT"   -> "NO",
                     "IS_GENERATEDCOLUMN" -> "NO",
                     // misspelled key of earlier versions, not a JDBC name, kept (after the JDBC columns) so that readers of the old label keep working
-                    "SCOPE_CATLOG"       -> null
+                    "SCOPE_CATLOG" -> null
                   )
                 )
-              }
             }
           }
         )
@@ -512,17 +603,27 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     resultSetOf(documents.toList, MongoDatabaseMetaData.ColumnsColumns)
   }
 
-  override def getColumnPrivileges(catalog: String, schema: String, table: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.ColumnPrivilegesColumns)
+  override def getColumnPrivileges(catalog: String, schema: String, table: String, columnNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.ColumnPrivilegesColumns
+  )
 
-  override def getTablePrivileges(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.TablePrivilegesColumns)
+  override def getTablePrivileges(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.TablePrivilegesColumns
+  )
 
-  override def getBestRowIdentifier(catalog: String, schema: String, table: String, scope: Int, nullable: Boolean): ResultSet = emptyResultSet(MongoDatabaseMetaData.BestRowColumns)
+  override def getBestRowIdentifier(catalog: String, schema: String, table: String, scope: Int, nullable: Boolean): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.BestRowColumns
+  )
 
   override def getVersionColumns(catalog: String, schema: String, table: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.BestRowColumns)
 
   // the collections of a database that match the table name, without the `system.*` namespaces
   private def userCollections(dbName: String, tableNameMatches: String => Boolean): List[CollectionInfo] =
-    connection.getDatabaseProvider.collectionInfos(dbName).filter(info => tableNameMatches(info.name) && !info.name.startsWith("system."))
+    connection.getDatabaseProvider
+      .collectionInfos(dbName)
+      .filter(
+        info => tableNameMatches(info.name) && !info.name.startsWith("system.")
+      )
 
   // a missing `type` (servers before 3.4) is a collection
   private def collectionType(info: CollectionInfo): String = Option(info.collectionType).getOrElse("collection")
@@ -538,12 +639,14 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def getPrimaryKeys(catalog: String, schema: String, table: String): ResultSet = sqlErrors {
     val schemaMatches    = nameMatcher(schema)
     val tableNameMatches = nameMatcher(table)
-    val pkDocuments = connection.getDatabaseProvider.databaseNames
+    val pkDocuments      = connection.getDatabaseProvider.databaseNames
       .filter(schemaMatches)
       .flatMap(
         dbName =>
           userCollections(dbName, tableNameMatches)
-            .filter(info => collectionType(info) == "collection")
+            .filter(
+              info => collectionType(info) == "collection"
+            )
             .map(_.name)
             .map(
               collName =>
@@ -578,7 +681,7 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
   override def getTypeInfo: ResultSet = {
     val objectIdValue = "OBJECT_ID"
     val documentValue = "DOCUMENT"
-    val types = List(
+    val types         = List(
       ListMap[String, Any](
         "TYPE_NAME"          -> objectIdValue,
         "DATA_TYPE"          -> Types.VARCHAR,
@@ -673,16 +776,20 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
     val schemaMatches    = nameMatcher(schema)
     val tableNameMatches = nameMatcher(table)
     val databaseNames    = connection.getDatabaseProvider.databaseNames.filter(schemaMatches)
-    val documents = databaseNames.flatMap(
+    val documents        = databaseNames.flatMap(
       dbName =>
         // views have no indexes (listIndexes fails on them), only collections and time-series collections are read
         userCollections(dbName, tableNameMatches)
-          .filter(info => IndexedCollectionTypes.contains(collectionType(info)))
+          .filter(
+            info => IndexedCollectionTypes.contains(collectionType(info))
+          )
           .map(_.name)
           .flatMap(
             collName => {
               val dao     = connection.getDatabaseProvider.dao(s"$dbName$CollectionSeparator$collName")
-              val indexes = readIndexes(MongoIndex.readIndexDocuments(dao.collection.listIndexes[Document]())).filter { case (index, _) => !unique || index.unique }
+              val indexes = readIndexes(MongoIndex.readIndexDocuments(dao.collection.listIndexes[Document]())).filter {
+                case (index, _) => !unique || index.unique
+              }
               val rows = indexes.flatMap {
                 case (index, document) =>
                   val hashed = index.keys.values.exists(_ == "hashed")
@@ -695,28 +802,35 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
                         index.keys.get(field) match {
                           case Some(direction: Number) if direction.doubleValue() > 0 => "A"
                           case Some(direction: Number) if direction.doubleValue() < 0 => "D"
-                          case _                                                       => null
+                          case _                                                      => null
                         }
                       val indexType = if (hashed) DatabaseMetaData.tableIndexHashed.toInt else DatabaseMetaData.tableIndexOther.toInt
-                      ((!index.unique, indexType, index.name, i + 1), ListMap[String, Any](
-                        "TABLE_CAT"        -> DatabaseNameKey,
-                        "TABLE_SCHEM"      -> dbName,
-                        "TABLE_NAME"       -> collName,
-                        "NON_UNIQUE"       -> !index.unique,
-                        "INDEX_QUALIFIER"  -> DatabaseNameKey,
-                        "INDEX_NAME"       -> index.name,
-                        "TYPE"             -> indexType,
-                        "ORDINAL_POSITION" -> (i + 1),
-                        "COLUMN_NAME"      -> field,
-                        "ASC_OR_DESC"      -> ascDesc,
-                        "CARDINALITY"      -> 0L,
-                        "PAGES"            -> 0L,
-                        "FILTER_CONDITION" -> filter
-                      ))
+                      (
+                        (!index.unique, indexType, index.name, i + 1),
+                        ListMap[String, Any](
+                          "TABLE_CAT"        -> DatabaseNameKey,
+                          "TABLE_SCHEM"      -> dbName,
+                          "TABLE_NAME"       -> collName,
+                          "NON_UNIQUE"       -> !index.unique,
+                          "INDEX_QUALIFIER"  -> DatabaseNameKey,
+                          "INDEX_NAME"       -> index.name,
+                          "TYPE"             -> indexType,
+                          "ORDINAL_POSITION" -> (i + 1),
+                          "COLUMN_NAME"      -> field,
+                          "ASC_OR_DESC"      -> ascDesc,
+                          "CARDINALITY"      -> 0L,
+                          "PAGES"            -> 0L,
+                          "FILTER_CONDITION" -> filter
+                        )
+                      )
                   }
               }
               // the implicit Ordering of the tuple sorts NON_UNIQUE, TYPE, INDEX_NAME, ORDINAL_POSITION in this order
-              rows.sortBy(_._1).map(row => ordered(row._2))
+              rows
+                .sortBy(_._1)
+                .map(
+                  row => ordered(row._2)
+                )
             }
           )
     )
@@ -753,9 +867,11 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def insertsAreDetected(`type`: Int): Boolean = false
 
-  override def supportsBatchUpdates(): Boolean = false
+  override def supportsBatchUpdates(): Boolean = true
 
-  override def getUDTs(catalog: String, schemaPattern: String, typeNamePattern: String, types: Array[Int]): ResultSet = emptyResultSet(MongoDatabaseMetaData.UdtsColumns)
+  override def getUDTs(catalog: String, schemaPattern: String, typeNamePattern: String, types: Array[Int]): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.UdtsColumns
+  )
 
   override def getConnection: Connection = connection
 
@@ -767,11 +883,17 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def supportsGetGeneratedKeys(): Boolean = false
 
-  override def getSuperTypes(catalog: String, schemaPattern: String, typeNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.SuperTypesColumns)
+  override def getSuperTypes(catalog: String, schemaPattern: String, typeNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.SuperTypesColumns
+  )
 
-  override def getSuperTables(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.SuperTablesColumns)
+  override def getSuperTables(catalog: String, schemaPattern: String, tableNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.SuperTablesColumns
+  )
 
-  override def getAttributes(catalog: String, schemaPattern: String, typeNamePattern: String, attributeNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.AttributesColumns)
+  override def getAttributes(catalog: String, schemaPattern: String, typeNamePattern: String, attributeNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.AttributesColumns
+  )
 
   override def supportsResultSetHoldability(holdability: Int): Boolean = holdability == ResultSet.HOLD_CURSORS_OVER_COMMIT
 
@@ -810,11 +932,17 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 
   override def getClientInfoProperties: ResultSet = emptyResultSet(MongoDatabaseMetaData.ClientInfoColumns)
 
-  override def getFunctions(catalog: String, schemaPattern: String, functionNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.FunctionsColumns)
+  override def getFunctions(catalog: String, schemaPattern: String, functionNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.FunctionsColumns
+  )
 
-  override def getFunctionColumns(catalog: String, schemaPattern: String, functionNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.FunctionColumnsColumns)
+  override def getFunctionColumns(catalog: String, schemaPattern: String, functionNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.FunctionColumnsColumns
+  )
 
-  override def getPseudoColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(MongoDatabaseMetaData.PseudoColumnsColumns)
+  override def getPseudoColumns(catalog: String, schemaPattern: String, tableNamePattern: String, columnNamePattern: String): ResultSet = emptyResultSet(
+    MongoDatabaseMetaData.PseudoColumnsColumns
+  )
 
   override def generatedKeyAlwaysReturned(): Boolean = false
 
@@ -826,6 +954,9 @@ class MongoDatabaseMetaData(connection: MongoJdbcConnection) extends DatabaseMet
 }
 
 object MongoDatabaseMetaData {
+
+  /** Number of collections that `getColumns` analyses at the same time. */
+  private[jdbc] val MaxParallelAnalysis = 4
 
   private val SchemaSampleConfigPath  = "dev.mongocamp.mongodb.jdbc"
   private val SchemaSampleDefaultSize = 1000
@@ -847,45 +978,161 @@ object MongoDatabaseMetaData {
 
   // the columns of the result sets in the order of the JDBC javadoc, reported also by result sets without rows
   private val TablesColumns = List(
-    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "TABLE_TYPE", "REMARKS", "TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "SELF_REFERENCING_COL_NAME", "REF_GENERATION"
+    "TABLE_CAT",
+    "TABLE_SCHEM",
+    "TABLE_NAME",
+    "TABLE_TYPE",
+    "REMARKS",
+    "TYPE_CAT",
+    "TYPE_SCHEM",
+    "TYPE_NAME",
+    "SELF_REFERENCING_COL_NAME",
+    "REF_GENERATION"
   )
   private val ColumnsColumns = List(
-    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "TYPE_NAME", "COLUMN_SIZE", "BUFFER_LENGTH", "DECIMAL_DIGITS", "NUM_PREC_RADIX", "NULLABLE", "REMARKS",
-    "COLUMN_DEF", "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SCOPE_CATALOG", "SCOPE_SCHEMA", "SCOPE_TABLE", "SOURCE_DATA_TYPE",
-    "IS_AUTOINCREMENT", "IS_GENERATEDCOLUMN", "SCOPE_CATLOG"
+    "TABLE_CAT",
+    "TABLE_SCHEM",
+    "TABLE_NAME",
+    "COLUMN_NAME",
+    "DATA_TYPE",
+    "TYPE_NAME",
+    "COLUMN_SIZE",
+    "BUFFER_LENGTH",
+    "DECIMAL_DIGITS",
+    "NUM_PREC_RADIX",
+    "NULLABLE",
+    "REMARKS",
+    "COLUMN_DEF",
+    "SQL_DATA_TYPE",
+    "SQL_DATETIME_SUB",
+    "CHAR_OCTET_LENGTH",
+    "ORDINAL_POSITION",
+    "IS_NULLABLE",
+    "SCOPE_CATALOG",
+    "SCOPE_SCHEMA",
+    "SCOPE_TABLE",
+    "SOURCE_DATA_TYPE",
+    "IS_AUTOINCREMENT",
+    "IS_GENERATEDCOLUMN",
+    "SCOPE_CATLOG"
   )
   private val PrimaryKeysColumns = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "KEY_SEQ", "PK_NAME")
-  private val IndexInfoColumns = List(
-    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "NON_UNIQUE", "INDEX_QUALIFIER", "INDEX_NAME", "TYPE", "ORDINAL_POSITION", "COLUMN_NAME", "ASC_OR_DESC", "CARDINALITY", "PAGES",
+  private val IndexInfoColumns   = List(
+    "TABLE_CAT",
+    "TABLE_SCHEM",
+    "TABLE_NAME",
+    "NON_UNIQUE",
+    "INDEX_QUALIFIER",
+    "INDEX_NAME",
+    "TYPE",
+    "ORDINAL_POSITION",
+    "COLUMN_NAME",
+    "ASC_OR_DESC",
+    "CARDINALITY",
+    "PAGES",
     "FILTER_CONDITION"
   )
   private val ProceduresColumns =
     List("PROCEDURE_CAT", "PROCEDURE_SCHEM", "PROCEDURE_NAME", "reserved1", "reserved2", "reserved3", "REMARKS", "PROCEDURE_TYPE", "SPECIFIC_NAME")
   private val ProcedureColumnsColumns = List(
-    "PROCEDURE_CAT", "PROCEDURE_SCHEM", "PROCEDURE_NAME", "COLUMN_NAME", "COLUMN_TYPE", "DATA_TYPE", "TYPE_NAME", "PRECISION", "LENGTH", "SCALE", "RADIX", "NULLABLE", "REMARKS",
-    "COLUMN_DEF", "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SPECIFIC_NAME"
+    "PROCEDURE_CAT",
+    "PROCEDURE_SCHEM",
+    "PROCEDURE_NAME",
+    "COLUMN_NAME",
+    "COLUMN_TYPE",
+    "DATA_TYPE",
+    "TYPE_NAME",
+    "PRECISION",
+    "LENGTH",
+    "SCALE",
+    "RADIX",
+    "NULLABLE",
+    "REMARKS",
+    "COLUMN_DEF",
+    "SQL_DATA_TYPE",
+    "SQL_DATETIME_SUB",
+    "CHAR_OCTET_LENGTH",
+    "ORDINAL_POSITION",
+    "IS_NULLABLE",
+    "SPECIFIC_NAME"
   )
   private val UdtsColumns        = List("TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "CLASS_NAME", "DATA_TYPE", "REMARKS", "BASE_TYPE")
   private val SuperTypesColumns  = List("TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "SUPERTYPE_CAT", "SUPERTYPE_SCHEM", "SUPERTYPE_NAME")
   private val SuperTablesColumns = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "SUPERTABLE_NAME")
-  private val AttributesColumns = List(
-    "TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "ATTR_NAME", "DATA_TYPE", "ATTR_TYPE_NAME", "ATTR_SIZE", "DECIMAL_DIGITS", "NUM_PREC_RADIX", "NULLABLE", "REMARKS", "ATTR_DEF",
-    "SQL_DATA_TYPE", "SQL_DATETIME_SUB", "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SCOPE_CATALOG", "SCOPE_SCHEMA", "SCOPE_TABLE", "SOURCE_DATA_TYPE"
+  private val AttributesColumns  = List(
+    "TYPE_CAT",
+    "TYPE_SCHEM",
+    "TYPE_NAME",
+    "ATTR_NAME",
+    "DATA_TYPE",
+    "ATTR_TYPE_NAME",
+    "ATTR_SIZE",
+    "DECIMAL_DIGITS",
+    "NUM_PREC_RADIX",
+    "NULLABLE",
+    "REMARKS",
+    "ATTR_DEF",
+    "SQL_DATA_TYPE",
+    "SQL_DATETIME_SUB",
+    "CHAR_OCTET_LENGTH",
+    "ORDINAL_POSITION",
+    "IS_NULLABLE",
+    "SCOPE_CATALOG",
+    "SCOPE_SCHEMA",
+    "SCOPE_TABLE",
+    "SOURCE_DATA_TYPE"
   )
   private val ColumnPrivilegesColumns = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "GRANTOR", "GRANTEE", "PRIVILEGE", "IS_GRANTABLE")
   private val TablePrivilegesColumns  = List("TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "GRANTOR", "GRANTEE", "PRIVILEGE", "IS_GRANTABLE")
-  private val BestRowColumns          = List("SCOPE", "COLUMN_NAME", "DATA_TYPE", "TYPE_NAME", "COLUMN_SIZE", "BUFFER_LENGTH", "DECIMAL_DIGITS", "PSEUDO_COLUMN")
-  private val KeysColumns = List(
-    "PKTABLE_CAT", "PKTABLE_SCHEM", "PKTABLE_NAME", "PKCOLUMN_NAME", "FKTABLE_CAT", "FKTABLE_SCHEM", "FKTABLE_NAME", "FKCOLUMN_NAME", "KEY_SEQ", "UPDATE_RULE", "DELETE_RULE",
-    "FK_NAME", "PK_NAME", "DEFERRABILITY"
+  private val BestRowColumns = List("SCOPE", "COLUMN_NAME", "DATA_TYPE", "TYPE_NAME", "COLUMN_SIZE", "BUFFER_LENGTH", "DECIMAL_DIGITS", "PSEUDO_COLUMN")
+  private val KeysColumns    = List(
+    "PKTABLE_CAT",
+    "PKTABLE_SCHEM",
+    "PKTABLE_NAME",
+    "PKCOLUMN_NAME",
+    "FKTABLE_CAT",
+    "FKTABLE_SCHEM",
+    "FKTABLE_NAME",
+    "FKCOLUMN_NAME",
+    "KEY_SEQ",
+    "UPDATE_RULE",
+    "DELETE_RULE",
+    "FK_NAME",
+    "PK_NAME",
+    "DEFERRABILITY"
   )
-  private val FunctionsColumns = List("FUNCTION_CAT", "FUNCTION_SCHEM", "FUNCTION_NAME", "REMARKS", "FUNCTION_TYPE", "SPECIFIC_NAME")
+  private val FunctionsColumns       = List("FUNCTION_CAT", "FUNCTION_SCHEM", "FUNCTION_NAME", "REMARKS", "FUNCTION_TYPE", "SPECIFIC_NAME")
   private val FunctionColumnsColumns = List(
-    "FUNCTION_CAT", "FUNCTION_SCHEM", "FUNCTION_NAME", "COLUMN_NAME", "COLUMN_TYPE", "DATA_TYPE", "TYPE_NAME", "PRECISION", "LENGTH", "SCALE", "RADIX", "NULLABLE", "REMARKS",
-    "CHAR_OCTET_LENGTH", "ORDINAL_POSITION", "IS_NULLABLE", "SPECIFIC_NAME"
+    "FUNCTION_CAT",
+    "FUNCTION_SCHEM",
+    "FUNCTION_NAME",
+    "COLUMN_NAME",
+    "COLUMN_TYPE",
+    "DATA_TYPE",
+    "TYPE_NAME",
+    "PRECISION",
+    "LENGTH",
+    "SCALE",
+    "RADIX",
+    "NULLABLE",
+    "REMARKS",
+    "CHAR_OCTET_LENGTH",
+    "ORDINAL_POSITION",
+    "IS_NULLABLE",
+    "SPECIFIC_NAME"
   )
   private val PseudoColumnsColumns = List(
-    "TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "COLUMN_SIZE", "DECIMAL_DIGITS", "NUM_PREC_RADIX", "COLUMN_USAGE", "REMARKS", "CHAR_OCTET_LENGTH",
+    "TABLE_CAT",
+    "TABLE_SCHEM",
+    "TABLE_NAME",
+    "COLUMN_NAME",
+    "DATA_TYPE",
+    "COLUMN_SIZE",
+    "DECIMAL_DIGITS",
+    "NUM_PREC_RADIX",
+    "COLUMN_USAGE",
+    "REMARKS",
+    "CHAR_OCTET_LENGTH",
     "IS_NULLABLE"
   )
   private val ClientInfoColumns = List("NAME", "MAX_LEN", "DEFAULT_VALUE", "DESCRIPTION")
@@ -907,7 +1154,7 @@ object MongoDatabaseMetaData {
     val out = new StringBuilder
     part.foreach {
       case c @ ('/' | '?' | '#' | '%' | '+' | ' ') => out.append("%%%02X".format(c.toInt))
-      case c                           => out.append(c)
+      case c                                       => out.append(c)
     }
     out.toString()
   }
@@ -916,14 +1163,14 @@ object MongoDatabaseMetaData {
     override def getResourceRecordData(name: String, recordType: String): java.util.List[String] = java.util.Collections.emptyList[String]()
   }
 
-  /**
-    * Rebuilds the connection URL from the parsed [[com.mongodb.ConnectionString]] (scheme, hosts, database) and the query options without credential bearing options
-    * (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. The URL is parsed with a no-op DNS client, so getURL never performs a DNS lookup. If the URL cannot be parsed only the scheme is returned.
+  /** Rebuilds the connection URL from the parsed [[com.mongodb.ConnectionString]] (scheme, hosts, database) and the query options without credential bearing
+    * options (`authMechanismProperties`, `*password*`, ...). User name and password are never copied, so they cannot appear. The URL is parsed with a no-op DNS
+    * client, so getURL never performs a DNS lookup. If the URL cannot be parsed only the scheme is returned.
     */
   private[jdbc] def withoutCredentials(url: String): String = {
     val scheme = if (url != null && url.startsWith("mongodb+srv://")) "mongodb+srv://" else "mongodb://"
     Try(new ConnectionString(url, NoDnsClient)).toOption match {
-      case None => scheme
+      case None         => scheme
       case Some(parsed) =>
         val database = Option(parsed.getDatabase)
           .map(
@@ -931,8 +1178,8 @@ object MongoDatabaseMetaData {
           )
           .getOrElse("")
         val queryStart = url.indexOf('?')
-        val options    = if (queryStart < 0) Array.empty[String] else url.substring(queryStart + 1).split("[&;]").filter(_.nonEmpty).filterNot(isCredentialOption)
-        val query      = if (options.isEmpty) "" else options.mkString("?", "&", "")
+        val options = if (queryStart < 0) Array.empty[String] else url.substring(queryStart + 1).split("[&;]").filter(_.nonEmpty).filterNot(isCredentialOption)
+        val query   = if (options.isEmpty) "" else options.mkString("?", "&", "")
         (if (parsed.isSrvProtocol) "mongodb+srv://" else "mongodb://") + parsed.getHosts.asScala.map(encodeHost).mkString(",") + database + query
     }
   }

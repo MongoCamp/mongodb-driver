@@ -4,13 +4,13 @@ import com.typesafe.scalalogging.LazyLogging
 import java.io.OutputStream
 import java.nio.Buffer
 import java.nio.ByteBuffer
-import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.CancellationException
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.CancellationException
+import java.util.concurrent.Executor
+import java.util.ArrayDeque
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 import scala.concurrent.Future
@@ -19,19 +19,19 @@ import scala.util.control.NonFatal
 
 /** Writes a download to an OutputStream. The driver callbacks only hand the chunks over: every chunk is copied and written on a thread of the shared I/O pool
   * (`mongocamp-gridfs-io-N`), so a slow OutputStream never blocks the driver thread. The demand is one chunk at a time: 1 is requested in `onSubscribe` and the
-  * next one only after the write of the previous chunk has finished. `onComplete` waits for the chunk in flight, the stream is closed after its write and `done`
-  * succeeds afterwards. `cancel()` and errors never interrupt a running write, the stream is closed right after it, and `done` fails only after that close
-  * (a waiter never sees an open stream or a write that is still running). The write error of the first failing write
-  * ends the download (`done` fails with it, the subscription is cancelled). A chunk beyond the requested demand (also `onNext` without `onSubscribe`) ends the
-  * download with an `IllegalStateException`, `onNext(null)` and `onError(null)` throw a `NullPointerException` and end it. A second subscription is cancelled. A
-  * fatal error ends the download the same way, `done` then fails with an `ExecutionException` that boxes it (as for every Scala `Future`, also for an
-  * `InterruptedException`), and it is rethrown after that: to the uncaught exception handler of the pool thread when it came from a write, otherwise to the caller of
-  * the callback (the copy in `onNext`, the close in `onComplete` or the settling thread) or of `onSubscribe` (a failing `request`). Thread locals, MDC and the context class loader of the driver thread are not transferred to
-  * the pool thread, which matters for the OutputStream.
+  * next one only after the write of the previous chunk has finished. `onComplete` waits for the chunk in flight, the stream is closed after its write and
+  * `done` succeeds afterwards. `cancel()` and errors never interrupt a running write, the stream is closed right after it, and `done` fails only after that
+  * close (a waiter never sees an open stream or a write that is still running). The write error of the first failing write ends the download (`done` fails with
+  * it, the subscription is cancelled). A chunk beyond the requested demand (also `onNext` without `onSubscribe`) ends the download with an
+  * `IllegalStateException`, `onNext(null)` and `onError(null)` throw a `NullPointerException` and end it. A second subscription is cancelled. A fatal error
+  * ends the download the same way, `done` then fails with an `ExecutionException` that boxes it (as for every Scala `Future`, also for an
+  * `InterruptedException`), and it is rethrown after that: to the uncaught exception handler of the pool thread when it came from a write, otherwise to the
+  * caller of the callback (the copy in `onNext`, the close in `onComplete` or the settling thread) or of `onSubscribe` (a failing `request`). Thread locals,
+  * MDC and the context class loader of the driver thread are not transferred to the pool thread, which matters for the OutputStream.
   *
-  * The OutputStream is closed on the I/O pool as well (also after `onComplete`, `onError` and `cancel()`), never on the driver thread, and only after the write in
-  * flight has ended. `done` is completed after that close. Because the close may run on a pool thread, a fatal error of the close reaches the uncaught exception
-  * handler of that thread. If the pool rejects the close task, the stream is closed on the calling thread.
+  * The OutputStream is closed on the I/O pool as well (also after `onComplete`, `onError` and `cancel()`), never on the driver thread, and only after the write
+  * in flight has ended. `done` is completed after that close. Because the close may run on a pool thread, a fatal error of the close reaches the uncaught
+  * exception handler of that thread. If the pool rejects the close task, the stream is closed on the calling thread.
   *
   * A plain class with identity `equals` and `hashCode` (no `copy`, no `unapply`); the companion `apply` creates instances.
   *
@@ -87,21 +87,22 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
   // guards `inFlight`, `outstanding`, `terminated`, `completePending`, `draining`, `queue`, `failure`, `settled` and resultLength, never held while the OutputStream is used
   private val state = new Object
   // chunks admitted by onNext (queued or being written) plus the final close; the stream is only closed while it is 0
-  private var inFlight        = 0
+  private var inFlight = 0
   // chunks requested and not yet delivered; a chunk beyond that violates Reactive Streams 1.1
   private var outstanding     = 0
   private var completePending = false
   private var draining        = false
   private val queue           = new ArrayDeque[Array[Byte]]()
   // the error of the terminating call, `done` fails with it only after the stream is closed (see settle)
-  private var failure: Throwable = null
-  private var settled            = false
+  private var failure: Throwable   = null
+  private var settled              = false
   @volatile private var terminated = false
 
   // runs the writes on the shared I/O pool; tests replace it, a direct executor writes on the calling thread
   @volatile private[gridfs] var executor: Executor = GridFSIo.Executor
 
-  /** Completed with the number of downloaded bytes on success, failed on any stream or write error and failed with a `CancellationException` after `cancel()`. */
+  /** Completed with the number of downloaded bytes on success, failed on any stream or write error and failed with a `CancellationException` after `cancel()`.
+    */
   val done: Future[Long] = promise.future
 
   override def onSubscribe(s: Subscription): Unit =
@@ -115,11 +116,11 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
     else if (terminated) unsubscribeGuarded(s)
     else requestGuarded(s)
 
-  /**
-    * Stops the download: no write is admitted after this method returned (a write admitted just before may still start, it never overlaps the close), the subscription is cancelled and the OutputStream is closed exactly once. A write that
-    * is already running is not interrupted, the stream is then closed right after it (also when `cancel()` is called from inside that write). `done` fails
-    * with a `CancellationException` and `resultLength` is -1, as after an error. Does not block: neither on a running write nor on a `request` of the subscription that is
-    * still running (the thread that runs it cancels the subscription afterwards).
+  /** Stops the download: no write is admitted after this method returned (a write admitted just before may still start, it never overlaps the close), the
+    * subscription is cancelled and the OutputStream is closed exactly once. A write that is already running is not interrupted, the stream is then closed right
+    * after it (also when `cancel()` is called from inside that write). `done` fails with a `CancellationException` and `resultLength` is -1, as after an error.
+    * Does not block: neither on a running write nor on a `request` of the subscription that is still running (the thread that runs it cancels the subscription
+    * afterwards).
     */
   def cancel(): Unit = {
     terminateAndUnsubscribe(new CancellationException("The download was cancelled"), writerDone = false)
@@ -223,14 +224,16 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
     if (GridFSIo.isIoThread) task()
     else {
       val started = new AtomicBoolean(false)
-      try executor.execute { () =>
-        started.set(true)
-        task()
-      }
+      try
+        executor.execute {
+          () =>
+            started.set(true)
+            task()
+        }
       catch {
         // a failure of the task itself is not a rejection
         case t: Throwable if started.get() => throw t
-        case t: Throwable =>
+        case t: Throwable                  =>
           logger.debug(t.getMessage, t)
           task()
       }
@@ -325,10 +328,12 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
     }
     if (start) {
       val started = new AtomicBoolean(false)
-      try executor.execute { () =>
-        started.set(true)
-        drain()
-      }
+      try
+        executor.execute {
+          () =>
+            started.set(true)
+            drain()
+        }
       catch {
         // a fatal error of the write of a synchronous executor is not a rejection
         case t: Throwable if started.get() => throw t
@@ -411,7 +416,7 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
   private def requestGuarded(s: Subscription): Unit =
     try requestOne(s)
     catch {
-      case NonFatal(t) => terminateAndUnsubscribe(t, writerDone = false)
+      case NonFatal(t)  => terminateAndUnsubscribe(t, writerDone = false)
       case t: Throwable =>
         terminateAndUnsubscribe(t, writerDone = false)
         throw t
@@ -441,7 +446,9 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
   }
 
   // runs with inFlight == 1 held for the close
-  private def finishCompletion(): Unit = onIoThread(() => finishCompletionNow())
+  private def finishCompletion(): Unit = onIoThread(
+    () => finishCompletionNow()
+  )
 
   private def finishCompletionNow(): Unit =
     try {
@@ -458,7 +465,7 @@ class GridFSStreamObserver(val outputStream: OutputStream) extends Observer[Byte
       length.foreach(promise.trySuccess)
     }
     catch {
-      case NonFatal(t) => onError(t)
+      case NonFatal(t)  => onError(t)
       case t: Throwable =>
         // a fatal error: the download ends here, the error is not swallowed
         onError(t)

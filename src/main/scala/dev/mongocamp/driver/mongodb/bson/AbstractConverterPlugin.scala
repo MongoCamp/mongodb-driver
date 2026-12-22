@@ -6,8 +6,8 @@ import org.mongodb.scala.bson.BsonNull
 
 abstract class AbstractConverterPlugin {
 
-  /** The classes this plugin converts itself in [[toBson]]. The list is read once per plugin instance and the result is cached per class, so
-    * it must be stable for the life of the instance. A plugin that changes it has to be replaced via `BsonConverter.converterPlugin`.
+  /** The classes this plugin converts itself in [[toBson]]. The list is read once per plugin instance and the result is cached per class, so it must be stable
+    * for the life of the instance. A plugin that changes it has to be replaced via `BsonConverter.converterPlugin`.
     */
   def customClassList: List[Class[?]] = {
     List()

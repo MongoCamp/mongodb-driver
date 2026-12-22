@@ -147,6 +147,8 @@ A wildcard at the beginning of the value can not use an index of the field, so t
 
 Date values are parsed as ISO date (`2014-04-19T22:44:27+02:00`) or in the basic format (`20140419T224427000+0200`). Date values without time zone offset are interpreted in the default time zone of the JVM (`TimeZone.getDefault`), date values with `Z` as UTC.
 
+An all-digit value with a leading zero (`plz:01067`, also quoted) is text, it is not converted to a number or a date. Plain numbers (`0`, `0.5`) are still converted to numbers.
+
 ## Search Cases
 The following search cases show the behavior of the lucene queries in MongoDB. Every search case is a test in `LuceneSearchCasesSuite`, so the cases are always up to date.
 

@@ -1,7 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
-import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.TestServer
 import dev.mongocamp.driver.mongodb.BuildInfo
@@ -176,16 +176,16 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.getSQLKeywords, "")
   }
 
-  test("getNumericFunctions should return null") {
-    assertEquals(connection.getMetaData.getNumericFunctions, null)
+  test("getNumericFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getNumericFunctions, "")
   }
 
-  test("getStringFunctions should return null") {
-    assertEquals(connection.getMetaData.getStringFunctions, null)
+  test("getStringFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getStringFunctions, "")
   }
 
-  test("getSystemFunctions should return null") {
-    assertEquals(connection.getMetaData.getSystemFunctions, null)
+  test("getSystemFunctions should return an empty string") {
+    assertEquals(connection.getMetaData.getSystemFunctions, "")
   }
 
   test("getTimeDateFunctions should return date") {
@@ -256,8 +256,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsLikeEscapeClause(), true)
   }
 
-  test("supportsMultipleResultSets should return true") {
-    assertEquals(connection.getMetaData.supportsMultipleResultSets(), true)
+  test("supportsMultipleResultSets should return false") {
+    assertEquals(connection.getMetaData.supportsMultipleResultSets(), false)
   }
 
   test("supportsMultipleTransactions should return false") {
@@ -296,16 +296,16 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.supportsIntegrityEnhancementFacility(), false)
   }
 
-  test("supportsOuterJoins should return false") {
-    assertEquals(connection.getMetaData.supportsOuterJoins(), false)
+  test("supportsOuterJoins should return true") {
+    assertEquals(connection.getMetaData.supportsOuterJoins(), true)
   }
 
   test("supportsFullOuterJoins should return false") {
     assertEquals(connection.getMetaData.supportsFullOuterJoins(), false)
   }
 
-  test("supportsLimitedOuterJoins should return false") {
-    assertEquals(connection.getMetaData.supportsLimitedOuterJoins(), false)
+  test("supportsLimitedOuterJoins should return true") {
+    assertEquals(connection.getMetaData.supportsLimitedOuterJoins(), true)
   }
 
   test("getSchemaTerm should return database") {
@@ -697,8 +697,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
     assertEquals(connection.getMetaData.insertsAreDetected(ResultSet.TYPE_FORWARD_ONLY), false)
   }
 
-  test("supportsBatchUpdates should return false") {
-    assertEquals(connection.getMetaData.supportsBatchUpdates(), false)
+  test("supportsBatchUpdates should return true") {
+    assertEquals(connection.getMetaData.supportsBatchUpdates(), true)
   }
 
   test("getUDTs should return empty ResultSet") {
@@ -765,8 +765,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("the server version is read once per connection") {
-    val meta = connection.getMetaData
-    val first = meta.getDatabaseMajorVersion
+    val meta   = connection.getMetaData
+    val first  = meta.getDatabaseMajorVersion
     val cached = connection.asInstanceOf[MongoJdbcConnection].serverBuildInfo
     assert(cached.isDefined)
     assertEquals(connection.getMetaData.getDatabaseMajorVersion, first)
@@ -781,9 +781,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
         own.serverBuildInfo = Some(info)
         intercept[java.sql.SQLException](read(own.getMetaData))
       }
-      finally {
+      finally
         own.close()
-      }
     }
     failing(Document("version" -> "x"))(_.getDatabaseMajorVersion)
     failing(Document("version" -> "x"))(_.getDatabaseMinorVersion)
@@ -805,7 +804,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   // independent of the server: the version under test is passed in by MONGODB_VERSION (CI matrix)
   test("the server version getters match MONGODB_VERSION when it is set") {
     TestServer.expectedVersion match {
-      case None => // MONGODB_VERSION not set, the buildInfo tests above apply
+      case None                        => // MONGODB_VERSION not set, the buildInfo tests above apply
       case Some((major, minor, patch)) =>
         val meta = connection.getMetaData
         assertEquals(meta.getDatabaseMajorVersion, major)

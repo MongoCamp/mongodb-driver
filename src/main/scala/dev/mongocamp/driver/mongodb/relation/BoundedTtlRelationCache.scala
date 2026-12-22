@@ -9,10 +9,10 @@ import scala.concurrent.duration._
 
 /** Thread-safe relation cache bounded by size (`maxEntries`) and time to live (`ttl`, counted from the write). */
 class BoundedTtlRelationCache(
-    maxEntries: Long = 1000,
-    ttl: FiniteDuration = 5.minutes,
-    ticker: Ticker = Ticker.systemTicker(),
-    executor: Executor = ForkJoinPool.commonPool()
+  maxEntries: Long = 1000,
+  ttl: FiniteDuration = 5.minutes,
+  ticker: Ticker = Ticker.systemTicker(),
+  executor: Executor = ForkJoinPool.commonPool()
 ) extends RelationCaching {
 
   private val cache = Caffeine

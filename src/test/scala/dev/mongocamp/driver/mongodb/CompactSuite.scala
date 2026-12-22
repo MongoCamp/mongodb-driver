@@ -1,12 +1,13 @@
 package dev.mongocamp.driver.mongodb
 
 import better.files.Resource
+import ch.qos.logback.classic.{ Logger => LogbackLogger }
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.Level
+import ch.qos.logback.core.read.ListAppender
 import dev.mongocamp.driver.mongodb.database.CompactResult
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.TestDatabase.BookDAO
-import ch.qos.logback.classic.{ Level, Logger => LogbackLogger }
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import java.text.SimpleDateFormat
 import java.util.Date
 import munit.FunSuite

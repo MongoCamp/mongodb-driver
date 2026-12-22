@@ -34,7 +34,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   @transient private lazy val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
   // bounded, built lazily so that withDaoCacheSize takes effect before the first dao(), not serialized with the provider
   @transient @volatile private var cachedMongoDAOMap: Cache[String, MongoDAO[Document]] = null
-  @transient @volatile private var cachedClient: MongoClient = null
+  @transient @volatile private var cachedClient: MongoClient                            = null
 
   // incremented whenever the client and the caches derived from it are dropped
   @volatile private var clientGenerationCounter: Long = 0L
@@ -120,6 +120,9 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     closeClient()
   }
 
+  /** Closes the client and drops the cached databases and DAOs. This is not final: the next access builds a new client (DAOs and GridFS DAOs held across the
+    * call keep working). A provider that must stay closed is closed by `connection.close()` of the JDBC driver.
+    */
   def closeClient(): Unit = synchronized {
     val current = cachedClient
     if (current != null) current.close()
@@ -174,17 +177,25 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     cachedDatabaseMap.getOrElse(databaseName, synchronized(cachedDatabaseMap.getOrElseUpdate(databaseName, client.getDatabase(databaseName))))
   }
 
-  def withTransaction[T](block: ClientSession => T): T = {
-    val session = client.startSession().result()
-    session.startTransaction()
-    try DatabaseProvider.runTransaction(
-        block(session),
-        awaitVoidPublisher(session.commitTransaction(), DatabaseProvider.configuredCommitMaxWait),
-        awaitVoidPublisher(session.abortTransaction()),
-        DatabaseProvider.configuredCommitRetries
-      )
-    finally session.close()
-  }
+  /** Runs the block in a transaction on a new session and commits it.
+    *
+    * With `dev.mongocamp.mongodb.transaction.transientRetries` greater than 0 the whole block is run again on a new session when it (or the commit) fails with
+    * the error label `TransientTransactionError`. The block then has to be safe to run more than once. The default is 0 (no retry).
+    */
+  def withTransaction[T](block: ClientSession => T): T =
+    DatabaseProvider.retryTransient(DatabaseProvider.configuredTransientRetries) {
+      val session = client.startSession().result()
+      try {
+        session.startTransaction()
+        DatabaseProvider.runTransaction(
+          block(session),
+          awaitVoidPublisher(session.commitTransaction(), DatabaseProvider.configuredCommitMaxWait),
+          awaitVoidPublisher(session.abortTransaction()),
+          DatabaseProvider.configuredCommitRetries
+        )
+      }
+      finally session.close()
+    }
 
   def createCappedCollection(
     collectionName: String,
@@ -379,7 +390,7 @@ object DatabaseProvider {
     }
 
   private[mongodb] val DefaultCommitRetries = 3
-  private[mongodb] val DefaultCommitMaxWait  = 60.seconds
+  private[mongodb] val DefaultCommitMaxWait = 60.seconds
 
   private val TransactionConfigPath = "dev.mongocamp.mongodb.transaction"
 
@@ -390,6 +401,29 @@ object DatabaseProvider {
     catch {
       case _: com.typesafe.config.ConfigException => DefaultCommitRetries
     }
+
+  private[mongodb] val TransientTransactionErrorLabel = "TransientTransactionError"
+
+  // maximum number of repeated runs of the whole transaction block after a TransientTransactionError, 0 (default) = no retry
+  private[mongodb] def configuredTransientRetries: Int =
+    try math.max(TransactionConfig.intConfig(TransactionConfigPath, "transientRetries", 0), 0)
+    catch {
+      case _: com.typesafe.config.ConfigException => 0
+    }
+
+  /** Runs `attempt` and repeats it (at most `maxRetries` times) when it fails with a `MongoException` labelled `TransientTransactionError`. */
+  private[mongodb] def retryTransient[T](maxRetries: Int)(attempt: => T): T = {
+    var retriesLeft       = maxRetries
+    var result: Option[T] = None
+    while (result.isEmpty) {
+      try result = Some(attempt)
+      catch {
+        case ex: com.mongodb.MongoException if retriesLeft > 0 && ex.hasErrorLabel(TransientTransactionErrorLabel) =>
+          retriesLeft -= 1
+      }
+    }
+    result.get
+  }
 
   private[database] def configuredCommitMaxWait: FiniteDuration =
     try {

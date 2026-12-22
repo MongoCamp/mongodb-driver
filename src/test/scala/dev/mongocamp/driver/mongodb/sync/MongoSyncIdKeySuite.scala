@@ -1,12 +1,12 @@
 package dev.mongocamp.driver.mongodb.sync
 
 import munit.FunSuite
+import org.bson.types.Decimal128
 import org.mongodb.scala.bson.BsonDecimal128
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonInt64
 import org.mongodb.scala.bson.BsonString
-import org.bson.types.Decimal128
 
 class MongoSyncIdKeySuite extends FunSuite {
   private val operation = MongoSyncOperation("any")

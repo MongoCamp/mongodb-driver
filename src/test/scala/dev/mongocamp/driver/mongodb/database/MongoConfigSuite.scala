@@ -8,6 +8,13 @@ import scala.concurrent.duration.SECONDS
 
 class MongoConfigSuite extends FunSuite {
 
+  test("MongoConfig rejects userName without password and password without userName") {
+    val noPassword = intercept[IllegalArgumentException](MongoConfig("config_test", userName = Some("user")).clientSettings)
+    assert(noPassword.getMessage.contains("userName and password"))
+    intercept[IllegalArgumentException](MongoConfig("config_test", password = Some(Secret("secret"))).clientSettings)
+    assert(MongoConfig("config_test", userName = Some("user"), password = Some(Secret("secret"))).clientSettings.getCredential != null)
+  }
+
   test("MongoConfig should be created by database name") {
     val config = MongoConfig("config_test")
     assertEquals(config.database, "config_test")
@@ -172,7 +179,9 @@ class MongoConfigSuite extends FunSuite {
   test("connectionString of a bracketed IPv6 host and of IPv6 entries of serverAddressList") {
     val bracketed = DatabaseProvider(MongoConfig("config_test", host = "[::1]", port = 27018))
     assertEquals(bracketed.connectionString, "mongodb://[::1]:27018/config_test")
-    val withList = DatabaseProvider(MongoConfig("config_test", host = "localhost", port = 27017, serverAddressList = List(MongoConfig.extractServerAddressFromString("[::2]:27019"))))
+    val withList = DatabaseProvider(
+      MongoConfig("config_test", host = "localhost", port = 27017, serverAddressList = List(MongoConfig.extractServerAddressFromString("[::2]:27019")))
+    )
     assertEquals(withList.connectionString, "mongodb://localhost:27017,[::2]:27019/config_test")
     assertEquals(new com.mongodb.ConnectionString(withList.connectionString).getHosts.size(), 2)
   }

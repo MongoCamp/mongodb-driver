@@ -7,41 +7,8 @@ import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider.CollectionSeparator
 import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.sql.SQLCommandType.SQLCommandType
-import dev.mongocamp.driver.mongodb.utils.RegexEscape
 import java.sql.SQLException
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneId
 import java.util.concurrent.TimeUnit
-import java.util.Date
-import net.sf.jsqlparser.expression.operators.arithmetic.Addition
-import net.sf.jsqlparser.expression.operators.arithmetic.Concat
-import net.sf.jsqlparser.expression.operators.arithmetic.Division
-import net.sf.jsqlparser.expression.operators.arithmetic.Modulo
-import net.sf.jsqlparser.expression.operators.arithmetic.Multiplication
-import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction
-import net.sf.jsqlparser.expression.operators.conditional.AndExpression
-import net.sf.jsqlparser.expression.operators.conditional.OrExpression
-import net.sf.jsqlparser.expression.operators.relational._
-import net.sf.jsqlparser.expression.ArrayConstructor
-import net.sf.jsqlparser.expression.Expression
-import net.sf.jsqlparser.expression.LongValue
-import net.sf.jsqlparser.expression.DoubleValue
-import net.sf.jsqlparser.expression.StringValue
-import net.sf.jsqlparser.expression.BooleanValue
-import net.sf.jsqlparser.expression.DateValue
-import net.sf.jsqlparser.expression.TimeValue
-import net.sf.jsqlparser.expression.TimestampValue
-import net.sf.jsqlparser.expression.DateTimeLiteralExpression
-import net.sf.jsqlparser.expression.NullValue
-import net.sf.jsqlparser.expression.TimeKeyExpression
-import net.sf.jsqlparser.expression.JdbcNamedParameter
-import net.sf.jsqlparser.expression.BinaryExpression
-import net.sf.jsqlparser.expression.NotExpression
-import net.sf.jsqlparser.expression.SignedExpression
-import net.sf.jsqlparser.expression.TrimFunction
-import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.schema.Table
 import net.sf.jsqlparser.statement.alter.Alter
 import net.sf.jsqlparser.statement.create.index.CreateIndex
@@ -50,10 +17,7 @@ import net.sf.jsqlparser.statement.delete.Delete
 import net.sf.jsqlparser.statement.drop.Drop
 import net.sf.jsqlparser.statement.execute.Execute
 import net.sf.jsqlparser.statement.insert.Insert
-import net.sf.jsqlparser.statement.select.FromItem
-import net.sf.jsqlparser.statement.select.PlainSelect
 import net.sf.jsqlparser.statement.select.Select
-import net.sf.jsqlparser.statement.select.SelectItem
 import net.sf.jsqlparser.statement.show.ShowTablesStatement
 import net.sf.jsqlparser.statement.truncate.Truncate
 import net.sf.jsqlparser.statement.update.Update
@@ -61,34 +25,32 @@ import net.sf.jsqlparser.statement.ShowStatement
 import net.sf.jsqlparser.statement.Statement
 import org.bson.conversions.Bson
 import org.mongodb.scala.model.IndexOptions
-import org.mongodb.scala.model.Sorts.ascending
 import org.mongodb.scala.Document
 import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 import org.mongodb.scala.SingleObservable
-import scala.collection.immutable.ListMap
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
-import scala.util.Try
 
-/** A document or array parameter used where it is not supported, or a placeholder without a value. Not masked by the generic messages of the INSERT conversion. */
+/** A document or array parameter used where it is not supported, or a placeholder without a value. Not masked by the generic messages of the INSERT conversion.
+  */
 private[mongodb] class StructuredParameterException(message: String) extends IllegalArgumentException(message)
 
-/** An INSERT or UPDATE with wrong input (value count, duplicate column, INSERT ... SELECT, CONCAT of unsupported arguments). Not masked by the generic messages of the INSERT conversion. */
+/** An INSERT or UPDATE with wrong input (value count, duplicate column, INSERT ... SELECT, CONCAT of unsupported arguments). Not masked by the generic messages
+  * of the INSERT conversion.
+  */
 private[mongodb] class InvalidStatementException(message: String) extends IllegalArgumentException(message)
 
 class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with WhereConverter with DmlConverter with SelectPlanner {
-  import ConcatText._
-  import SelectCalc._
-  import SelectPlanner._
-  import WhereConverter._
   import SqlNames._
-  private[sql] val aggregatePipeline: ArrayBuffer[Document]       = ArrayBuffer()
+  private[sql] val aggregatePipeline: ArrayBuffer[Document] = ArrayBuffer()
   // the WHERE stages (top level), which refreshRow drops: the row is selected by its _id
-  private[sql] val whereStages: ArrayBuffer[Document]            = ArrayBuffer()
-  private[sql] var sqlTable: Table                                = null
+  private[sql] val whereStages: ArrayBuffer[Document] = ArrayBuffer()
+  private[sql] var sqlTable: Table                    = null
+  // the one row of a SELECT without FROM (`SELECT 1`)
+  private[sql] var constantRow: Option[Document]                  = None
   private[sql] var alias: Option[String]                          = None
   private[sql] var sqlCommandType: SQLCommandType                 = null
   private[sql] var updateOrDeleteFilter: Option[Map[String, Any]] = None
@@ -101,9 +63,9 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   private[sql] var functionInSelect: Boolean                      = false
   private[sql] val keysFromSelect: mutable.ListBuffer[String]     = mutable.ListBuffer.empty
   private[sql] val selectColumns: mutable.ListBuffer[String]      = mutable.ListBuffer.empty
-  private[sql] var selectsAllColumns: Boolean                      = false
+  private[sql] var selectsAllColumns: Boolean                     = false
   // a SELECT whose rows are documents of one collection: ResultSet.updateRow/deleteRow can address them by _id
-  private[mongodb] var updatableSource: Boolean                    = false
+  private[mongodb] var updatableSource: Boolean = false
   // result label -> field of the collection for the plain columns of the select list; the labels of expressions have no source field
   private[sql] val updatePaths: mutable.LinkedHashMap[String, String] = mutable.LinkedHashMap.empty
   private[sql] val expressionLabels: mutable.Set[String]              = mutable.Set.empty
@@ -112,10 +74,10 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   private[mongodb] def updateSourcePath(label: String): Option[String] =
     updatePaths.get(label).orElse(if (selectsAllColumns && !expressionLabels.contains(label)) Some(label) else None)
   // GROUP BY or DISTINCT: an empty input has no row (without them an aggregate over no rows is one row)
-  private[sql] var groupsByColumns: Boolean                            = false
+  private[sql] var groupsByColumns: Boolean = false
   // structured JDBC parameters (document, array) by the name of their placeholder; set before the statement is converted
   private[sql] var structuredParameters: Map[String, org.bson.BsonValue] = Map.empty
-  private[sql] val countLabels: mutable.ListBuffer[String]             = mutable.ListBuffer.empty
+  private[sql] val countLabels: mutable.ListBuffer[String]               = mutable.ListBuffer.empty
   // the table of the UPDATE: the name and the alias (a table with an alias can only be qualified with the alias)
   private[sql] var updateTableName: String          = ""
   private[sql] var updateTableAlias: Option[String] = None
@@ -136,6 +98,7 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   }
 
   private[sql] def convertStatement(statement: net.sf.jsqlparser.statement.Statement): Unit = {
+    UnsupportedClauses.check(statement)
     if (classOf[Select].isAssignableFrom(statement.getClass)) {
       val select = statement.asInstanceOf[Select]
       convertSelectStatement(select)
@@ -217,23 +180,53 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
 
   def getCollection: String = {
     // every part is unquoted like a column name ("x""y" is x"y); the parts are joined with the collection separator
-    Option(sqlTable).map(t => splitName(t.getFullyQualifiedName).map(part => unquoteName(part.trim).replace("'", "")).mkString(CollectionSeparator)).orNull
+    Option(sqlTable)
+      .map(
+        t =>
+          splitName(t.getFullyQualifiedName)
+            .map(
+              part => unquoteName(part.trim).replace("'", "")
+            )
+            .mkString(CollectionSeparator)
+      )
+      .orNull
   }
 
   def run(provider: DatabaseProvider, allowDiskUsage: Boolean = true, maxRows: Int = 0): Observable[Document] =
     runWithTimeout(provider, allowDiskUsage, maxRows, None, RunOptions())
 
-  /**
-    * Like `run`, but every server operation gets `maxTime` as operation timeout: the driver sends it as `maxTimeMS`, so the server stops the operation
-    * after that time (error `MaxTimeMSExpired`, a `MongoOperationTimeoutException` in the driver). `Duration.Inf` or zero means no limit.
+  /** Like `run`, but every server operation gets `maxTime` as operation timeout: the driver sends it as `maxTimeMS`, so the server stops the operation after
+    * that time (error `MaxTimeMSExpired`, a `MongoOperationTimeoutException` in the driver). `Duration.Inf` or zero means no limit.
     */
   def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration): Observable[Document] =
-    runWithTimeout(provider, allowDiskUsage, maxRows, Some(maxTime).filter(t => t.isFinite && t > Duration.Zero), RunOptions())
+    runWithTimeout(
+      provider,
+      allowDiskUsage,
+      maxRows,
+      Some(maxTime).filter(
+        t => t.isFinite && t > Duration.Zero
+      ),
+      RunOptions()
+    )
 
   private[mongodb] def run(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Duration, options: RunOptions): Observable[Document] =
-    runWithTimeout(provider, allowDiskUsage, maxRows, Some(maxTime).filter(t => t.isFinite && t > Duration.Zero), options)
+    runWithTimeout(
+      provider,
+      allowDiskUsage,
+      maxRows,
+      Some(maxTime).filter(
+        t => t.isFinite && t > Duration.Zero
+      ),
+      options
+    )
 
-  private[sql] def runWithTimeout(provider: DatabaseProvider, allowDiskUsage: Boolean, maxRows: Int, maxTime: Option[Duration], options: RunOptions): Observable[Document] = {
+  private[sql] def runWithTimeout(
+    provider: DatabaseProvider,
+    allowDiskUsage: Boolean,
+    maxRows: Int,
+    maxTime: Option[Duration],
+    options: RunOptions
+  ): Observable[Document] = {
     def collection(name: String): MongoCollection[Document] = {
       val plain = provider.collection(name)
       maxTime.fold(plain)(plain.withTimeout(_))
@@ -255,14 +248,19 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
           )
 
       case SQLCommandType.Select =>
-        // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
-        val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows, options.rowId)
-        val aggregated = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
-        options.batchSize.fold(aggregated) {
-          size =>
-            val batched = aggregated.batchSize(size)
-            // CSOT is an alpha API of the driver, used through the Scala wrapper only: with a time limit each batch gets its own timeout
-            if (maxTime.isDefined) batched.timeoutMode(TimeoutMode.ITERATION) else batched
+        if (constantRow.isDefined) {
+          SingleObservable(constantRow.get)
+        }
+        else {
+          // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
+          val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows, options.rowId)
+          val aggregated = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
+          options.batchSize.fold(aggregated) {
+            size =>
+              val batched = aggregated.batchSize(size)
+              // CSOT is an alpha API of the driver, used through the Scala wrapper only: with a time limit each batch gets its own timeout
+              if (maxTime.isDefined) batched.timeoutMode(TimeoutMode.ITERATION) else batched
+          }
         }
 
       case SQLCommandType.Update =>
@@ -348,8 +346,7 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
 
   def getKeysFromSelect: List[String] = keysFromSelect.toList
 
-  /**
-    * The select list in order: the label of every column (the alias, otherwise the column name without its table qualifier) and the markers `*` and `alias.*`
+  /** The select list in order: the label of every column (the alias, otherwise the column name without its table qualifier) and the markers `*` and `alias.*`
     * for the expanded columns. Used for the column labels of the JDBC ResultSetMetaData.
     */
   def getSelectColumns: List[String] = selectColumns.toList
@@ -361,15 +358,13 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
       key => key.equalsIgnoreCase(name) || key.substring(key.lastIndexOf('.') + 1).equalsIgnoreCase(name)
     )
 
-  /**
-    * The select list contains a function call: an aggregate function or another function like `lower(name)`, also inside a function or arithmetic.
-    * Always false with DISTINCT.
+  /** The select list contains a function call: an aggregate function or another function like `lower(name)`, also inside a function or arithmetic. Always false
+    * with DISTINCT.
     */
   def hasFunctionCallInSelect: Boolean = functionInSelect
 
-  /**
-    * The select list contains an aggregate function (`count(*)`, `max(age)`), also inside a function or arithmetic (`round(avg(age))`). Without
-    * GROUP BY and DISTINCT such a query is one row. Always false with DISTINCT.
+  /** The select list contains an aggregate function (`count(*)`, `max(age)`), also inside a function or arithmetic (`round(avg(age))`). Without GROUP BY and
+    * DISTINCT such a query is one row. Always false with DISTINCT.
     */
   def hasAggregateInSelect: Boolean = keepOneDocument
 
@@ -400,7 +395,7 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   private[sql] def buildPipeline(excludeUnselectedId: Boolean, maxRows: Int, rowId: Option[org.bson.BsonValue] = None): List[Document] = {
     // one row by its _id: the stages that pick rows by position (OFFSET, LIMIT) would drop it, the order does not matter
     // the WHERE is dropped as well: the row is read as stored (JDBC refreshRow: the latest value in the database), also after updateRow changed a column of the WHERE
-    val stages  = rowId.fold(aggregatePipeline.toList)(
+    val stages = rowId.fold(aggregatePipeline.toList)(
       id =>
         Document("$match" -> Document("_id" -> id)) :: aggregatePipeline.toList.filterNot(
           stage => stage.keys.exists(Set("$skip", "$limit", "$sort").contains) || whereStages.exists(_ eq stage)
@@ -425,7 +420,7 @@ object MongoSqlQueryHolder {
   // quoted text and quoted names: the definitions live in SqlNames
   private[mongodb] val QuotedTextPattern = SqlNames.QuotedTextPattern
 
-  private[mongodb] val KeywordPattern = SqlNames.KeywordPattern
+  private[mongodb] val KeywordPattern   = SqlNames.KeywordPattern
   private[mongodb] val KeywordFunctions = SqlNames.KeywordFunctions
 
   /** The maximum nesting depth of a WHERE condition (a chain of AND or OR terms is flat and counts as one level). */
@@ -454,17 +449,16 @@ object MongoSqlQueryHolder {
 
   // the definition lives in WhereConverter
   private[mongodb] def likeToRegex(
-      pattern: String,
-      escape: Option[Char] = None,
-      lenientEscape: Boolean = false,
-      maxWildcards: Option[Int] = Some(WhereConverter.MaxLikeWildcards)
+    pattern: String,
+    escape: Option[Char] = None,
+    lenientEscape: Boolean = false,
+    maxWildcards: Option[Int] = Some(WhereConverter.MaxLikeWildcards)
   ): String = WhereConverter.likeToRegex(pattern, escape, lenientEscape, maxWildcards)
 
   /** Parses a SQL text without using the parse cache (one-off texts, e.g. JDBC batch entries). */
   private[mongodb] def parseUncached(sql: String): MongoSqlQueryHolder = new MongoSqlQueryHolder(SqlParsing.parse(sql))
 
-  /**
-    * Like `apply(sql)`, the placeholders named `:name` of the SQL text are resolved with the structured values (documents and arrays of JDBC parameters), the
+  /** Like `apply(sql)`, the placeholders named `:name` of the SQL text are resolved with the structured values (documents and arrays of JDBC parameters), the
     * parsed statement is shared through the parse cache.
     */
   private[mongodb] def withParameters(sql: String, parameters: Map[String, org.bson.BsonValue]): MongoSqlQueryHolder =
@@ -489,5 +483,7 @@ object MongoSqlQueryHolder {
 
 }
 
-/** Options of the JDBC read path: remove an unselected `_id`, the batch size of the cursor and `rowId`: the query runs for the one row with this `_id` (refreshRow). */
+/** Options of the JDBC read path: remove an unselected `_id`, the batch size of the cursor and `rowId`: the query runs for the one row with this `_id`
+  * (refreshRow).
+  */
 private[mongodb] case class RunOptions(excludeUnselectedId: Boolean = false, batchSize: Option[Int] = None, rowId: Option[org.bson.BsonValue] = None)

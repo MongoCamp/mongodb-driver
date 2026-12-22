@@ -30,19 +30,21 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
   }
 
   test("download with failing OutputStream terminates with an error instead of hanging") {
-    withDownloadFile { oid =>
-      val failing = new OutputStream { def write(b: Int): Unit = throw new IOException("disk full") }
-      val error = intercept[IOException](DownloadFilesDAO.downloadStreamResult(oid, failing, 5.seconds))
-      assertEquals(error.getMessage, "disk full")
+    withDownloadFile {
+      oid =>
+        val failing = new OutputStream { def write(b: Int): Unit = throw new IOException("disk full") }
+        val error   = intercept[IOException](DownloadFilesDAO.downloadStreamResult(oid, failing, 5.seconds))
+        assertEquals(error.getMessage, "disk full")
     }
   }
 
   test("download result length equals file length") {
-    withDownloadFile { oid =>
-      val out    = new ByteArrayOutputStream()
-      val length = DownloadFilesDAO.downloadStreamResult(oid, out)
-      assertEquals(length, File(ImageDAOSourcePath + "scala-logo.png").size)
-      assertEquals(out.size().toLong, length)
+    withDownloadFile {
+      oid =>
+        val out    = new ByteArrayOutputStream()
+        val length = DownloadFilesDAO.downloadStreamResult(oid, out)
+        assertEquals(length, File(ImageDAOSourcePath + "scala-logo.png").size)
+        assertEquals(out.size().toLong, length)
     }
   }
 
@@ -69,7 +71,9 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
   test("gridfs find respects limit") {
     val file = File(ImageDAOSourcePath + "scala-logo.png")
     try {
-      (1 to 3).foreach(_ => LimitFilesDAO.insertOne(file.name, file.newInputStream).result())
+      (1 to 3).foreach(
+        _ => LimitFilesDAO.insertOne(file.name, file.newInputStream).result()
+      )
       assertEquals(LimitFilesDAO.find(Document(), Document(), 2).resultList().size, 2)
       assertEquals(LimitFilesDAO.find(Document(), Document(), 0).resultList().size, 3)
     }
@@ -79,7 +83,7 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
   test("gridfs default chunk size is 256 KiB") {
     val file = File(ImageDAOSourcePath + "scala-logo.png")
     try {
-      val oid  = LimitFilesDAO.insertOne(file.name, file.newInputStream).result()
+      val oid = LimitFilesDAO.insertOne(file.name, file.newInputStream).result()
       assertEquals(LimitFilesDAO.findById(oid).result().getChunkSize, 1024 * 256)
       val oid2 = LimitFilesDAO.uploadFile(file.name, file).result()
       assertEquals(LimitFilesDAO.findById(oid2).result().getChunkSize, 1024 * 256)
@@ -137,9 +141,9 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
   }
 
   test("deleteImage and dropIndexOnImages run their operation") {
-    val oid = insertImage(ImageDAOSourcePath + "scala-logo.png", ImageMetadata("to-delete", group = "delete-helper"))
-    val before = imagesCount
-    val indexName = createIndexOnImages("group")
+    val oid        = insertImage(ImageDAOSourcePath + "scala-logo.png", ImageMetadata("to-delete", group = "delete-helper"))
+    val before     = imagesCount
+    val indexName  = createIndexOnImages("group")
     def indexNames = ImageFilesDAO.Files.indexList().map(_.name)
     assert(indexNames.contains(indexName))
     dropIndexOnImages(indexName)

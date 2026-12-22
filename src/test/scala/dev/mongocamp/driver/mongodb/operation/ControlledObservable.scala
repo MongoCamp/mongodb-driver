@@ -1,29 +1,33 @@
 package dev.mongocamp.driver.mongodb.operation
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 
-/** Test observable with a controlled publisher: records `request` and `cancel` and emits on its own thread, one element per demanded unit after `delayMillis`. `total = None` emits forever. */
+/** Test observable with a controlled publisher: records `request` and `cancel` and emits on its own thread, one element per demanded unit after `delayMillis`.
+  * `total = None` emits forever.
+  */
 class ControlledObservable(total: Option[Int], delayMillis: Long) extends Observable[Int] {
 
-  val requested        = new AtomicLong(0)
-  val cancelled        = new AtomicBoolean(false)
-  private val completed = new AtomicBoolean(false)
-  val requestedLatch   = new CountDownLatch(1)
-  val cancelledLatch   = new CountDownLatch(1)
+  val requested              = new AtomicLong(0)
+  val cancelled              = new AtomicBoolean(false)
+  private val completed      = new AtomicBoolean(false)
+  val requestedLatch         = new CountDownLatch(1)
+  val cancelledLatch         = new CountDownLatch(1)
   @volatile private var next = 0
 
-  private val executor = Executors.newSingleThreadExecutor((r: Runnable) => {
-    val t = new Thread(r, "controlled-observable")
-    t.setDaemon(true)
-    t
-  })
+  private val executor = Executors.newSingleThreadExecutor(
+    (r: Runnable) => {
+      val t = new Thread(r, "controlled-observable")
+      t.setDaemon(true)
+      t
+    }
+  )
 
   def awaitCancelled(seconds: Long): Boolean = cancelledLatch.await(seconds, TimeUnit.SECONDS)
 
