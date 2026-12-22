@@ -6,9 +6,12 @@ import dev.mongocamp.driver.mongodb.json.model.HelloWorld3
 import dev.mongocamp.driver.mongodb.json.model.HelloWorld4
 import io.circe.Decoder
 import io.circe.DecodingFailure
+import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import io.circe.ParsingFailure
 import org.bson.types.ObjectId
 import org.typelevel.jawn.IncompleteParseException
+
+case class BinaryHolder(name: String, data: Array[Byte])
 
 class JsonConversionSuite extends munit.FunSuite {
   protected lazy val jsonConverter     = new JsonConverter()
@@ -21,6 +24,16 @@ class JsonConversionSuite extends munit.FunSuite {
     assertEquals(jsonConverter.toJson(List(1, 2)), "[1,2]")
     assertEquals(jsonConverter.toJson(Array.empty[String]), "[]")
     assertEquals(jsonConverter.toJson(Array("hallo", "Welt")), "[\"hallo\",\"Welt\"]")
+  }
+
+  test("Array[Byte] survives the BSON and JSON round trip") {
+    import dev.mongocamp.driver.mongodb._
+    import io.circe.generic.auto._
+    val doc     = Converter.toDocument(BinaryHolder("a", Array[Byte](1, 2, -3)))
+    val json    = CirceConverter.encodeAnyToJson(BsonConverter.asMap(doc))
+    val decoded = json.as[BinaryHolder].toOption.get
+    assertEquals(decoded.name, "a")
+    assertEquals(decoded.data.toList, List[Byte](1, 2, -3))
   }
 
   test("Convert Case Class with Any to Json") {

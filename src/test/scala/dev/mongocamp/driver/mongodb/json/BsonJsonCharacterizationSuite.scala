@@ -115,9 +115,9 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
     assertEquals(json.asObject.get.size, 3)
   }
 
-  test("characterization: generic binary is encoded with the toString of the byte array, uuid subtypes as uuid strings") {
+  test("characterization: generic binary is encoded as an array of numbers, uuid subtypes as uuid strings") {
     val binary = oldDocumentToJson(corpus(14)._2)
-    assert(field(binary, "b").asString.exists(_.startsWith("[B@")), binary.noSpaces)
+    assertEquals(field(binary, "b"), Json.arr(Json.fromInt(1), Json.fromInt(2), Json.fromInt(3)))
     assertEquals(field(oldDocumentToJson(corpus(15)._2), "u"), Json.fromString(fixedUuid.toString))
     val legacy = oldDocumentToJson(corpus(16)._2)
     assertEquals(field(legacy, "u"), Json.fromString(fixedUuid.toString))
@@ -126,7 +126,7 @@ class BsonJsonCharacterizationSuite extends munit.FunSuite {
     assertEquals(field(legacy, "c"), Json.fromString(csharpAsJava.toString))
     assertEquals(csharpAsJava.toString, "12d3e89b-123e-4567-0040-1714664256a4")
     val other = oldDocumentToJson(corpus(17)._2)
-    assert(field(other, "md5").asString.exists(_.startsWith("[B@")), other.noSpaces)
+    assertEquals(field(other, "md5").asArray.map(_.size), Some(16))
   }
 
   test("characterization: regular expressions keep only the pattern") {

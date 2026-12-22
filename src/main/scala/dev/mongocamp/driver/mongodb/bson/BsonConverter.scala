@@ -214,6 +214,13 @@ object BsonConverter {
             v => toBson(v)
           )
         )
+      // Array[Byte] is handled above as binary, all other arrays are stored like a Seq
+      case array: Array[_] =>
+        fromIterable(
+          array.toSeq.map(
+            v => toBson(v)
+          )
+        )
       case v: AnyRef => converterPlugin.objectToBson(v)
       case _ =>
         BsonNull()

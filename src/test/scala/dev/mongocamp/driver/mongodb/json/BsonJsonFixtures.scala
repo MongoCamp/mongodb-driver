@@ -111,6 +111,8 @@ private[mongodb] object BsonJsonFixtures {
           .toMap
         refEncodeAnyToJson(fieldMap)
       case r: Document => refEncodeAnyToJson(r.toMap)
+      // binary is a JSON array of numbers since 4.0.0 (the old code wrote the toString of the byte array)
+      case b: Array[Byte] => Json.fromValues(b.iterator.map(x => Json.fromInt(x.toInt)).toVector)
       // the old code had no case for raw BSON values, java collections, arrays and Decimal128: they fell back to toString (the production code converts them since 4.0.0)
       case old @ (_: org.bson.BsonValue | _: java.util.Map[?, ?] | _: java.util.Collection[?] | _: Array[?] | _: Decimal128) =>
         Json.fromString(old.toString)
