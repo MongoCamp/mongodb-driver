@@ -20,14 +20,12 @@ class JdbcPropertiesSuite extends BasePersonSuite {
   }
 
   test("getURL returns the connection URL without credentials") {
-    val props = new Properties()
+    val props      = new Properties()
     val connection = new MongoJdbcDriver().connect("jdbc:mongodb://someuser:secret@localhost:27017/mongocamp-unit-test?appName=url-test", props)
-    try {
+    try
       assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test?appName=url-test")
-    }
-    finally {
+    finally
       connection.close()
-    }
   }
 
   test("getURL removes credential bearing options") {
@@ -35,18 +33,16 @@ class JdbcPropertiesSuite extends BasePersonSuite {
       "jdbc:mongodb://localhost:27017/mongocamp-unit-test?appName=url-test&authMechanismProperties=AWS_SESSION_TOKEN:secret&sslPassword=pw&tlsCertificateKeyFilePassword=pw2",
       new Properties()
     )
-    try {
+    try
       assertEquals(connection.getMetaData.getURL, "mongodb://localhost:27017/mongocamp-unit-test?appName=url-test")
-    }
-    finally {
+    finally
       connection.close()
-    }
     val srvUrl = MongoDatabaseMetaData.withoutCredentials("mongodb+srv://u:p@h/db?authMechanismProperties=A:b")
     assertEquals(srvUrl, "mongodb+srv://h/db")
     // characterization: the returned single-label SRV url is stable and parses again, without a DNS lookup
     assertEquals(MongoDatabaseMetaData.withoutCredentials(srvUrl), srvUrl)
     val noDns: com.mongodb.spi.dns.DnsClient = (_, _) => java.util.Collections.emptyList[String]()
-    val reparsed = new com.mongodb.ConnectionString(srvUrl, noDns)
+    val reparsed                             = new com.mongodb.ConnectionString(srvUrl, noDns)
     assertEquals(reparsed.getDatabase, "db")
     assert(reparsed.isSrvProtocol)
   }

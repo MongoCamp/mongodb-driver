@@ -1,8 +1,8 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
 import dev.mongocamp.driver.mongodb._
-import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
+import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.sql.BatchUpdateException
 import java.sql.SQLException
@@ -10,8 +10,8 @@ import java.sql.Statement
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.documentToUntypedDocument
 
-/** addBatch / executeBatch. Every test cleans the collections it uses. Tests labelled "RED" fail until the review findings are fixed, "characterization"
-  * tests pass already and must stay green.
+/** addBatch / executeBatch. Every test cleans the collections it uses. Tests labelled "RED" fail until the review findings are fixed, "characterization" tests
+  * pass already and must stay green.
   */
 class JdbcBatchSuite extends BaseJdbcSuite {
 
@@ -21,7 +21,9 @@ class JdbcBatchSuite extends BaseJdbcSuite {
 
   private def dao(name: String) = TestDatabase.provider.dao(name)
 
-  private def clean(): Unit = List(coll, ref, dupColl).foreach(n => dao(n).drop().result())
+  private def clean(): Unit = List(coll, ref, dupColl).foreach(
+    n => dao(n).drop().result()
+  )
 
   override def beforeAll(): Unit = {
     super.beforeAll()
@@ -46,7 +48,14 @@ class JdbcBatchSuite extends BaseJdbcSuite {
 
   // the documents of a collection without _id, as comparable text sorted by n
   private def contents(name: String): List[String] =
-    dao(name).find().resultList().map(d => (d - "_id").toJson()).sorted.toList
+    dao(name)
+      .find()
+      .resultList()
+      .map(
+        d => (d - "_id").toJson()
+      )
+      .sorted
+      .toList
 
   test("1000 x (setString, setInt, addBatch) on a parameterized INSERT give 1000 counts of 1, 1000 documents and one round trip") {
     val ps = newStatement(s"INSERT INTO $coll (name, n) VALUES (?, ?)")
@@ -142,7 +151,15 @@ class JdbcBatchSuite extends BaseJdbcSuite {
     assertEquals(ps.executeBatch().toList, List(1, 1, 1))
     val docs = dao(coll).find().resultList()
     assertEquals(docs.map(_.getString("name")).distinct.toList, List("same"))
-    assertEquals(docs.map(d => d.get("n").map(_.asNumber().intValue()).get).sorted.toList, List(1, 2, 3))
+    assertEquals(
+      docs
+        .map(
+          d => d.get("n").map(_.asNumber().intValue()).get
+        )
+        .sorted
+        .toList,
+      List(1, 2, 3)
+    )
   }
 
   test("characterization: a closed statement throws SQLException on addBatch and executeBatch") {
@@ -190,7 +207,13 @@ class JdbcBatchSuite extends BaseJdbcSuite {
   }
 
   test("RED: executeBatch closes an open streaming result set of the statement also for an insert-only batch") {
-    dao(ref).insertMany((1 to 5).map(i => Document("i" -> i))).result()
+    dao(ref)
+      .insertMany(
+        (1 to 5).map(
+          i => Document("i" -> i)
+        )
+      )
+      .result()
     val ps = newStatement()
     ps.setFetchSize(1)
     val rs = ps.executeQuery(s"SELECT * FROM $ref").asInstanceOf[MongoDbResultSet]

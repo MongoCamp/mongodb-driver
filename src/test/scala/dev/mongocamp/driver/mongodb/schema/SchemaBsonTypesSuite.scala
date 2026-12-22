@@ -1,36 +1,36 @@
 package dev.mongocamp.driver.mongodb.schema
 
+import com.mongodb.MongoException
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.util.Date
+import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.bson.BsonArray
 import org.bson.BsonBinary
 import org.bson.BsonBoolean
 import org.bson.BsonDateTime
 import org.bson.BsonDbPointer
 import org.bson.BsonDecimal128
-import org.bson.BsonJavaScriptWithScope
-import org.bson.BsonSymbol
 import org.bson.BsonDocument
 import org.bson.BsonDouble
 import org.bson.BsonInt32
 import org.bson.BsonInt64
 import org.bson.BsonJavaScript
+import org.bson.BsonJavaScriptWithScope
 import org.bson.BsonMaxKey
 import org.bson.BsonMinKey
 import org.bson.BsonNull
 import org.bson.BsonObjectId
 import org.bson.BsonRegularExpression
 import org.bson.BsonString
+import org.bson.BsonSymbol
 import org.bson.BsonTimestamp
-import org.bson.types.Decimal128
-import org.bson.types.ObjectId
-import org.mongodb.scala.Document
 import org.mongodb.scala.model.CreateCollectionOptions
 import org.mongodb.scala.model.ValidationAction
 import org.mongodb.scala.model.ValidationLevel
 import org.mongodb.scala.model.ValidationOptions
-import com.mongodb.MongoException
+import org.mongodb.scala.Document
 
 class SchemaBsonTypesSuite extends munit.FunSuite {
 
@@ -43,7 +43,13 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
     val dao = newDao(name)
     try {
       dao.drop().result()
-      dao.insertMany(documents.map(d => Document(d))).result()
+      dao
+        .insertMany(
+          documents.map(
+            d => Document(d)
+          )
+        )
+        .result()
       check(new SchemaExplorer().detectSchema(dao))
     }
     finally dao.drop().result()
@@ -54,16 +60,22 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
 
   private def allTypeValues(value: Any): List[String] = value match {
     case d: JsonSchemaDefinition => allTypeValues(d.`type`) ++ d.properties.values.flatMap(allTypeValues)
-    case m: Map[_, _]            => m.toList.flatMap { case (k, v) => if (k == "type" && v.isInstanceOf[String]) List(v.asInstanceOf[String]) else allTypeValues(v) }
-    case l: Iterable[_]          => l.toList.flatMap(allTypeValues)
-    case _                       => Nil
+    case m: Map[_, _]            =>
+      m.toList.flatMap {
+        case (k, v) => if (k == "type" && v.isInstanceOf[String]) List(v.asInstanceOf[String]) else allTypeValues(v)
+      }
+    case l: Iterable[_] => l.toList.flatMap(allTypeValues)
+    case _              => Nil
   }
 
   private def allEmptyAnyOf(value: Any): Boolean = value match {
     case d: JsonSchemaDefinition => d.properties.values.exists(allEmptyAnyOf)
-    case m: Map[_, _]            => m.exists { case (k, v) => (k == "anyOf" && v == Nil) || allEmptyAnyOf(v) }
-    case l: Iterable[_]          => l.exists(allEmptyAnyOf)
-    case _                       => false
+    case m: Map[_, _]            =>
+      m.exists {
+        case (k, v) => (k == "anyOf" && v == Nil) || allEmptyAnyOf(v)
+      }
+    case l: Iterable[_] => l.exists(allEmptyAnyOf)
+    case _              => false
   }
 
   private def manyTypes: BsonDocument =
@@ -177,14 +189,20 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
     )
     // every BSON alias is checked, a new alias cannot slip through
     assertEquals(expected.keySet, JsonSchema.BsonTypeAliases)
-    expected.filterNot(e => Set("object", "array").contains(e._1)).foreach {
-      case (bson, (json, annotation)) =>
-        val schema = explorer.scalarSchema(bson)
-        assertEquals(schema("type"), json, bson)
-        assertEquals(schema.get("x-bsonType"), annotation, bson)
-        assert(jsonSchemaTypes.contains(json))
-        annotation.foreach(a => assert(JsonSchema.BsonTypeAliases.contains(a), s"$a is not a bsonType alias"))
-    }
+    expected
+      .filterNot(
+        e => Set("object", "array").contains(e._1)
+      )
+      .foreach {
+        case (bson, (json, annotation)) =>
+          val schema = explorer.scalarSchema(bson)
+          assertEquals(schema("type"), json, bson)
+          assertEquals(schema.get("x-bsonType"), annotation, bson)
+          assert(jsonSchemaTypes.contains(json))
+          annotation.foreach(
+            a => assert(JsonSchema.BsonTypeAliases.contains(a), s"$a is not a bsonType alias")
+          )
+      }
     // an unknown type accepts any value and never uses its name as type
     val unknown = explorer.scalarSchema("somethingNew")
     assertEquals(unknown, Map[String, Any]("x-bsonType" -> "somethingNew"))
@@ -200,7 +218,9 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
       schema =>
         val validator = schema.toValidatorSchema
         val json      = validator.toString
-        List("$ref", "$defs", "$schema", "x-bsonType", "contentEncoding", "format", "integer").foreach(k => assert(!json.contains(k), s"$k in $json"))
+        List("$ref", "$defs", "$schema", "x-bsonType", "contentEncoding", "format", "integer").foreach(
+          k => assert(!json.contains(k), s"$k in $json")
+        )
         val props = validator("properties").asInstanceOf[Map[String, Map[String, Any]]]
         assertEquals(props("dec")("bsonType"), "decimal")
         assertEquals(props("bin")("bsonType"), "binData")
@@ -218,10 +238,10 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
   }
 
   test("a validator built from toValidatorSchema accepts the sampled documents and rejects an invalid one (code 121)") {
-    val source = newDao("live_source")
-    val target = newDao("live_target")
+    val source      = newDao("live_source")
+    val target      = newDao("live_target")
     def bin(b: Int) = new BsonBinary(Array[Byte](b.toByte))
-    val first = new BsonDocument()
+    val first       = new BsonDocument()
       .append("name", new BsonString("a"))
       .append("oid", new BsonObjectId(new ObjectId()))
       .append("created", new BsonDateTime(new Date().getTime))
@@ -234,7 +254,12 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
       .append("nothing", new BsonNull())
       .append("empty", new BsonDocument())
       .append("nested", new BsonDocument("a", new BsonInt32(1)).append("b", new BsonDocument("c", new BsonString("x"))))
-      .append("items", new BsonArray(java.util.Arrays.asList(new BsonDocument("k", new BsonInt32(1)), new BsonDocument("k", new BsonInt32(2)).append("extra", new BsonString("y")))))
+      .append(
+        "items",
+        new BsonArray(
+          java.util.Arrays.asList(new BsonDocument("k", new BsonInt32(1)), new BsonDocument("k", new BsonInt32(2)).append("extra", new BsonString("y")))
+        )
+      )
       .append("sb", bin(2))
       .append("ns", new BsonNull())
       .append("mixed", new BsonArray(java.util.Arrays.asList(new BsonString("s"), new BsonDocument("k", new BsonInt32(1)))))
@@ -263,23 +288,58 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
       // #region schema-validator
       val schema    = new SchemaExplorer().detectSchema(source)
       val validator = documentFromScalaMap(Map[String, Any]("$jsonSchema" -> schema.toValidatorSchema))
-      val options   = CreateCollectionOptions().validationOptions(ValidationOptions().validator(validator).validationLevel(ValidationLevel.STRICT).validationAction(ValidationAction.ERROR))
+      val options   = CreateCollectionOptions().validationOptions(
+        ValidationOptions().validator(validator).validationLevel(ValidationLevel.STRICT).validationAction(ValidationAction.ERROR)
+      )
       TestDatabase.provider.database().createCollection(target.name, options).result()
       // #endregion schema-validator
-      source.find().resultList().foreach(d => target.insertOne(d).result())
+      source
+        .find()
+        .resultList()
+        .foreach(
+          d => target.insertOne(d).result()
+        )
       assertEquals(target.count().result(), 2L)
       // every field keeps its type in the validator, a field degraded to {} would accept any value
-      val validatorProps = schema.toValidatorSchema("properties").asInstanceOf[Map[String, Map[String, Any]]]
+      val validatorProps                     = schema.toValidatorSchema("properties").asInstanceOf[Map[String, Map[String, Any]]]
       def typeOf(field: String): Option[Any] = validatorProps(field).get("bsonType").orElse(validatorProps(field).get("type"))
-      val expectedTypes = Map[String, Any](
-        "name" -> "string", "oid" -> "objectId", "created" -> "date", "dec" -> "decimal", "bin" -> "binData", "small" -> List("int", "long"), "flag" -> "boolean",
-        "nothing" -> "null", "empty" -> "object", "nested" -> "object", "items" -> "array", "mixed" -> "array", "ts" -> "timestamp", "rx" -> "regex", "js" -> "javascript",
-        "jsws" -> "javascriptWithScope", "minK" -> "minKey", "maxK" -> "maxKey", "sym" -> "symbol", "dbp" -> "dbPointer"
+      val expectedTypes                      = Map[String, Any](
+        "name"    -> "string",
+        "oid"     -> "objectId",
+        "created" -> "date",
+        "dec"     -> "decimal",
+        "bin"     -> "binData",
+        "small"   -> List("int", "long"),
+        "flag"    -> "boolean",
+        "nothing" -> "null",
+        "empty"   -> "object",
+        "nested"  -> "object",
+        "items"   -> "array",
+        "mixed"   -> "array",
+        "ts"      -> "timestamp",
+        "rx"      -> "regex",
+        "js"      -> "javascript",
+        "jsws"    -> "javascriptWithScope",
+        "minK"    -> "minKey",
+        "maxK"    -> "maxKey",
+        "sym"     -> "symbol",
+        "dbp"     -> "dbPointer"
       )
-      expectedTypes.foreach { case (field, expectedType) => assertEquals(typeOf(field), Some(expectedType), field) }
+      expectedTypes.foreach {
+        case (field, expectedType) => assertEquals(typeOf(field), Some(expectedType), field)
+      }
       // fields of several types: an anyOf over the branches (or a merged type), never the empty schema
       def branchTypes(field: String): Set[Any] =
-        validatorProps(field).get("anyOf").map(_.asInstanceOf[List[Map[String, Any]]].flatMap(b => b.get("bsonType").orElse(b.get("type"))).toSet).getOrElse(typeOf(field).toSet)
+        validatorProps(field)
+          .get("anyOf")
+          .map(
+            _.asInstanceOf[List[Map[String, Any]]]
+              .flatMap(
+                b => b.get("bsonType").orElse(b.get("type"))
+              )
+              .toSet
+          )
+          .getOrElse(typeOf(field).toSet)
       assertEquals(branchTypes("big"), Set[Any](List("int", "long")), validatorProps("big").toString)
       assertEquals(branchTypes("ratio"), Set[Any]("number"), validatorProps("ratio").toString)
       assertEquals(branchTypes("sb"), Set[Any]("binData", "string"), validatorProps("sb").toString)
@@ -322,14 +382,20 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
         val branches = items("anyOf").asInstanceOf[List[Map[String, Any]]]
         assertEquals(branches.size, 2, branches.toString)
         assert(branches.exists(_.get("type").contains("string")), branches.toString)
-        assert(branches.exists(b => b.get("type").contains("object") && b("properties").asInstanceOf[Map[String, Any]].contains("k")), branches.toString)
+        assert(
+          branches.exists(
+            b => b.get("type").contains("object") && b("properties").asInstanceOf[Map[String, Any]].contains("k")
+          ),
+          branches.toString
+        )
     }
   }
 
   test("toValidatorSchema emits no bsonType for an unknown x-bsonType") {
-    val definition = JsonSchemaDefinition("object", "Root", additionalProperties = false, Nil, Map("f" -> Map[String, Any]("type" -> "string", "x-bsonType" -> "missing")))
-    val validator  = JsonSchema("Root", Map("Root" -> definition)).toValidatorSchema
-    val f          = validator("properties").asInstanceOf[Map[String, Map[String, Any]]]("f")
+    val definition =
+      JsonSchemaDefinition("object", "Root", additionalProperties = false, Nil, Map("f" -> Map[String, Any]("type" -> "string", "x-bsonType" -> "missing")))
+    val validator = JsonSchema("Root", Map("Root" -> definition)).toValidatorSchema
+    val f         = validator("properties").asInstanceOf[Map[String, Map[String, Any]]]("f")
     assertEquals(f, Map[String, Any]())
     assert(!validator.contains("required"))
   }

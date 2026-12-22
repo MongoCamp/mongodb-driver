@@ -2,9 +2,8 @@ package dev.mongocamp.driver.mongodb.jdbc
 
 import java.sql.SQLException
 
-/**
-  * Characterization tests: a backslash in a bound string parameter is a normal character (JSqlParser has no backslash escape), so the renderer must not double it. The parser
-  * cannot lex a backslash directly in front of a quote; such a value is rejected with a SQLException and never changes the statement.
+/** Characterization tests: a backslash in a bound string parameter is a normal character (JSqlParser has no backslash escape), so the renderer must not double
+  * it. The parser cannot lex a backslash directly in front of a quote; such a value is rejected with a SQLException and never changes the statement.
   */
 class JdbcBackslashParameterSuite extends BaseJdbcSuite {
   private val collection = "jdbc_backslash_param"
@@ -53,11 +52,13 @@ class JdbcBackslashParameterSuite extends BaseJdbcSuite {
   }
 
   test("characterization: injection attempt with backslash and quote does not match other rows") {
-    values.foreach(v => assertEquals(count(_.setString(1, v + " ' OR 1=1 --")), 0))
+    values.foreach(
+      v => assertEquals(count(_.setString(1, v + " ' OR 1=1 --")), 0)
+    )
   }
 
   test("characterization: stored values keep the backslashes exactly") {
-    val rs = connection.createStatement().executeQuery(s"select name from $collection")
+    val rs    = connection.createStatement().executeQuery(s"select name from $collection")
     var found = List.empty[String]
     while (rs.next()) found = rs.getString(1) :: found
     assertEquals(found.toSet, values.toSet)

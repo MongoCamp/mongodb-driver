@@ -6,16 +6,32 @@ import net.sf.jsqlparser.statement.select.Limit
 import net.sf.jsqlparser.statement.select.PlainSelect
 
 /** Parse cache of `MongoSqlQueryHolder`. `parseCount` and the cache are global, so every test uses SQL texts of its own and asserts deltas. The cache seams
-  * (`withParseCache`, `parseCacheEstimatedSize`) keep the tests independent of the configured size. "RED" tests fail until the cache exists,
-  * "characterization" tests pass already and must stay green.
+  * (`withParseCache`, `parseCacheEstimatedSize`) keep the tests independent of the configured size. "RED" tests fail until the cache exists, "characterization"
+  * tests pass already and must stay green.
   */
 class MongoSqlParseCacheSuite extends munit.FunSuite {
 
   // the string values of a BSON tree (toJson escapes characters outside the BMP, so compare values, not JSON text)
   private def stringValues(value: org.bson.BsonValue): List[String] = {
     if (value.isString) List(value.asString().getValue)
-    else if (value.isDocument) value.asDocument().values().toArray.toList.flatMap(v => stringValues(v.asInstanceOf[org.bson.BsonValue]))
-    else if (value.isArray) value.asArray().getValues.toArray.toList.flatMap(v => stringValues(v.asInstanceOf[org.bson.BsonValue]))
+    else if (value.isDocument)
+      value
+        .asDocument()
+        .values()
+        .toArray
+        .toList
+        .flatMap(
+          v => stringValues(v.asInstanceOf[org.bson.BsonValue])
+        )
+    else if (value.isArray)
+      value
+        .asArray()
+        .getValues
+        .toArray
+        .toList
+        .flatMap(
+          v => stringValues(v.asInstanceOf[org.bson.BsonValue])
+        )
     else Nil
   }
 
@@ -25,14 +41,18 @@ class MongoSqlParseCacheSuite extends munit.FunSuite {
     val sql    = "SELECT name, age FROM parse_cache_same WHERE age > 4711"
     val before = MongoSqlQueryHolder.parseCount.get()
     MongoSqlQueryHolder.withParseCache(256) {
-      (1 to 100).foreach(_ => MongoSqlQueryHolder(sql))
+      (1 to 100).foreach(
+        _ => MongoSqlQueryHolder(sql)
+      )
     }
     assertEquals(MongoSqlQueryHolder.parseCount.get() - before, 1L)
   }
 
   test("RED: 300 distinct statements keep the estimated cache size at 256 or below (and the cache is used)") {
     MongoSqlQueryHolder.withParseCache(256) {
-      (1 to 300).foreach(i => MongoSqlQueryHolder(s"SELECT a FROM parse_cache_size WHERE b = $i"))
+      (1 to 300).foreach(
+        i => MongoSqlQueryHolder(s"SELECT a FROM parse_cache_size WHERE b = $i")
+      )
       val size = MongoSqlQueryHolder.parseCacheEstimatedSize
       assert(size > 0L, s"the cache holds nothing, size $size")
       assert(size <= 256L, s"the cache holds $size entries")
@@ -43,7 +63,9 @@ class MongoSqlParseCacheSuite extends munit.FunSuite {
     val sql    = "SELECT a FROM parse_cache_zero WHERE b = 1"
     val before = MongoSqlQueryHolder.parseCount.get()
     MongoSqlQueryHolder.withParseCache(0) {
-      (1 to 5).foreach(_ => MongoSqlQueryHolder(sql))
+      (1 to 5).foreach(
+        _ => MongoSqlQueryHolder(sql)
+      )
     }
     assertEquals(MongoSqlQueryHolder.parseCount.get() - before, 5L)
   }
@@ -52,7 +74,9 @@ class MongoSqlParseCacheSuite extends munit.FunSuite {
     val sql    = "SELEC a FRM parse_cache_error"
     val before = MongoSqlQueryHolder.parseCount.get()
     MongoSqlQueryHolder.withParseCache(256) {
-      (1 to 3).foreach(_ => intercept[SQLException](MongoSqlQueryHolder(sql)))
+      (1 to 3).foreach(
+        _ => intercept[SQLException](MongoSqlQueryHolder(sql))
+      )
     }
     assertEquals(MongoSqlQueryHolder.parseCount.get() - before, 3L)
   }
@@ -83,11 +107,19 @@ class MongoSqlParseCacheSuite extends munit.FunSuite {
           case _ => s"SELECT DISTINCT name FROM parse_cache_corpus$i WHERE age BETWEEN $i AND ${i + 10} LIMIT 3 OFFSET 1"
         }
     }
-    val fresh  = MongoSqlQueryHolder.withParseCache(0)(corpus.map(sql => pipelineText(MongoSqlQueryHolder(sql))))
+    val fresh = MongoSqlQueryHolder.withParseCache(0)(
+      corpus.map(
+        sql => pipelineText(MongoSqlQueryHolder(sql))
+      )
+    )
     val cached = MongoSqlQueryHolder.withParseCache(256) {
       // twice: the second round is served from the cache
-      corpus.foreach(sql => MongoSqlQueryHolder(sql))
-      corpus.map(sql => pipelineText(MongoSqlQueryHolder(sql)))
+      corpus.foreach(
+        sql => MongoSqlQueryHolder(sql)
+      )
+      corpus.map(
+        sql => pipelineText(MongoSqlQueryHolder(sql))
+      )
     }
     assertEquals(cached, fresh)
   }
@@ -97,7 +129,12 @@ class MongoSqlParseCacheSuite extends munit.FunSuite {
     List(0L, 256L).foreach {
       size =>
         val stages = MongoSqlQueryHolder.withParseCache(size)(MongoSqlQueryHolder(sql).getAggregatePipeline.map(_.toBsonDocument))
-        assert(stages.exists(stage => stringValues(stage).contains("Zürich 😀")), s"cache size $size: $stages")
+        assert(
+          stages.exists(
+            stage => stringValues(stage).contains("Zürich 😀")
+          ),
+          s"cache size $size: $stages"
+        )
     }
   }
 

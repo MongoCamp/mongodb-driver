@@ -1,9 +1,9 @@
 package dev.mongocamp.driver.mongodb.operation
 
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicReference
 import munit.FunSuite
 import scala.concurrent.duration._
 
@@ -19,11 +19,13 @@ class CancellableAwaitSuite extends FunSuite {
     val slow   = new ControlledObservable(None, 50)
     val thrown = new AtomicReference[Throwable](null)
     val done   = new CountDownLatch(1)
-    val worker = new Thread(new Runnable { override def run(): Unit = {
-      try { CancellableAwait.all(slow, 10.seconds); () }
-      catch { case e: Throwable => thrown.set(e) }
-      finally done.countDown()
-    }})
+    val worker = new Thread(new Runnable {
+      override def run(): Unit = {
+        try { CancellableAwait.all(slow, 10.seconds); () }
+        catch { case e: Throwable => thrown.set(e) }
+        finally done.countDown()
+      }
+    })
     worker.setDaemon(true)
     worker.start()
     assert(slow.requestedLatch.await(5, TimeUnit.SECONDS), "no demand was requested")

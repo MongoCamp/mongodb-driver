@@ -26,11 +26,11 @@ abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends
 
   /** The bucket on the current database of the provider, so it stays valid after `provider.closeClient()`. */
   protected def bucket: GridFSBucket = {
-    val base         = provider.bucket(bucketName)
-    val withRead     = readConcernSetting.fold(base)(base.withReadConcern)
-    val withWrite    = writeConcernSetting.fold(withRead)(withRead.withWriteConcern)
+    val base      = provider.bucket(bucketName)
+    val withRead  = readConcernSetting.fold(base)(base.withReadConcern)
+    val withWrite = writeConcernSetting.fold(withRead)(withRead.withWriteConcern)
     // the library default is 256 KiB, not the 255 KiB of the MongoDB driver
-    val withChunk    = withWrite.withChunkSizeBytes(chunkSizeBytesSetting.getOrElse(gridfs.Base.DefaultChunkSize))
+    val withChunk = withWrite.withChunkSizeBytes(chunkSizeBytesSetting.getOrElse(gridfs.Base.DefaultChunkSize))
     readPreferenceSetting.fold(withChunk)(withChunk.withReadPreference)
   }
 

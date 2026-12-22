@@ -2,12 +2,12 @@ package dev.mongocamp.driver.mongodb.json
 
 import io.circe.jawn.parse
 import io.circe.Json
+import org.bson.types.Decimal128
 import org.bson.BsonArray
 import org.bson.BsonDocument
 import org.bson.BsonInt32
 import org.bson.BsonString
 import org.bson.BsonValue
-import org.bson.types.Decimal128
 import org.mongodb.scala.Document
 
 /** A `Document` value always becomes a JSON object, never `{"underlying": "<BsonDocument.toString>"}`, also inside a nested array. */
@@ -71,16 +71,13 @@ class DocumentToJsonSuite extends munit.FunSuite {
 
   test("org.bson.Document codec writes null and Decimal128 values") {
     val d = new org.bson.Document("n", null).append("dec", Decimal128.parse("-2.5")).append("nan", Decimal128.parse("NaN"))
-    assertEquals(
-      DocumentTowCodec.apply(d),
-      Json.obj("n" -> Json.Null, "dec" -> Json.fromBigDecimal(BigDecimal("-2.5")), "nan" -> Json.fromString("NaN"))
-    )
+    assertEquals(DocumentTowCodec.apply(d), Json.obj("n" -> Json.Null, "dec" -> Json.fromBigDecimal(BigDecimal("-2.5")), "nan" -> Json.fromString("NaN")))
   }
 
   test("DocumentTowFormat of CirceSchema writes like the codec") {
     @annotation.nowarn("cat=deprecation")
     val schema = new CirceSchema {}
-    val d = new org.bson.Document()
+    val d      = new org.bson.Document()
     List("k6", "k5", "k4", "k3", "k2", "k1").foreach(
       k => d.put(k, 1)
     )
@@ -107,7 +104,7 @@ class DocumentToJsonSuite extends munit.FunSuite {
       test(s"org.bson.Document codec and DocumentTowFormat write the Decimal128 negative zero $name as a JSON zero of scale $scale") {
         @annotation.nowarn("cat=deprecation")
         val schema = new CirceSchema {}
-        val d = new org.bson.Document("v", value).append("l", java.util.Arrays.asList[Any](1, value)).append("sub", new org.bson.Document("v", value))
+        val d      = new org.bson.Document("v", value).append("l", java.util.Arrays.asList[Any](1, value)).append("sub", new org.bson.Document("v", value))
         List(DocumentTowCodec.apply(d), schema.DocumentTowFormat.apply(d)).foreach {
           json =>
             assertZero(json.hcursor.downField("v").focus, scale)

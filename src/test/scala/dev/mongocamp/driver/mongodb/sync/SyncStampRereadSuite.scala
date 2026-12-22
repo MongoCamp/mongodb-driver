@@ -195,7 +195,7 @@ class SyncStampRereadSuite extends FunSuite {
   test("TwoWay with _id writes a source-only document that was deleted after the load, counts it and the next run copies it back") {
     reset(syncer, IdCollection)
     try {
-      val docs    = numbered(1, 3)
+      val docs = numbered(1, 3)
       insert(syncer.source, IdCollection, docs)
       val operation = id(SyncDirection.TwoWay, batchSize = 10)
       var deleted   = false
@@ -250,7 +250,11 @@ class SyncStampRereadSuite extends FunSuite {
       val onlySource = numbered(1, 1, "source")
       val id2        = new ObjectId()
       val id3        = new ObjectId()
-      insert(syncer.source, IdCollection, onlySource ++ Seq(Document("_id" -> id2, "n" -> 2, "tag" -> "source"), Document("_id" -> id3, "n" -> 3, "tag" -> "source")))
+      insert(
+        syncer.source,
+        IdCollection,
+        onlySource ++ Seq(Document("_id" -> id2, "n" -> 2, "tag" -> "source"), Document("_id" -> id3, "n" -> 3, "tag" -> "source"))
+      )
       insert(syncer.target, IdCollection, Seq(Document("_id" -> id2, "n" -> 2, "tag" -> "target"), Document("_id" -> id3, "n" -> 3, "tag" -> "target")))
       val operation = id(SyncDirection.TwoWay, batchSize = 10)
       val recorded  = new Recorded(operation)
@@ -326,7 +330,7 @@ class SyncStampRereadSuite extends FunSuite {
   test("a source document deleted after the load is written as loaded and a second run converges") {
     reset(syncer, IdCollection)
     try {
-      val docs    = numbered(1, 3)
+      val docs = numbered(1, 3)
       insert(syncer.source, IdCollection, docs)
       val operation = id(SyncDirection.SourceToTarget, batchSize = 10)
       var deleted   = false

@@ -24,9 +24,9 @@ private[mongodb] object CancellableAwait {
 
   /** `onElement` returns true when no further element is needed; the subscription is cancelled then and the wait completes. */
   private def await[C, R](observable: Observable[C], maxWait: Duration, demand: Long, onElement: C => Boolean, result: () => R): R = {
-    val promise                                   = Promise[Unit]()
-    @volatile var subscription: Subscription      = null
-    @volatile var cancelled                       = false
+    val promise                              = Promise[Unit]()
+    @volatile var subscription: Subscription = null
+    @volatile var cancelled                  = false
 
     def cancel(): Unit = {
       cancelled = true

@@ -9,7 +9,8 @@ class GridFSSearchValueSuite extends munit.FunSuite {
 
   test("find and findByMetadataValue convert date values like the DAO search") {
     val created = new DateTime(2024, 5, 17, 10, 30, 0)
-    val oid     = ImageFilesDAO.insertOne("search-value-date.txt", new ByteArrayInputStream("x".getBytes), Map("created" -> created, "tag" -> "search-value")).result()
+    val oid     =
+      ImageFilesDAO.insertOne("search-value-date.txt", new ByteArrayInputStream("x".getBytes), Map("created" -> created, "tag" -> "search-value")).result()
     try {
       assertEquals(ImageFilesDAO.findByMetadataValue("created", created).resultList().map(_.getObjectId), List(oid))
       assertEquals(ImageFilesDAO.find("metadata.created", created.toDate).resultList().map(_.getObjectId), List(oid))

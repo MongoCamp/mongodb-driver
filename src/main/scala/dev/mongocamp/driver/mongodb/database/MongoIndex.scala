@@ -5,12 +5,12 @@ import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.operation.ObservableIncludes
 import java.util.concurrent.TimeUnit
 import java.util.Date
+import org.bson.codecs.configuration.CodecRegistries
+import org.bson.codecs.configuration.CodecRegistry
 import org.bson.codecs.BsonDocumentCodec
 import org.bson.codecs.Codec
 import org.bson.codecs.DecoderContext
 import org.bson.codecs.EncoderContext
-import org.bson.codecs.configuration.CodecRegistries
-import org.bson.codecs.configuration.CodecRegistry
 import org.bson.BsonArray
 import org.bson.BsonDocument
 import org.bson.BsonReader
@@ -65,9 +65,8 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
     convertIndexDocumentsToMongoIndexList(listIndexesObservable, Duration(maxWait, TimeUnit.SECONDS))
   }
 
-  /** Converts the index documents of `listIndexes`. `dao.listIndexes` decodes them keeping the order of `key` and `weights`; a `Map` that already lost
-    * its order (a plain Scala `Map` above four entries, for example from a collection with another codec registry) cannot be restored, use
-    * `indexList()` then.
+  /** Converts the index documents of `listIndexes`. `dao.listIndexes` decodes them keeping the order of `key` and `weights`; a `Map` that already lost its
+    * order (a plain Scala `Map` above four entries, for example from a collection with another codec registry) cannot be restored, use `indexList()` then.
     */
   def convertIndexDocumentsToMongoIndexList(
     listIndexesObservable: ListIndexesObservable[Map[String, Any]],
@@ -84,12 +83,24 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
     maxWait: Duration = DefaultMaxWaitDuration
   ): List[(MongoIndex, Document)] = {
     val documents = listIndexesObservable.resultList(maxWait)
-    convertIndexDocuments(documents.map(d => orderedMap(d.toBsonDocument))).zip(documents)
+    convertIndexDocuments(
+      documents.map(
+        d => orderedMap(d.toBsonDocument)
+      )
+    ).zip(documents)
   }
 
   // documents become ListMaps (recursively), so every document of the index keeps its order
   private[database] def orderedMap(document: BsonDocument): Map[String, Any] =
-    ListMap.from(document.entrySet().asScala.toList.map(e => e.getKey -> orderedValue(e.getValue)))
+    ListMap.from(
+      document
+        .entrySet()
+        .asScala
+        .toList
+        .map(
+          e => e.getKey -> orderedValue(e.getValue)
+        )
+    )
 
   private def orderedValue(value: BsonValue): Any = value match {
     case d: BsonDocument => orderedMap(d)
@@ -132,27 +143,29 @@ object MongoIndex extends ObservableIncludes with LazyLogging {
   }
 
   private[database] def convertIndexDocuments(docs: => Seq[Map[String, Any]]): List[MongoIndex] = {
-    docs.map(
-      indexOptions =>
-        MongoIndex(
-          indexOptions("name").toString,
-          indexFields(indexOptions),
-          indexOptions.getOrElse("unique", indexOptions("name").toString.equalsIgnoreCase("_id_")) match {
-            case b: Boolean => b
-            case n: Number  => n.doubleValue() != 0
-            case _          => false
-          },
-          indexOptions.getOrElse("v", -1).asInstanceOf[Int],
-          indexOptions.getOrElse("ns", "").toString,
-          indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, ?]],
-          indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, ?]],
-          indexOptions.contains("expireAfterSeconds"),
-          indexOptions.getOrElse("expireAfterSeconds", -1).toString.toLong,
-          indexOptions.contains("textIndexVersion"),
-          new Date(),
-          indexOptions
-        )
-    ).toList
+    docs
+      .map(
+        indexOptions =>
+          MongoIndex(
+            indexOptions("name").toString,
+            indexFields(indexOptions),
+            indexOptions.getOrElse("unique", indexOptions("name").toString.equalsIgnoreCase("_id_")) match {
+              case b: Boolean => b
+              case n: Number  => n.doubleValue() != 0
+              case _          => false
+            },
+            indexOptions.getOrElse("v", -1).asInstanceOf[Int],
+            indexOptions.getOrElse("ns", "").toString,
+            indexOptions.getOrElse("key", Map.empty[String, Any]).asInstanceOf[Map[String, ?]],
+            indexOptions.getOrElse("weights", Map()).asInstanceOf[Map[String, ?]],
+            indexOptions.contains("expireAfterSeconds"),
+            indexOptions.getOrElse("expireAfterSeconds", -1).toString.toLong,
+            indexOptions.contains("textIndexVersion"),
+            new Date(),
+            indexOptions
+          )
+      )
+      .toList
   }
 
 }

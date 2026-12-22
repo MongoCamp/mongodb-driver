@@ -12,8 +12,7 @@ import net.sf.jsqlparser.statement.update.Update
 import net.sf.jsqlparser.statement.Statement
 import scala.jdk.CollectionConverters._
 
-/**
-  * Clauses the parser accepts but the SQL layer cannot run. They are rejected right after parsing: ignoring them would return or change other rows than the
+/** Clauses the parser accepts but the SQL layer cannot run. They are rejected right after parsing: ignoring them would return or change other rows than the
   * statement asks for.
   */
 private[sql] object UnsupportedClauses {
@@ -71,7 +70,8 @@ private[sql] object UnsupportedClauses {
               reject("GROUPING SETS, ROLLUP and CUBE")
             }
         }
-        if (nonEmpty(plain.getOrderByElements) && plain.getOrderByElements.asScala.exists(_.getNullOrdering != null)) reject("NULLS FIRST and NULLS LAST in ORDER BY")
+        if (nonEmpty(plain.getOrderByElements) && plain.getOrderByElements.asScala.exists(_.getNullOrdering != null))
+          reject("NULLS FIRST and NULLS LAST in ORDER BY")
         // LIMIT and FETCH or TOP together, FETCH with PERCENT or WITH TIES, TOP PERCENT and TOP WITH TIES
         val limits = List(plain.getLimit != null, plain.getFetch != null, plain.getTop != null).count(identity)
         if (limits > 1) reject("a combination of LIMIT, FETCH FIRST and TOP")
@@ -83,7 +83,11 @@ private[sql] object UnsupportedClauses {
         Option(plain.getFetch).foreach {
           fetch =>
             val parameters = fetch.getFetchParameters.asScala.map(_.toUpperCase(java.util.Locale.ROOT))
-            if (parameters.exists(p => p.contains("PERCENT") || p.contains("TIES") || p == "WITH")) reject("FETCH FIRST ... PERCENT and WITH TIES")
+            if (
+              parameters.exists(
+                p => p.contains("PERCENT") || p.contains("TIES") || p == "WITH"
+              )
+            ) reject("FETCH FIRST ... PERCENT and WITH TIES")
         }
         if (plain.getLimit != null && plain.getLimit.getOffset != null && plain.getOffset != null) reject("LIMIT a, b together with OFFSET")
       case _ =>

@@ -5,17 +5,17 @@ import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import dev.mongocamp.driver.mongodb.Aggregate._
+import org.bson.BsonBinary
+import org.bson.BsonTimestamp
 import org.mongodb.scala.bson.conversions.Bson
-import org.mongodb.scala.model.Aggregates.filter
 import org.mongodb.scala.model.Aggregates.addFields
+import org.mongodb.scala.model.Aggregates.filter
 import org.mongodb.scala.model.Aggregates.group
 import org.mongodb.scala.model.Aggregates.project
 import org.mongodb.scala.model.Aggregates.sort
+import org.mongodb.scala.model.Field
 import org.mongodb.scala.model.Filters.and
 import org.mongodb.scala.model.Filters.equal
-import org.mongodb.scala.model.Field
-import org.bson.BsonBinary
-import org.bson.BsonTimestamp
 
 class AggregationSuite extends BasePersonSuite {
 
@@ -60,7 +60,8 @@ class AggregationSuite extends BasePersonSuite {
   test("compositeProjection of string, number and missing field") {
     val person = PersonDAO.find().resultList().head
 
-    val aggregated = PersonDAO.Raw.findAggregated(List(filter(equal("id", person.id)), project(compositeProjection("c", List("name", "age", "doesNotExist"))))).resultList()
+    val aggregated =
+      PersonDAO.Raw.findAggregated(List(filter(equal("id", person.id)), project(compositeProjection("c", List("name", "age", "doesNotExist"))))).resultList()
 
     assertEquals(aggregated.size, 1)
     assertEquals(aggregated.head("c").asInstanceOf[org.bson.BsonString].getValue, person.name + person.age.toString)

@@ -4,19 +4,28 @@ import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import java.util.Date
 import org.bson.conversions.Bson
 import org.mongodb.scala.bson.collection.immutable.Document
-import org.mongodb.scala.bson.{ BsonDocument, BsonNull }
+import org.mongodb.scala.bson.BsonDocument
+import org.mongodb.scala.bson.BsonNull
 import org.mongodb.scala.model.Filters._
 
 object Filter extends Filter {
   private val fieldNamePattern = "[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)*".r
 
   private[mongodb] val exprOperators: Map[String, String] = Map(
-    "==" -> "$eq", "===" -> "$eq", "eq" -> "$eq",
-    "!=" -> "$ne", "!==" -> "$ne", "ne" -> "$ne",
-    "<" -> "$lt", "lt" -> "$lt",
-    "<=" -> "$lte", "lte" -> "$lte",
-    ">" -> "$gt", "gt" -> "$gt",
-    ">=" -> "$gte", "gte" -> "$gte"
+    "=="  -> "$eq",
+    "===" -> "$eq",
+    "eq"  -> "$eq",
+    "!="  -> "$ne",
+    "!==" -> "$ne",
+    "ne"  -> "$ne",
+    "<"   -> "$lt",
+    "lt"  -> "$lt",
+    "<="  -> "$lte",
+    "lte" -> "$lte",
+    ">"   -> "$gt",
+    "gt"  -> "$gt",
+    ">="  -> "$gte",
+    "gte" -> "$gte"
   )
 
   private[mongodb] val jsOperators: Set[String] = Set("==", "===", "!=", "!==", "<", "<=", ">", ">=")
@@ -33,7 +42,7 @@ trait Filter {
 
   def valueFilter(key: String, value: Any): Bson =
     value match {
-      case null => equal(key, BsonNull())
+      case null          => equal(key, BsonNull())
       case list: List[_] =>
         in(key, list.map(BsonConverter.toBson)*)
       case set: Set[_] =>
@@ -42,8 +51,8 @@ trait Filter {
         equal(key, BsonConverter.toBson(value))
     }
 
-  /** Compares two fields of the same document with `$expr`. Field names must match `[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*`, operators
-    * must be one of `==, ===, !=, !==, <, <=, >, >=, eq, ne, lt, lte, gt, gte`; anything else throws an `IllegalArgumentException`.
+  /** Compares two fields of the same document with `$expr`. Field names must match `[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*`, operators must be one of
+    * `==, ===, !=, !==, <, <=, >, >=, eq, ne, lt, lte, gt, gte`; anything else throws an `IllegalArgumentException`.
     */
   def fieldComparisonFilter(firstFieldName: String, secondFieldName: String, operator: String): Bson = {
     val first  = Filter.validateFieldName(firstFieldName)

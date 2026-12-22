@@ -328,7 +328,6 @@ class BsonConverterSuite extends munit.FunSuite {
     assert(java.lang.reflect.Modifier.isVolatile(field.getModifiers))
   }
 
-
   class CustomTestException(msg: String) extends Exception(msg)
 
   test("Throwable is converted to message and className") {
@@ -456,13 +455,14 @@ class BsonConverterSuite extends munit.FunSuite {
   }
 
   test("BigInt exactly representable as Decimal128 is stored") {
-    val value = "1" + "0" * 34
+    val value   = "1" + "0" * 34
     val results = Seq(BsonConverter.toBson(BigInt(value)), BsonConverter.toBson(new java.math.BigInteger(value)))
-    results.foreach { result =>
-      assert(result.isDecimal128)
-      val decimal = result.asDecimal128().getValue.bigDecimalValue()
-      assertEquals(decimal.compareTo(new java.math.BigDecimal("1E+34")), 0)
-      assertEquals(decimal.toBigIntegerExact, new java.math.BigInteger(value))
+    results.foreach {
+      result =>
+        assert(result.isDecimal128)
+        val decimal = result.asDecimal128().getValue.bigDecimalValue()
+        assertEquals(decimal.compareTo(new java.math.BigDecimal("1E+34")), 0)
+        assertEquals(decimal.toBigIntegerExact, new java.math.BigInteger(value))
     }
   }
 
@@ -473,10 +473,11 @@ class BsonConverterSuite extends munit.FunSuite {
 
   test("BigInt at the upper Decimal128 boundary 10^6144 is stored") {
     val results = Seq(BsonConverter.toBson(BigInt(10).pow(6144)), BsonConverter.toBson(java.math.BigInteger.TEN.pow(6144)))
-    results.foreach { result =>
-      assert(result.isDecimal128)
-      val decimal = result.asDecimal128().getValue.bigDecimalValue()
-      assertEquals(decimal.compareTo(new java.math.BigDecimal(java.math.BigInteger.TEN.pow(6144))), 0)
+    results.foreach {
+      result =>
+        assert(result.isDecimal128)
+        val decimal = result.asDecimal128().getValue.bigDecimalValue()
+        assertEquals(decimal.compareTo(new java.math.BigDecimal(java.math.BigInteger.TEN.pow(6144))), 0)
     }
   }
 
@@ -520,7 +521,7 @@ class BsonConverterSuite extends munit.FunSuite {
 
 private object BsonConverterSuite {
   class ReflTask extends java.util.TimerTask {
-    val name = "x"
+    val name        = "x"
     def run(): Unit = ()
   }
 

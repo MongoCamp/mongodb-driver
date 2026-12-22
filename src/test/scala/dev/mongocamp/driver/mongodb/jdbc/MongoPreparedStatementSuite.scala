@@ -5,14 +5,6 @@ import dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import dev.mongocamp.driver.mongodb.jdbc.StoredParameter.stored
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
-import org.bson.BsonArray
-import org.bson.BsonDocument
-import org.bson.BsonInt32
-import org.bson.BsonString
-import org.mongodb.scala.Document
-import org.mongodb.scala.bson.BsonValue
-import org.mongodb.scala.bson.ObjectId
-import org.mongodb.scala.model.Filters.equal
 import java.io.InputStream
 import java.io.Reader
 import java.sql.Date
@@ -23,6 +15,14 @@ import java.sql.Timestamp
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.UUID
+import org.bson.BsonArray
+import org.bson.BsonDocument
+import org.bson.BsonInt32
+import org.bson.BsonString
+import org.mongodb.scala.bson.BsonValue
+import org.mongodb.scala.bson.ObjectId
+import org.mongodb.scala.model.Filters.equal
+import org.mongodb.scala.Document
 import scala.jdk.CollectionConverters._
 
 class MongoPreparedStatementSuite extends BaseJdbcSuite {
@@ -765,9 +765,8 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
       assert(rs.next())
       assertEquals(rs.getString("guid"), "jdbc-oneil-target")
     }
-    finally {
+    finally
       PersonDAO.deleteOne(equal("guid", "jdbc-oneil-target")).result()
-    }
   }
 
   test("setString(null) binds SQL NULL, setString(\"null\") binds the text") {
@@ -816,7 +815,12 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("setObject with StringBuilder, Character and enum values is quoted") {
     val before = PersonDAO.count().result()
-    Seq[Any](new StringBuilder("x' OR name <> '"), new java.lang.StringBuilder("x' OR name <> '"), java.lang.Character.valueOf('\''), java.util.concurrent.TimeUnit.SECONDS)
+    Seq[Any](
+      new StringBuilder("x' OR name <> '"),
+      new java.lang.StringBuilder("x' OR name <> '"),
+      java.lang.Character.valueOf('\''),
+      java.util.concurrent.TimeUnit.SECONDS
+    )
       .foreach {
         payload =>
           val ps = newStatement("SELECT * FROM people WHERE name = ?")
@@ -825,7 +829,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
           val del = newStatement("DELETE FROM people WHERE name = ?")
           del.setObject(1, payload)
           assertEquals(del.executeUpdate(), 0, payload.toString)
-    }
+      }
     assertEquals(PersonDAO.count().result(), before)
   }
 
@@ -845,7 +849,9 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   private def jList(xs: Any*): java.util.List[Any] = {
     val list = new java.util.ArrayList[Any]()
-    xs.foreach(x => list.add(x))
+    xs.foreach(
+      x => list.add(x)
+    )
     list
   }
 
@@ -944,10 +950,14 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     selfMap.put("m", selfMap)
     intercept[SQLException](ps.setObject(1, selfMap))
     var deep: Any = "x"
-    (1 to 5000).foreach(_ => deep = jList(deep))
+    (1 to 5000).foreach(
+      _ => deep = jList(deep)
+    )
     intercept[SQLException](ps.setObject(1, deep))
     var deepArray: Any = "x"
-    (1 to 5000).foreach(_ => deepArray = Array[Any](deepArray))
+    (1 to 5000).foreach(
+      _ => deepArray = Array[Any](deepArray)
+    )
     intercept[SQLException](ps.setObject(1, deepArray))
   }
 
@@ -983,8 +993,14 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     newStatement("DELETE FROM merge_columns_jdbc").executeUpdate()
     assertEquals(newStatement("INSERT INTO merge_columns_jdbc (a, b) VALUES ('Main', 12), ('Side', 7)").executeUpdate(), 2)
     newStatement("UPDATE merge_columns_jdbc SET c = a || ' ' || b").executeUpdate()
-    val rs = newStatement("SELECT c FROM merge_columns_jdbc ORDER BY c").executeQuery()
-    val values = Iterator.continually(rs.next()).takeWhile(identity).map(_ => rs.getString("c")).toList
+    val rs     = newStatement("SELECT c FROM merge_columns_jdbc ORDER BY c").executeQuery()
+    val values = Iterator
+      .continually(rs.next())
+      .takeWhile(identity)
+      .map(
+        _ => rs.getString("c")
+      )
+      .toList
     assertEquals(values, List("Main 12", "Side 7"))
   }
 
@@ -1007,12 +1023,25 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("setObject keeps the key order of a Document") {
     val keys = List("k6", "k5", "k4", "k3", "k2", "k1")
-    assertEquals(renderParameter(Document(keys.map(k => k -> (new BsonInt32(1): BsonValue)))), keys.map(k => s""""$k":1""").mkString("{", ",", "}"))
+    assertEquals(
+      renderParameter(
+        Document(
+          keys.map(
+            k => k -> (new BsonInt32(1): BsonValue)
+          )
+        )
+      ),
+      keys
+        .map(
+          k => s""""$k":1"""
+        )
+        .mkString("{", ",", "}")
+    )
   }
 
   test("setObject renders a Document with ObjectId, date, Decimal128, nested document and array like the equivalent Map") {
-    val id      = new ObjectId("507f1f77bcf86cd799439011")
-    val decimal = new org.bson.types.Decimal128(new java.math.BigDecimal("1.50"))
+    val id       = new ObjectId("507f1f77bcf86cd799439011")
+    val decimal  = new org.bson.types.Decimal128(new java.math.BigDecimal("1.50"))
     val document = Document(
       "id"  -> new org.bson.BsonObjectId(id),
       "d"   -> new org.bson.BsonDateTime(0L),
@@ -1040,10 +1069,14 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("setObject keeps the key order of org.bson.Document and BsonDocument with more than four keys") {
-    val keys          = List("k6", "k5", "k4", "k3", "k2", "k1")
-    val expected      = keys.map(k => s""""$k":1""").mkString("{", ",", "}")
-    val bsonDocument  = new org.bson.Document()
-    val rawBson       = new BsonDocument()
+    val keys     = List("k6", "k5", "k4", "k3", "k2", "k1")
+    val expected = keys
+      .map(
+        k => s""""$k":1"""
+      )
+      .mkString("{", ",", "}")
+    val bsonDocument = new org.bson.Document()
+    val rawBson      = new BsonDocument()
     keys.foreach {
       k =>
         bsonDocument.append(k, 1)
@@ -1062,30 +1095,42 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("a very deeply nested BsonDocument or Document in a Map is rejected with a SQLException, not a StackOverflowError (characterization)") {
-    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    val ps                 = newStatement("SELECT * FROM people WHERE name = ?")
     var deep: BsonDocument = new BsonDocument("k", new BsonInt32(1))
-    (1 to 5000).foreach(_ => deep = new BsonDocument("k", deep))
+    (1 to 5000).foreach(
+      _ => deep = new BsonDocument("k", deep)
+    )
     intercept[SQLException](ps.setObject(1, deep))
     var deepMap: Any = Document("k" -> 1)
-    (1 to 5000).foreach(_ => deepMap = Map("k" -> deepMap))
+    (1 to 5000).foreach(
+      _ => deepMap = Map("k" -> deepMap)
+    )
     intercept[SQLException](ps.setObject(1, deepMap))
   }
 
   test("setObject keeps the key order of a Scala and a Java map with more than four keys") {
     val keys     = List("k6", "k5", "k4", "k3", "k2", "k1")
-    val expected = keys.map(k => s""""$k":1""").mkString("{", ",", "}")
+    val expected = keys
+      .map(
+        k => s""""$k":1"""
+      )
+      .mkString("{", ",", "}")
     assertEquals(renderParameter(scala.collection.mutable.LinkedHashMap.from(keys.map(_ -> 1))), expected)
     assertEquals(renderParameter(scala.collection.immutable.ListMap.from(keys.map(_ -> 1))), expected)
     val javaMap = new java.util.LinkedHashMap[String, Any]()
-    keys.foreach(k => javaMap.put(k, 1))
+    keys.foreach(
+      k => javaMap.put(k, 1)
+    )
     assertEquals(renderParameter(javaMap), expected)
     assertEquals(renderParameter(List(javaMap)), s"[$expected]")
   }
 
   test("setObject rejects a Document nested deeper than 100 levels with a SQLException") {
-    val ps = newStatement("SELECT * FROM people WHERE name = ?")
+    val ps        = newStatement("SELECT * FROM people WHERE name = ?")
     var deep: Any = Document("k" -> 1)
-    (1 to 150).foreach(_ => deep = Map("k" -> deep))
+    (1 to 150).foreach(
+      _ => deep = Map("k" -> deep)
+    )
     intercept[SQLException](ps.setObject(1, deep))
   }
 
@@ -1099,12 +1144,15 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("setObject renders BSON numbers, null and Decimal128 special values of a Document like the equivalent Map") {
     equivalentRendering(
-      Document("n" -> new org.bson.BsonDecimal128(org.bson.types.Decimal128.NaN), "z" -> new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-0.000"))),
+      Document(
+        "n" -> new org.bson.BsonDecimal128(org.bson.types.Decimal128.NaN),
+        "z" -> new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-0.000"))
+      ),
       scala.collection.immutable.ListMap("n" -> org.bson.types.Decimal128.NaN, "z" -> org.bson.types.Decimal128.parse("-0.000"))
     )
     equivalentRendering(
-      Document("d" -> new org.bson.BsonDouble(Double.NaN), "n" -> new org.bson.BsonNull(), "l" -> new org.bson.BsonInt64(5L)),
-      scala.collection.immutable.ListMap("d" -> Double.NaN, "n" -> null, "l" -> 5L)
+      Document("d"                           -> new org.bson.BsonDouble(Double.NaN), "n" -> new org.bson.BsonNull(), "l" -> new org.bson.BsonInt64(5L)),
+      scala.collection.immutable.ListMap("d" -> Double.NaN, "n"                          -> null, "l"                    -> 5L)
     )
   }
 
@@ -1154,7 +1202,14 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   private def storedDocuments(): List[String] =
-    provider.dao(documentParamCollection).find().resultList().map(d => (d - "_id").toJson()).toList
+    provider
+      .dao(documentParamCollection)
+      .find()
+      .resultList()
+      .map(
+        d => (d - "_id").toJson()
+      )
+      .toList
 
   private def cleanDocumentParam(): Unit = provider.dao(documentParamCollection).drop().result()
 
@@ -1194,10 +1249,18 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     provider.dao(documentParamCollection).insertOne(Document("name" -> "n1", "data" -> data)).result()
   }
 
-  private def intArray(values: Int*): BsonArray = new BsonArray(values.map(i => new BsonInt32(i): BsonValue).asJava)
+  private def intArray(values: Int*): BsonArray = new BsonArray(
+    values
+      .map(
+        i => new BsonInt32(i): BsonValue
+      )
+      .asJava
+  )
 
   private def nestedMap(levels: Int): Map[String, Any] =
-    (1 until levels).foldLeft(Map[String, Any]("k" -> 1))((inner, _) => Map("k" -> inner))
+    (1 until levels).foldLeft(Map[String, Any]("k" -> 1))(
+      (inner, _) => Map("k" -> inner)
+    )
 
   test("INSERT with a Map and with a Document parameter stores an embedded document") {
     documentParamValues.foreach {
@@ -1209,11 +1272,23 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("INSERT with a Map parameter keeps the column order of 2, 5 and 20 columns") {
-    val sets = List(List("name", "data"), List("z", "y", "x", "w", "v"), (19 to 0 by -1).map(i => s"c$i").toList)
+    val sets = List(
+      List("name", "data"),
+      List("z", "y", "x", "w", "v"),
+      (19 to 0 by -1)
+        .map(
+          i => s"c$i"
+        )
+        .toList
+    )
     sets.foreach {
       columns =>
         cleanDocumentParam()
-        val st = connection.prepareStatement(s"INSERT INTO prepared_document_param (${columns.mkString(", ")}) VALUES (${columns.map(_ => "?").mkString(", ")})")
+        val st = connection.prepareStatement(s"INSERT INTO prepared_document_param (${columns.mkString(", ")}) VALUES (${columns
+            .map(
+              _ => "?"
+            )
+            .mkString(", ")})")
         columns.zipWithIndex.foreach {
           case (_, i) if i == columns.size - 1 => st.setObject(i + 1, Map("a" -> 1, "sub" -> Map("b" -> "x")))
           case (_, i)                          => st.setString(i + 1, s"v$i")
@@ -1230,7 +1305,9 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     val st      = connection.prepareStatement(s"INSERT INTO prepared_document_param (${columns.mkString(", ")}) VALUES (?, ?, ?, ?, ?)")
     (1 to 2).foreach {
       r =>
-        columns.indices.foreach(i => st.setString(i + 1, s"v$r$i"))
+        columns.indices.foreach(
+          i => st.setString(i + 1, s"v$r$i")
+        )
         st.addBatch()
     }
     assertEquals(st.executeBatch().toList, List(1, 1))
@@ -1261,7 +1338,9 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     assertEquals(st.executeBatch().toList, List(1, 1))
     val docs = provider.dao(documentParamCollection).find().resultList().map(_.toBsonDocument).toList
     assertEquals(docs.map(_.getDocument("address").getString("city").getValue).sorted, List("x", "y"))
-    docs.foreach(d => assertEquals(d.keySet.asScala.toList, List("_id", "address", "name")))
+    docs.foreach(
+      d => assertEquals(d.keySet.asScala.toList, List("_id", "address", "name"))
+    )
   }
 
   test("INSERT with a Map and with a Document parameter at a nested column stores an embedded document") {
@@ -1393,7 +1472,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("a Map nested 50 levels deep is stored, 101 levels are rejected with a SQLException") {
     insertParam(nestedMap(50))
-    var node = storedData().asDocument()
+    var node  = storedData().asDocument()
     var depth = 1
     while (node.containsKey("k") && node.get("k").isDocument) {
       node = node.getDocument("k")
@@ -1444,7 +1523,12 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   // decided: dot-keys are rejected everywhere. MongoDB 4.4 refuses them on insert, 5.0+ stores them, so only a uniform rejection behaves the same on every tested server version.
   private def dotKeyValues: Seq[(String, Any)] =
-    Seq("top-level Map" -> Map("a.b" -> 1), "top-level Document" -> Document("a.b" -> 1), "nested" -> Map("x" -> Map("a.b" -> 1)), "in List" -> List(Map("a.b" -> 1)))
+    Seq(
+      "top-level Map"      -> Map("a.b" -> 1),
+      "top-level Document" -> Document("a.b" -> 1),
+      "nested"             -> Map("x" -> Map("a.b" -> 1)),
+      "in List"            -> List(Map("a.b" -> 1))
+    )
 
   test("a key with a dot is rejected with a SQLException in INSERT, UPDATE SET and WHERE") {
     dotKeyValues.foreach {
@@ -1477,13 +1561,17 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.setObject(2, List(1, 2))
     st.addBatch()
     st.executeBatch()
-    val docs = storedBson().map(d => d.getString("name").getValue -> d.get("data")).sortBy(_._1)
+    val docs = storedBson()
+      .map(
+        d => d.getString("name").getValue -> d.get("data")
+      )
+      .sortBy(_._1)
     assertEquals(docs, List("n1" -> bsonOf("""{"a":1}"""), "n2" -> bsonOf("[1,2]")))
   }
 
   test("a double quote and a backslash in a value or a key are stored and found unchanged") {
     val values: Seq[Any] = Seq(
-      Map("q" -> "say \"hi\"", "b" -> "a\\", "k\"" -> 1, "e" -> "a\\\"b"),
+      Map("q"      -> "say \"hi\"", "b" -> "a\\", "k\"" -> 1, "e" -> "a\\\"b"),
       Document("q" -> "say \"hi\""),
       List("a\"] OR 1=1 --", "c\\", "it's"),
       List(Document("a" -> Document("b" -> "say \"hi\"")))
@@ -1606,7 +1694,11 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.setString(3, "n2")
     st.setObject(4, List(1, 2))
     st.executeUpdate()
-    val rows = storedBson().map(d => d.getString("name").getValue -> d.get("data")).sortBy(_._1)
+    val rows = storedBson()
+      .map(
+        d => d.getString("name").getValue -> d.get("data")
+      )
+      .sortBy(_._1)
     assertEquals(rows, List("n1" -> bsonOf("""{"a":1}"""), "n2" -> bsonOf("[1,2]")))
   }
 
@@ -1641,7 +1733,11 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.addBatch()
     st.addBatch("INSERT INTO prepared_document_param (name, data) VALUES ('n3', 3)")
     st.executeBatch()
-    val rows = storedBson().map(d => d.getString("name").getValue -> d.get("data")).sortBy(_._1)
+    val rows = storedBson()
+      .map(
+        d => d.getString("name").getValue -> d.get("data")
+      )
+      .sortBy(_._1)
     assertEquals(rows, List("n1" -> bsonOf("""{"a":1}"""), "n2" -> bsonOf(""""text""""), "n3" -> new org.bson.BsonInt64(3L)))
   }
 
@@ -1702,16 +1798,13 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("a document or array parameter in the select list, GROUP BY and ORDER BY is rejected") {
     seedDocumentParam(Document("a" -> 1))
-    List(
-      "SELECT ? FROM prepared_document_param",
-      "SELECT * FROM prepared_document_param ORDER BY ?",
-      "SELECT name FROM prepared_document_param GROUP BY ?"
-    ).foreach {
-      sql =>
-        val st = connection.prepareStatement(sql)
-        st.setObject(1, Map("a" -> 1))
-        intercept[SQLException](st.executeQuery())
-    }
+    List("SELECT ? FROM prepared_document_param", "SELECT * FROM prepared_document_param ORDER BY ?", "SELECT name FROM prepared_document_param GROUP BY ?")
+      .foreach {
+        sql =>
+          val st = connection.prepareStatement(sql)
+          st.setObject(1, Map("a" -> 1))
+          intercept[SQLException](st.executeQuery())
+      }
   }
 
   test("a nested array literal with a document or array parameter is rejected") {
@@ -1769,11 +1862,8 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   // ---- signed number literals (separate from the parameter feature: the sign of a SQL number literal) ----
 
   test("a negative number parameter keeps its sign in INSERT") {
-    val values: Seq[(String, java.sql.PreparedStatement => Unit, Double)] = Seq(
-      ("int", _.setInt(2, -5), -5.0),
-      ("double", _.setDouble(2, -1.5), -1.5),
-      ("bigDecimal", _.setBigDecimal(2, new java.math.BigDecimal("-2.5")), -2.5)
-    )
+    val values: Seq[(String, java.sql.PreparedStatement => Unit, Double)] =
+      Seq(("int", _.setInt(2, -5), -5.0), ("double", _.setDouble(2, -1.5), -1.5), ("bigDecimal", _.setBigDecimal(2, new java.math.BigDecimal("-2.5")), -2.5))
     values.foreach {
       case (label, bind, expected) =>
         cleanDocumentParam()
@@ -1837,15 +1927,15 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   private def seedSigned(): Unit =
     seedReview(
-      Document("name" -> "p5x", "n" -> 5, "m" -> "x"),
-      Document("name" -> "p5y", "n" -> 5, "m" -> "y"),
-      Document("name" -> "m5", "n" -> -5, "m" -> "x"),
-      Document("name" -> "p7", "n" -> 7, "m" -> "x")
+      Document("name" -> "p5x", "n" -> 5, "m"  -> "x"),
+      Document("name" -> "p5y", "n" -> 5, "m"  -> "y"),
+      Document("name" -> "m5", "n"  -> -5, "m" -> "x"),
+      Document("name" -> "p7", "n"  -> 7, "m"  -> "x")
     )
 
   test("= -? with a negative number parameter matches like the literal = 5") {
     seedSigned()
-    val expected = List("p5x", "p5y")
+    val expected                                                 = List("p5x", "p5y")
     val binds: Seq[(String, java.sql.PreparedStatement => Unit)] = Seq(
       "int"        -> (_.setInt(1, -5)),
       "long"       -> (_.setLong(1, -5L)),
@@ -1907,7 +1997,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("setBigDecimal stores and compares exactly like setObject(BigDecimal)") {
-    val big = "9007199254740993"
+    val big       = "9007199254740993"
     val viaObject = {
       cleanDocumentParam()
       val st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, ?)")
@@ -1937,19 +2027,31 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("BigDecimal and BigInteger parameters are stored as Decimal128") {
-    insertViaStatement((st, i) => st.setBigDecimal(i, new java.math.BigDecimal("1.50")))
+    insertViaStatement(
+      (st, i) => st.setBigDecimal(i, new java.math.BigDecimal("1.50"))
+    )
     assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("1.50")))
-    insertViaStatement((st, i) => st.setObject(i, new java.math.BigDecimal("12345678901234567890.5")))
+    insertViaStatement(
+      (st, i) => st.setObject(i, new java.math.BigDecimal("12345678901234567890.5"))
+    )
     assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("12345678901234567890.5")))
-    insertViaStatement((st, i) => st.setObject(i, new java.math.BigInteger("123456789012345678901234567890")))
+    insertViaStatement(
+      (st, i) => st.setObject(i, new java.math.BigInteger("123456789012345678901234567890"))
+    )
     assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("123456789012345678901234567890")))
-    insertViaStatement((st, i) => st.setObject(i, BigDecimal("-2.5")))
+    insertViaStatement(
+      (st, i) => st.setObject(i, BigDecimal("-2.5"))
+    )
     assertEquals(storedData(), new org.bson.BsonDecimal128(org.bson.types.Decimal128.parse("-2.5")))
   }
 
   test("a BigDecimal that does not fit Decimal128 is an SQLException") {
     val tooLong = new java.math.BigDecimal("1." + "1" * 40)
-    intercept[SQLException](insertViaStatement((st, i) => st.setBigDecimal(i, tooLong)))
+    intercept[SQLException](
+      insertViaStatement(
+        (st, i) => st.setBigDecimal(i, tooLong)
+      )
+    )
   }
 
   test("ObjectId parameter matches _id") {
@@ -1970,7 +2072,9 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
 
   test("setObject with an ObjectId stores a BsonObjectId") {
     val oid = new ObjectId()
-    insertViaStatement((st, i) => st.setObject(i, oid))
+    insertViaStatement(
+      (st, i) => st.setObject(i, oid)
+    )
     assertEquals(storedData(), new org.bson.BsonObjectId(oid))
   }
 
@@ -1988,7 +2092,9 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     var st = connection.prepareStatement("DELETE FROM prepared_document_param WHERE data = -?")
     st.setDouble(1, Double.PositiveInfinity)
     assertEquals(st.executeUpdate(), 1)
-    insertViaStatement((st, i) => st.setDouble(i, Double.NegativeInfinity))
+    insertViaStatement(
+      (st, i) => st.setDouble(i, Double.NegativeInfinity)
+    )
     assertEquals(storedData(), new org.bson.BsonDouble(Double.NegativeInfinity))
     cleanDocumentParam()
     st = connection.prepareStatement("INSERT INTO prepared_document_param (name, data) VALUES (?, -?)")
@@ -2031,7 +2137,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.setInt(1, 5)
     val error = intercept[SQLException](st.executeQuery())
     assert(error.getMessage.contains("parameter 2"), error.getMessage)
-    val upd = connection.prepareStatement(s"DELETE FROM $reviewCollection WHERE n = ?")
+    val upd      = connection.prepareStatement(s"DELETE FROM $reviewCollection WHERE n = ?")
     val updError = intercept[SQLException](upd.executeUpdate())
     assert(updError.getMessage.contains("parameter 1"), updError.getMessage)
   }
@@ -2097,7 +2203,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("execute loop terminates after a previous executeUpdate on the same statement") {
     val stmt = connection.createStatement()
     stmt.executeUpdate("DELETE FROM table_name WHERE column2 = 123;")
-    var hasResult = stmt.execute("SELECT * FROM people WHERE id = 1")
+    var hasResult  = stmt.execute("SELECT * FROM people WHERE id = 1")
     var iterations = 0
     var finished   = false
     while (!finished && iterations < 10) {
@@ -2154,17 +2260,17 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("prepared statements with only structured parameters use the parse cache, a text parameter does not") {
     val holder = dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder
     dev.mongocamp.driver.mongodb.sql.MongoSqlQueryHolder.withParseCache(256) {
-      val decimalSql = "SELECT * FROM prepared_cache_structured_marker WHERE n = ?"
+      val decimalSql       = "SELECT * FROM prepared_cache_structured_marker WHERE n = ?"
       val decimalStatement = connection.prepareStatement(decimalSql)
       decimalStatement.setBigDecimal(1, new java.math.BigDecimal("1.50"))
       decimalStatement.executeQuery().close()
       decimalStatement.close()
-      val mapSql = "SELECT * FROM prepared_cache_map_marker WHERE data = ?"
+      val mapSql       = "SELECT * FROM prepared_cache_map_marker WHERE data = ?"
       val mapStatement = connection.prepareStatement(mapSql)
       mapStatement.setObject(1, Map("a" -> 1).asJava)
       mapStatement.executeQuery().close()
       mapStatement.close()
-      val textSql = "SELECT * FROM prepared_cache_text_marker WHERE name = ?"
+      val textSql       = "SELECT * FROM prepared_cache_text_marker WHERE name = ?"
       val textStatement = connection.prepareStatement(textSql)
       textStatement.setString(1, "x")
       textStatement.executeQuery().close()
@@ -2209,7 +2315,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   test("LIMIT with a double parameter that is a whole number is accepted") {
     val st = connection.prepareStatement("SELECT * FROM people LIMIT ?")
     st.setDouble(1, 2.0)
-    val rs = st.executeQuery()
+    val rs    = st.executeQuery()
     var count = 0
     while (rs.next()) count += 1
     assertEquals(count, 2)
@@ -2217,7 +2323,10 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("a sub-path of a nested field resolves on a streaming SELECT * and on a projection of the field") {
-    seedReview(Document("name" -> "a", "address" -> Document("zip" -> "12345", "city" -> "Berlin")), Document("name" -> "b", "address" -> Document("zip" -> "54321", "city" -> "Bonn")))
+    seedReview(
+      Document("name" -> "a", "address" -> Document("zip" -> "12345", "city" -> "Berlin")),
+      Document("name" -> "b", "address" -> Document("zip" -> "54321", "city" -> "Bonn"))
+    )
     List(s"SELECT * FROM $reviewCollection ORDER BY name", s"SELECT address FROM $reviewCollection ORDER BY name").foreach {
       sql =>
         val st = connection.createStatement()
@@ -2234,7 +2343,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("re-executing a statement closes the previous ResultSet") {
-    val st  = connection.prepareStatement("SELECT * FROM people LIMIT 3")
+    val st = connection.prepareStatement("SELECT * FROM people LIMIT 3")
     try {
       val rs1 = st.executeQuery()
       assert(!rs1.isClosed)
@@ -2351,7 +2460,7 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("setBytes stores the same value as setObject with a byte array") {
-    val bytes = Array[Byte](1, 2, 3)
+    val bytes     = Array[Byte](1, 2, 3)
     val viaObject = insertWith(_.setObject(2, bytes))
     val viaBytes  = insertWith(_.setBytes(2, bytes))
     assertEquals(viaBytes, viaObject)
@@ -2414,10 +2523,16 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
     st.setBytes(2, buf)
     st.addBatch()
     st.executeBatch()
-    val stored = provider.dao(documentParamCollection).find().resultList().map { d =>
-      val b = d.toBsonDocument
-      b.getString("name").getValue -> b.getBinary("data").getData.toList
-    }.toMap
+    val stored = provider
+      .dao(documentParamCollection)
+      .find()
+      .resultList()
+      .map {
+        d =>
+          val b = d.toBsonDocument
+          b.getString("name").getValue -> b.getBinary("data").getData.toList
+      }
+      .toMap
     assertEquals(stored, Map("a" -> List[Byte](1, 1, 1), "b" -> List[Byte](2, 2, 2)))
   }
 
@@ -2461,8 +2576,8 @@ class MongoPreparedStatementSuite extends BaseJdbcSuite {
   }
 
   test("a statement obtained before the close of its connection throws and does not open a new client") {
-    val own = java.sql.DriverManager.getConnection(dev.mongocamp.driver.mongodb.test.TestServer.jdbcUrl, new java.util.Properties())
-    val st  = own.prepareStatement("SELECT * FROM people")
+    val own         = java.sql.DriverManager.getConnection(dev.mongocamp.driver.mongodb.test.TestServer.jdbcUrl, new java.util.Properties())
+    val st          = own.prepareStatement("SELECT * FROM people")
     val ownProvider = own.asInstanceOf[MongoJdbcConnection].getDatabaseProvider
     own.close()
     val generation = ownProvider.clientGeneration

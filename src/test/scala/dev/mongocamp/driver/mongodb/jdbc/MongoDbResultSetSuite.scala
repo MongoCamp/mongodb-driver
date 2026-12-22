@@ -5,9 +5,9 @@ import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import java.sql._
 import java.time.ZoneId
+import java.util.concurrent.TimeUnit
 import java.util.Calendar
 import java.util.TimeZone
-import java.util.concurrent.TimeUnit
 import org.joda.time.DateTime
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.model.Updates
@@ -528,7 +528,9 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     // getDocument is the row as selected (the refreshed values of the selected columns), not the whole stored document
     val selected = resultSet.asInstanceOf[MongoDbResultSet].getDocument
     assertEquals(selected.keys.toSet, Set("_id", "id", "name", "age"))
-    selected.keys.foreach(k => assertEquals(selected(k), document(k), k))
+    selected.keys.foreach(
+      k => assertEquals(selected(k), document(k), k)
+    )
   }
 
   test("deleteRow() should delete the current row") {
@@ -714,7 +716,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
   }
 
   test("getByte and getShort saturate every numeric type, by index and label, and read null as 0") {
-    import org.bson.{BsonDecimal128, BsonDocument, BsonDouble, BsonInt32, BsonInt64, BsonNull, BsonString, BsonValue}
+    import org.bson.{ BsonDecimal128, BsonDocument, BsonDouble, BsonInt32, BsonInt64, BsonNull, BsonString, BsonValue }
     def rs(v: BsonValue): MongoDbResultSet = {
       val bson = new BsonDocument()
       bson.put("v", v)
@@ -776,7 +778,13 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     intercept[SQLException](resultSet.getAsciiStream("does_not_exist"))
     intercept[SQLException](resultSet.getNString("does_not_exist"))
     intercept[SQLException](resultSet.getClob("does_not_exist"))
-    assertEquals(scala.io.Source.fromString("").mkString + { val r = resultSet.getCharacterStream("name"); val sb = new StringBuilder; var c = r.read(); while (c != -1) { sb.append(c.toChar); c = r.read() }; sb.toString }, "test_name")
+    assertEquals(
+      scala.io.Source.fromString("").mkString + {
+        val r = resultSet.getCharacterStream("name"); val sb = new StringBuilder; var c = r.read(); while (c != -1) { sb.append(c.toChar); c = r.read() };
+        sb.toString
+      },
+      "test_name"
+    )
     assertEquals(new String(resultSet.getAsciiStream("name").readAllBytes()), "test_name")
     assertEquals(resultSet.getNString("name"), "test_name")
     assertEquals(resultSet.getNString(2), "test_name")
@@ -805,7 +813,15 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     List(resultSet.isBeforeFirst, resultSet.isFirst, resultSet.isLast, resultSet.isAfterLast, resultSet.getRow)
 
   private def rowsOf(count: Int): MongoDbResultSet =
-    new MongoDbResultSet(null, (1 to count).map(i => Document("id" -> i)).toList, 0)
+    new MongoDbResultSet(
+      null,
+      (1 to count)
+        .map(
+          i => Document("id" -> i)
+        )
+        .toList,
+      0
+    )
 
   test("positions for 0 rows are all false") {
     val rs = rowsOf(0)
@@ -888,11 +904,14 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
   }
 
   test("nested path labels copy each row once, not once per label") {
-    val data = (1 to 1000).map(i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> 2, "z" -> 3))).toList
-    val rs   = new MongoDbResultSet(null, data, 0, List("a.x", "a.y", "a.z"))
-    while (rs.next()) {
+    val data = (1 to 1000)
+      .map(
+        i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> 2, "z" -> 3))
+      )
+      .toList
+    val rs = new MongoDbResultSet(null, data, 0, List("a.x", "a.y", "a.z"))
+    while (rs.next())
       assertEquals(rs.getInt("a.z"), 3)
-    }
     assertEquals(rs.nestedRowCopies, 1000)
   }
 
@@ -935,7 +954,14 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("close() closes the row source once, also when called twice") {
     var closed = 0
-    val rs     = new MongoDbResultSet(null, countingSource(() => closed += 1), 0, List.empty)
+    val rs     = new MongoDbResultSet(
+      null,
+      countingSource(
+        () => closed += 1
+      ),
+      0,
+      List.empty
+    )
     rs.close()
     rs.close()
     assertEquals(closed, 1)
@@ -944,7 +970,14 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("close() closes the result set although the source throws") {
     var closed = 0
-    val rs = new MongoDbResultSet(null, countingSource(() => { closed += 1; throw new IllegalStateException("source") }), 0, List.empty)
+    val rs     = new MongoDbResultSet(
+      null,
+      countingSource(
+        () => { closed += 1; throw new IllegalStateException("source") }
+      ),
+      0,
+      List.empty
+    )
     intercept[IllegalStateException](rs.close())
     assert(rs.isClosed)
     rs.close()
@@ -953,10 +986,19 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("close() called concurrently closes the row source once") {
     val closed = new java.util.concurrent.atomic.AtomicInteger(0)
-    val rs     = new MongoDbResultSet(null, countingSource(() => { Thread.sleep(20); closed.incrementAndGet() }), 0, List.empty)
-    val pool   = java.util.concurrent.Executors.newFixedThreadPool(8)
+    val rs     = new MongoDbResultSet(
+      null,
+      countingSource(
+        () => { Thread.sleep(20); closed.incrementAndGet() }
+      ),
+      0,
+      List.empty
+    )
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
     try {
-      val tasks = (1 to 8).map(_ => pool.submit(new Runnable { override def run(): Unit = rs.close() }))
+      val tasks = (1 to 8).map(
+        _ => pool.submit(new Runnable { override def run(): Unit = rs.close() })
+      )
       tasks.foreach(_.get())
     }
     finally pool.shutdown()
@@ -974,8 +1016,8 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
           val rs = statement.executeQuery(sql).asInstanceOf[MongoDbResultSet]
           try {
             assert(rs.next(), sql)
-            val md       = rs.getMetaData
-            val inOrder  = rs.getDocument.iterator.map(_._1).toList
+            val md      = rs.getMetaData
+            val inOrder = rs.getDocument.iterator.map(_._1).toList
             // the metadata is the union of all rows, also after partial iteration
             assertEquals((1 to md.getColumnCount).map(md.getColumnLabel).toList, inOrder :+ "late", sql)
             inOrder.zipWithIndex.foreach {
@@ -1476,7 +1518,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       byLabel.updateClob("name", new java.io.StringReader("abcdef"), 3L)
       byLabel.updateRow()
       val labelValue = reselectString()
-      val byIndex = selectUpdatable()
+      val byIndex    = selectUpdatable()
       byIndex.updateClob(2, new java.io.StringReader("abcdef"), 3L)
       byIndex.updateRow()
       assertEquals(labelValue, "abc")
@@ -1571,7 +1613,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("an explicit CONCUR_READ_ONLY statement yields a read-only result set whose update methods throw SQLException") {
     withUpdateDocs {
-      val sql = s"select _id, name from $updateCollection where _id = 1"
+      val sql        = s"select _id, name from $updateCollection where _id = 1"
       val resultSets = List(
         connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).executeQuery(sql),
         connection.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).executeQuery(),
@@ -1596,7 +1638,10 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       val sql = s"select _id, name from $updateCollection where _id = 1"
       assertEquals(connection.createStatement().executeQuery(sql).getConcurrency, ResultSet.CONCUR_UPDATABLE)
       assertEquals(connection.prepareStatement(sql).executeQuery().getConcurrency, ResultSet.CONCUR_UPDATABLE)
-      assertEquals(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE).executeQuery(sql).getConcurrency, ResultSet.CONCUR_UPDATABLE)
+      assertEquals(
+        connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE).executeQuery(sql).getConcurrency,
+        ResultSet.CONCUR_UPDATABLE
+      )
       val grouped = connection
         .createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE)
         .executeQuery(s"select name, count(*) as cnt from $updateCollection group by name")
@@ -1610,7 +1655,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
     val rows = Vector(
       Document("id" -> 1, "total" -> org.mongodb.scala.bson.BsonNull(), "note" -> org.mongodb.scala.bson.BsonNull()),
       Document("id" -> 2),
-      Document("id" -> 3, "total" -> 10L, "note" -> "n")
+      Document("id" -> 3, "total" -> 10L, "note"                               -> "n")
     )
     val resultSet = new MongoDbResultSet(null, new dev.mongocamp.driver.mongodb.jdbc.resultSet.ListRowSource(rows), 0, List("id", "total", "note"))
     val metaData  = resultSet.getMetaData
@@ -1674,7 +1719,7 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
       assertEquals(plainClient, Duration(10, TimeUnit.SECONDS))
 
       // with 30 seconds at execution, a later setQueryTimeout(1) is not used
-      val timed       = connection.createStatement().asInstanceOf[MongoPreparedStatement]
+      val timed = connection.createStatement().asInstanceOf[MongoPreparedStatement]
       timed.setQueryTimeout(30)
       val timedResult = timed.executeQuery(s"select _id, name from $refreshCollection where _id = 1")
       assert(timedResult.next())
@@ -1688,7 +1733,11 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("the warning of an explicit CONCUR_UPDATABLE has SQLState 01000, is cleared by the next execution and by a batch, and a failed execution sets none") {
     withUpdateDocs {
-      val statement = connection.prepareStatement(s"select name, count(*) as cnt from $updateCollection group by name", ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_UPDATABLE)
+      val statement = connection.prepareStatement(
+        s"select name, count(*) as cnt from $updateCollection group by name",
+        ResultSet.TYPE_FORWARD_ONLY,
+        ResultSet.CONCUR_UPDATABLE
+      )
       statement.executeQuery()
       assert(statement.getWarnings != null)
       assertEquals(statement.getWarnings.getSQLState, "01000")
@@ -1712,7 +1761,8 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("an explicit CONCUR_READ_ONLY with prepareCall of 3 arguments") {
     withUpdateDocs {
-      val resultSet = connection.prepareCall(s"select _id, name from $updateCollection where _id = 1", ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).executeQuery()
+      val resultSet =
+        connection.prepareCall(s"select _id, name from $updateCollection where _id = 1", ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).executeQuery()
       assertEquals(resultSet.getConcurrency, ResultSet.CONCUR_READ_ONLY)
       assert(resultSet.next())
       intercept[SQLException](resultSet.updateString("name", "b"))
@@ -1783,10 +1833,10 @@ class MongoDbResultSetSuite extends BaseJdbcSuite {
 
   test("an explicit CONCUR_READ_ONLY: prepareStatement and prepareCall with 4 arguments, execute and getResultSet, refreshRow throws") {
     withUpdateDocs {
-      val sql     = s"select _id, name from $updateCollection where _id = 1"
-      val type1   = ResultSet.TYPE_FORWARD_ONLY
-      val ro      = ResultSet.CONCUR_READ_ONLY
-      val holdable = ResultSet.CLOSE_CURSORS_AT_COMMIT
+      val sql         = s"select _id, name from $updateCollection where _id = 1"
+      val type1       = ResultSet.TYPE_FORWARD_ONLY
+      val ro          = ResultSet.CONCUR_READ_ONLY
+      val holdable    = ResultSet.CLOSE_CURSORS_AT_COMMIT
       val fromPrepare = connection.prepareStatement(sql, type1, ro, holdable).executeQuery()
       val fromCall    = connection.prepareCall(sql, type1, ro, holdable).executeQuery()
       val statement   = connection.createStatement(type1, ro)

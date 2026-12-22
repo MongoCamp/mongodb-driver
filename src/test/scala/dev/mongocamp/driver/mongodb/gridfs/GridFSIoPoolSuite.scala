@@ -4,11 +4,11 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 
@@ -36,7 +36,10 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     val previous = Thread.currentThread().getContextClassLoader
     val seen     = new LinkedBlockingQueue[(ClassLoader, Boolean)]()
     Thread.currentThread().setContextClassLoader(custom)
-    try GridFSIo.Executor.execute(() => seen.add((Thread.currentThread().getContextClassLoader, Thread.currentThread().isDaemon)))
+    try
+      GridFSIo.Executor.execute(
+        () => seen.add((Thread.currentThread().getContextClassLoader, Thread.currentThread().isDaemon))
+      )
     finally Thread.currentThread().setContextClassLoader(previous)
     val (loader, daemon) = seen.poll(timeoutSeconds, TimeUnit.SECONDS)
     assert(loader ne custom, "the pool thread inherited the submitter's context class loader")
@@ -46,10 +49,10 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
 
   test("the default I/O pool is unbounded: blocked tasks do not hold back later ones") {
     assertEquals(GridFSIo.maxThreads, Int.MaxValue)
-    val pool     = GridFSIo.newExecutor(None)
-    val total    = 40
-    val release  = new CountDownLatch(1)
-    val started  = new CountDownLatch(total)
+    val pool    = GridFSIo.newExecutor(None)
+    val total   = 40
+    val release = new CountDownLatch(1)
+    val started = new CountDownLatch(total)
     try {
       (1 to total).foreach {
         _ =>
@@ -94,7 +97,7 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
 
   test("download: the OutputStream is closed on an I/O thread") {
     val closeThreads = new LinkedBlockingQueue[String]()
-    val out = new OutputStream {
+    val out          = new OutputStream {
       override def write(b: Int): Unit = ()
       override def close(): Unit       = closeThreads.add(Thread.currentThread().getName)
     }
@@ -110,7 +113,7 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
 
   test("download: the OutputStream is closed on an I/O thread after onError") {
     val closeThreads = new LinkedBlockingQueue[String]()
-    val out = new OutputStream {
+    val out          = new OutputStream {
       override def write(b: Int): Unit = ()
       override def close(): Unit       = closeThreads.add(Thread.currentThread().getName)
     }
@@ -126,8 +129,8 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     val closed      = new CountDownLatch(1)
     val readEnded   = new CountDownLatch(1)
     val closes      = new AtomicInteger(0)
-    val in = new InputStream {
-      override def read(): Int = read(new Array[Byte](1), 0, 1)
+    val in          = new InputStream {
+      override def read(): Int                                   = read(new Array[Byte](1), 0, 1)
       override def read(b: Array[Byte], off: Int, len: Int): Int =
         try {
           readStarted.countDown()
@@ -142,7 +145,7 @@ class GridFSIoPoolSuite extends munit.FunSuite with GridFSObserverTestSupport {
     }
     var subscription: Subscription = null
     val errors                     = new AtomicInteger(0)
-    val observer = new Observer[ByteBuffer] {
+    val observer                   = new Observer[ByteBuffer] {
       override def onSubscribe(s: Subscription): Unit = subscription = s
       override def onNext(b: ByteBuffer): Unit        = ()
       override def onError(t: Throwable): Unit        = errors.incrementAndGet()

@@ -8,7 +8,7 @@ object TestSync {
   val TestCollectionSourceTargetName = "sync-test-source-target"
   val TestCollectionTwoWayName       = "sync-test-two-way"
 
-  val TestCollectionChangedName      = "sync-test-changed"
+  val TestCollectionChangedName = "sync-test-changed"
 
   // #region syncer-setup
   val mongoSyncer: MongoSyncer = {

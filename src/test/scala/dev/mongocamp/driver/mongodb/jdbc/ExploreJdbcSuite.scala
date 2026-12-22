@@ -1,7 +1,7 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
-import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb._
+import dev.mongocamp.driver.mongodb.jdbc.resultSet.MongoDbResultSet
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.TestServer
 import dev.mongocamp.driver.mongodb.BuildInfo
@@ -765,8 +765,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   }
 
   test("the server version is read once per connection") {
-    val meta = connection.getMetaData
-    val first = meta.getDatabaseMajorVersion
+    val meta   = connection.getMetaData
+    val first  = meta.getDatabaseMajorVersion
     val cached = connection.asInstanceOf[MongoJdbcConnection].serverBuildInfo
     assert(cached.isDefined)
     assertEquals(connection.getMetaData.getDatabaseMajorVersion, first)
@@ -781,9 +781,8 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
         own.serverBuildInfo = Some(info)
         intercept[java.sql.SQLException](read(own.getMetaData))
       }
-      finally {
+      finally
         own.close()
-      }
     }
     failing(Document("version" -> "x"))(_.getDatabaseMajorVersion)
     failing(Document("version" -> "x"))(_.getDatabaseMinorVersion)
@@ -805,7 +804,7 @@ class ExploreJdbcSuite extends BaseJdbcSuite {
   // independent of the server: the version under test is passed in by MONGODB_VERSION (CI matrix)
   test("the server version getters match MONGODB_VERSION when it is set") {
     TestServer.expectedVersion match {
-      case None => // MONGODB_VERSION not set, the buildInfo tests above apply
+      case None                        => // MONGODB_VERSION not set, the buildInfo tests above apply
       case Some((major, minor, patch)) =>
         val meta = connection.getMetaData
         assertEquals(meta.getDatabaseMajorVersion, major)

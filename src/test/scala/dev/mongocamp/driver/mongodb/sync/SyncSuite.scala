@@ -1,16 +1,16 @@
 package dev.mongocamp.driver.mongodb.sync
 
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.server.LocalServer
 import dev.mongocamp.driver.mongodb.sync.TestSync._
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase
-import dev.mongocamp.driver.mongodb._
 import munit.FunSuite
-import scala.jdk.CollectionConverters._
-import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonString
+import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.Updates.set
+import scala.jdk.CollectionConverters._
 
 class SyncSuite extends FunSuite {
 
@@ -83,13 +83,17 @@ class SyncSuite extends FunSuite {
   private val CustomIdCollection = "sync-test-custom-id"
 
   private def customIdDoc(idValue: org.mongodb.scala.bson.BsonValue, value: String) =
-    org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "customId" -> idValue, "value" -> org.mongodb.scala.bson.BsonString(value))
+    org.mongodb.scala.bson.collection.immutable
+      .Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "customId" -> idValue, "value" -> org.mongodb.scala.bson.BsonString(value))
 
   test("custom idColumnName replaces documents whose _id differs between source and target") {
     TestSync.resetCollection(CustomIdCollection)
     try {
       val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.SourceToTarget, idColumnName = "customId")
-      TestSync.mongoSyncer.source.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("c1"), "v1"), customIdDoc(BsonString("c2"), "v2"))).result()
+      TestSync.mongoSyncer.source
+        .collection(CustomIdCollection)
+        .insertMany(Seq(customIdDoc(BsonString("c1"), "v1"), customIdDoc(BsonString("c2"), "v2")))
+        .result()
       // counterpart with the same id column value but another _id
       val existing = customIdDoc(BsonString("c1"), "old")
       TestSync.mongoSyncer.target.collection(CustomIdCollection).insertOne(existing).result()
@@ -181,8 +185,14 @@ class SyncSuite extends FunSuite {
     TestSync.resetCollection(CustomIdCollection)
     try {
       val operation = MongoSyncOperation(CustomIdCollection, SyncDirection.TwoWay, idColumnName = "customId")
-      TestSync.mongoSyncer.source.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("a"), "1"), customIdDoc(BsonString("shared"), "s"))).result()
-      TestSync.mongoSyncer.target.collection(CustomIdCollection).insertMany(Seq(customIdDoc(BsonString("b"), "2"), customIdDoc(BsonString("shared"), "s"))).result()
+      TestSync.mongoSyncer.source
+        .collection(CustomIdCollection)
+        .insertMany(Seq(customIdDoc(BsonString("a"), "1"), customIdDoc(BsonString("shared"), "s")))
+        .result()
+      TestSync.mongoSyncer.target
+        .collection(CustomIdCollection)
+        .insertMany(Seq(customIdDoc(BsonString("b"), "2"), customIdDoc(BsonString("shared"), "s")))
+        .result()
       val results = operation.excecute(TestSync.mongoSyncer.source, TestSync.mongoSyncer.target)
       assert(results.forall(_.exception.isEmpty), results.toString)
       assertEquals(TestSync.sourceCount(CustomIdCollection), 3L)
@@ -247,7 +257,9 @@ class SyncSuite extends FunSuite {
     configure: MongoSyncOperation => Unit = _ => ()
   ): MongoSyncResult = {
     TestSync.resetCollection(BatchCollection)
-    val docs = (1 to count).map(i => org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "n" -> i))
+    val docs = (1 to count).map(
+      i => org.mongodb.scala.bson.collection.immutable.Document("_id" -> new org.mongodb.scala.bson.ObjectId(), "n" -> i)
+    )
     TestSync.mongoSyncer.source.collection(BatchCollection).insertMany(docs).result()
     val operation = MongoSyncOperation(BatchCollection, SyncDirection.SourceToTarget, batchSize = batchSize)
     operation.batchListener = size => sizes.add(size)
@@ -359,8 +371,8 @@ class SyncSuite extends FunSuite {
   }
 
   test("sync log keeps the stored class name and distinguishes empty from missing message") {
-    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
-    val markers = List("sync-log-class-name", "sync-log-empty-message")
+    val dao                                         = TestSync.mongoSyncer.MongoSyncResultDAO
+    val markers                                     = List("sync-log-class-name", "sync-log-empty-message")
     def stored(marker: String): StoredSyncException =
       dao.find(equal("collectionName", marker)).resultList().head.exception.get.asInstanceOf[StoredSyncException]
     try {
@@ -370,12 +382,15 @@ class SyncSuite extends FunSuite {
       assertEquals(stored(markers(0)).getMessage, "sync boom")
       assertEquals(stored(markers(1)).getMessage, "")
     }
-    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+    finally
+      markers.foreach(
+        m => dao.deleteMany(equal("collectionName", m)).result()
+      )
   }
 
   test("a stored exception written again keeps its original class name") {
-    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
-    val markers = List("sync-log-roundtrip-1", "sync-log-roundtrip-2")
+    val dao                                         = TestSync.mongoSyncer.MongoSyncResultDAO
+    val markers                                     = List("sync-log-roundtrip-1", "sync-log-roundtrip-2")
     def stored(marker: String): StoredSyncException =
       dao.find(equal("collectionName", marker)).resultList().head.exception.get.asInstanceOf[StoredSyncException]
     try {
@@ -386,7 +401,10 @@ class SyncSuite extends FunSuite {
       assertEquals(second.className, Some("java.lang.IllegalStateException"))
       assertEquals(second, first)
     }
-    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+    finally
+      markers.foreach(
+        m => dao.deleteMany(equal("collectionName", m)).result()
+      )
   }
 
   test("StoredSyncException equality, copy and toString include the class name") {
@@ -410,9 +428,9 @@ class SyncSuite extends FunSuite {
   }
 
   test("sync log decodes exceptions stored as plain string, without message and with null message") {
-    val dao     = TestSync.mongoSyncer.MongoSyncResultDAO
-    val coll    = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
-    val markers = List("sync-log-raw-plain", "sync-log-raw-missing", "sync-log-raw-null")
+    val dao                                                = TestSync.mongoSyncer.MongoSyncResultDAO
+    val coll                                               = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
+    val markers                                            = List("sync-log-raw-plain", "sync-log-raw-missing", "sync-log-raw-null")
     def raw(marker: String, exception: org.bson.BsonValue) =
       org.mongodb.scala.bson.collection.immutable.Document(
         "collectionName" -> marker,
@@ -440,13 +458,16 @@ class SyncSuite extends FunSuite {
       assertEquals(message(markers(1)), null)
       assertEquals(message(markers(2)), null)
     }
-    finally markers.foreach(m => dao.deleteMany(equal("collectionName", m)).result())
+    finally
+      markers.foreach(
+        m => dao.deleteMany(equal("collectionName", m)).result()
+      )
   }
 
   test("sync log reads the stored key acknowleged as acknowledged") {
-    val dao    = TestSync.mongoSyncer.MongoSyncResultDAO
-    val coll   = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
-    val marker = "sync-log-raw-acknowleged"
+    val dao      = TestSync.mongoSyncer.MongoSyncResultDAO
+    val coll     = TestSync.mongoSyncer.source.collection(MongoSyncOperation.SyncLogTableName)
+    val marker   = "sync-log-raw-acknowleged"
     val document = org.mongodb.scala.bson.collection.immutable.Document(
       "collectionName" -> marker,
       "syncDate"       -> new java.util.Date(),

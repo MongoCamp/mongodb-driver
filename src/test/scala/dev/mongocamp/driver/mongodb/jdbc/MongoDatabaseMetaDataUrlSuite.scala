@@ -52,16 +52,16 @@ class MongoDatabaseMetaDataUrlSuite extends munit.FunSuite {
 
   test("credentials never appear when the database name or query contains an at sign") {
     List(
-      "mongodb://u:p@h:1/db@x"                  -> "mongodb://h:1/db@x",
-      "mongodb://u:p@host:27017/db@x"           -> "mongodb://host:27017/db@x",
-      "mongodb://u:p@h1:1,h2:2/db@x"            -> "mongodb://h1:1,h2:2/db@x",
-      "mongodb://u:p@[::1]:27017/db@x"          -> "mongodb://[::1]:27017/db@x",
-      "mongodb://u:p@[::1]/db@x"                -> "mongodb://[::1]/db@x",
-      "mongodb://u:p@h:1/db#a@b"                -> "mongodb://h:1/db%23a@b",
-      "mongodb://u:p#q@h:1/db@x"                -> "mongodb://h:1/db@x",
-      "mongodb://u:p@h:1/db@x?replicaSet=rs"    -> "mongodb://h:1/db@x?replicaSet=rs",
-      "mongodb://u:p@host/db@x"                 -> "mongodb://host/db@x",
-      "mongodb+srv://u:p@c.example.com/db@x"    -> "mongodb+srv://c.example.com/db@x"
+      "mongodb://u:p@h:1/db@x"               -> "mongodb://h:1/db@x",
+      "mongodb://u:p@host:27017/db@x"        -> "mongodb://host:27017/db@x",
+      "mongodb://u:p@h1:1,h2:2/db@x"         -> "mongodb://h1:1,h2:2/db@x",
+      "mongodb://u:p@[::1]:27017/db@x"       -> "mongodb://[::1]:27017/db@x",
+      "mongodb://u:p@[::1]/db@x"             -> "mongodb://[::1]/db@x",
+      "mongodb://u:p@h:1/db#a@b"             -> "mongodb://h:1/db%23a@b",
+      "mongodb://u:p#q@h:1/db@x"             -> "mongodb://h:1/db@x",
+      "mongodb://u:p@h:1/db@x?replicaSet=rs" -> "mongodb://h:1/db@x?replicaSet=rs",
+      "mongodb://u:p@host/db@x"              -> "mongodb://host/db@x",
+      "mongodb+srv://u:p@c.example.com/db@x" -> "mongodb+srv://c.example.com/db@x"
     ).foreach {
       case (url, expected) =>
         assertEquals(strip(url), expected)

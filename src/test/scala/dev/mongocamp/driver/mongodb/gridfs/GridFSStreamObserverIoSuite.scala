@@ -1,14 +1,14 @@
 package dev.mongocamp.driver.mongodb.gridfs
 
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CancellationException
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration._
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext.Implicits.global
@@ -16,13 +16,15 @@ import scala.concurrent.ExecutionContext.Implicits.global
 /** A fatal error that is not a VirtualMachineError, so no code path treats it specially. */
 class GridFSFatalTestError extends LinkageError("fatal write error")
 
-/** The download observer writes on the I/O pool with one chunk in flight (default executor, nothing is replaced here). Blocking calls run in their own thread and latches are released in
-  * `finally`, so a failing test does not hang.
+/** The download observer writes on the I/O pool with one chunk in flight (default executor, nothing is replaced here). Blocking calls run in their own thread
+  * and latches are released in `finally`, so a failing test does not hang.
   */
 class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTestSupport {
 
   private def subscribed(out: TestOutput): (GridFSStreamObserver, StubSubscription) = {
-    val sub      = new StubSubscription(() => out.finishedWrites.get())
+    val sub = new StubSubscription(
+      () => out.finishedWrites.get()
+    )
     val observer = GridFSStreamObserver(out)
     observer.onSubscribe(sub)
     (observer, sub)
@@ -96,7 +98,9 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   test("50 chunks are written in order and done is the total") {
     val out             = new TestOutput()
     val (observer, sub) = subscribed(out)
-    val chunks          = (1 to 50).map(i => chunk(i))
+    val chunks          = (1 to 50).map(
+      i => chunk(i)
+    )
     publish(observer, sub, chunks)
     observer.onComplete()
     assertEquals(doneLength(observer), 200L)
@@ -162,7 +166,13 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   test("a failing write on chunk 3: chunk 4 is never requested and the error is the write error") {
     val out             = new TestOutput(failAt = 3)
     val (observer, sub) = subscribed(out)
-    publish(observer, sub, (1 to 3).map(i => chunk(i)))
+    publish(
+      observer,
+      sub,
+      (1 to 3).map(
+        i => chunk(i)
+      )
+    )
     assert(doneFailure(observer) eq out.failure)
     awaitLatch(sub.unsubscribed, "the subscription was not cancelled")
     // the initial request and one per successful write, none after the failure
@@ -173,9 +183,9 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   }
 
   test("onError while the write is blocked: done fails only after the write ended and the stream is closed") {
-    val out           = new TestOutput(blockAt = 1)
-    val (observer, _) = subscribed(out)
-    val boom          = new IllegalStateException("boom")
+    val out              = new TestOutput(blockAt = 1)
+    val (observer, _)    = subscribed(out)
+    val boom             = new IllegalStateException("boom")
     val (atDone, closes) = closesAtDone(out, observer)
     try {
       runInThread(observer.onNext(ByteBuffer.wrap(chunk(1))))
@@ -193,8 +203,8 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   }
 
   test("cancel while the write is blocked: the stream is closed before done fails with a CancellationException") {
-    val out           = new TestOutput(blockAt = 1)
-    val (observer, _) = subscribed(out)
+    val out              = new TestOutput(blockAt = 1)
+    val (observer, _)    = subscribed(out)
     val (atDone, closes) = closesAtDone(out, observer)
     try {
       runInThread(observer.onNext(ByteBuffer.wrap(chunk(1))))
@@ -225,7 +235,7 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
 
   test("a fatal error of the write fails done, closes the stream and reaches the pool thread") {
     val fatal = new GridFSFatalTestError
-    val out = new TestOutput() {
+    val out   = new TestOutput() {
       override def write(b: Array[Byte], off: Int, len: Int): Unit = throw fatal
     }
     val (observer, sub) = subscribed(out)
@@ -318,7 +328,10 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
       awaitLatch(sub.inRequest, "the second request did not start")
       val first  = runInThread(observer.cancel())
       val thrown = new LinkedBlockingQueue[Throwable]()
-      val second = runInThread(try observer.onNext(null) catch { case t: NullPointerException => thrown.add(t) })
+      val second = runInThread(
+        try observer.onNext(null)
+        catch { case t: NullPointerException => thrown.add(t) }
+      )
       awaitLatch(first, "cancel() waits for the running request")
       awaitLatch(second, "onNext(null) waits for the running request")
       assertEquals(thrown.size(), 1, "onNext(null) did not throw a NullPointerException")
@@ -331,9 +344,9 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   }
 
   test("a request that fails after a write ends the download: done fails, one unsubscribe, no further request") {
-    val out  = new TestOutput()
-    val boom = new IllegalStateException("request failed")
-    val sub = new StubSubscription(duringRequest = (_, n) => if (n == 2) throw boom)
+    val out      = new TestOutput()
+    val boom     = new IllegalStateException("request failed")
+    val sub      = new StubSubscription(duringRequest = (_, n) => if (n == 2) throw boom)
     val observer = GridFSStreamObserver(out)
     observer.onSubscribe(sub)
     observer.onNext(ByteBuffer.wrap(chunk(1)))
@@ -358,14 +371,15 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   }
 
   test("cancel() inside a request: the subscription is cancelled once, only after the request returned") {
-    val out            = new TestOutput()
-    val observer       = GridFSStreamObserver(out)
-    val unsubsInside   = new AtomicInteger(-1)
-    val sub = new StubSubscription(duringRequest = (stub, n) =>
-      if (n == 2) {
-        observer.cancel()
-        unsubsInside.set(stub.unsubscribes.get())
-      }
+    val out          = new TestOutput()
+    val observer     = GridFSStreamObserver(out)
+    val unsubsInside = new AtomicInteger(-1)
+    val sub          = new StubSubscription(duringRequest =
+      (stub, n) =>
+        if (n == 2) {
+          observer.cancel()
+          unsubsInside.set(stub.unsubscribes.get())
+        }
     )
     observer.onSubscribe(sub)
     observer.onNext(ByteBuffer.wrap(chunk(1)))
@@ -379,15 +393,16 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   }
 
   test("onError inside a request: done fails with that error, the subscription is not cancelled again and nothing overlaps") {
-    val out          = new TestOutput()
-    val observer     = GridFSStreamObserver(out)
-    val boom         = new IllegalStateException("boom")
-    val insideDone   = new CountDownLatch(1)
-    val sub = new StubSubscription(duringRequest = (_, n) =>
-      if (n == 2) {
-        try observer.onError(boom)
-        finally insideDone.countDown()
-      }
+    val out        = new TestOutput()
+    val observer   = GridFSStreamObserver(out)
+    val boom       = new IllegalStateException("boom")
+    val insideDone = new CountDownLatch(1)
+    val sub        = new StubSubscription(duringRequest =
+      (_, n) =>
+        if (n == 2) {
+          try observer.onError(boom)
+          finally insideDone.countDown()
+        }
     )
     observer.onSubscribe(sub)
     observer.onNext(ByteBuffer.wrap(chunk(1)))
@@ -400,13 +415,15 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
 
   test("a fatal error of close in onComplete without a write in flight reaches the pool thread's uncaught handler and fails done") {
     val fatal = new GridFSFatalTestError
-    val out = new TestOutput() {
+    val out   = new TestOutput() {
       override def close(): Unit = throw fatal
     }
     val (observer, _) = subscribed(out)
     val uncaught      = new LinkedBlockingQueue[Throwable]()
     val previous      = Thread.getDefaultUncaughtExceptionHandler
-    Thread.setDefaultUncaughtExceptionHandler((_, t) => uncaught.add(t))
+    Thread.setDefaultUncaughtExceptionHandler(
+      (_, t) => uncaught.add(t)
+    )
     try {
       // the close runs on the pool: onComplete itself returns normally
       observer.onComplete()
@@ -436,8 +453,10 @@ class GridFSStreamObserverIoSuite extends munit.FunSuite with GridFSObserverTest
   test("a second onSubscribe is cancelled and the first subscription stays active") {
     val out      = new TestOutput()
     val observer = GridFSStreamObserver(out)
-    val first    = new StubSubscription(() => out.finishedWrites.get())
-    val second   = new StubSubscription()
+    val first    = new StubSubscription(
+      () => out.finishedWrites.get()
+    )
+    val second = new StubSubscription()
     observer.onSubscribe(first)
     observer.onSubscribe(second)
     assertEquals(second.unsubscribes.get(), 1)

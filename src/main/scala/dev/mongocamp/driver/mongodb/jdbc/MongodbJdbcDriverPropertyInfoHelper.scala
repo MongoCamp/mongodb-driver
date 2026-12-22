@@ -14,10 +14,10 @@ object MongodbJdbcDriverPropertyInfoHelper {
   /** Connection property (also URL option): seconds a `getColumns` analysis is cached on the connection, `0` (default) turns the cache off. */
   val ColumnCacheSeconds = "columnCacheSeconds"
 
-  val AuthUser       = "user"
-  val AuthPassword   = "password"
-  val AuthDatabase   = "auth_database"
-  val DefaultAuthDB  = "admin"
+  val AuthUser      = "user"
+  val AuthPassword  = "password"
+  val AuthDatabase  = "auth_database"
+  val DefaultAuthDB = "admin"
   @deprecated("Use MongoConfig.DefaultApplicationName", "4.0.0")
   val DefaultAppName = "mongodb-driver"
 }
@@ -37,11 +37,22 @@ case class MongodbJdbcDriverPropertyInfoHelper() {
         Some("lenient: setAutoCommit(false) is accepted with a SQLWarning, strict: setAutoCommit(false) throws SQLFeatureNotSupportedException"),
         Some(Array(TransactionsLenient, TransactionsStrict))
       ),
-      createPropertyInfo(ColumnCacheSeconds, "0", Some("Seconds a DatabaseMetaData.getColumns analysis is cached on the connection, 0 turns the cache off. Every write on the connection clears the cache."))
+      createPropertyInfo(
+        ColumnCacheSeconds,
+        "0",
+        Some(
+          "Seconds a DatabaseMetaData.getColumns analysis is cached on the connection, 0 turns the cache off. Every write on the connection clears the cache."
+        )
+      )
     )
   }
 
-  private def createPropertyInfo(key: String, value: String, description: Option[String] = None, choices: Option[Array[String]] = None): java.sql.DriverPropertyInfo = {
+  private def createPropertyInfo(
+    key: String,
+    value: String,
+    description: Option[String] = None,
+    choices: Option[Array[String]] = None
+  ): java.sql.DriverPropertyInfo = {
     val prop = new java.sql.DriverPropertyInfo(key, value)
     description.foreach(prop.description = _)
     choices.foreach(prop.choices = _)

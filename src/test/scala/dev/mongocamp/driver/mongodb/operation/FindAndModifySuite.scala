@@ -28,7 +28,7 @@ class FindAndModifySuite extends BasePersonSuite with LazyLogging {
 
   test("findOneAndUpdate with ReturnDocument.AFTER returns updated document") {
     val original = PersonDAO.find().resultList().head
-    val after = PersonDAO
+    val after    = PersonDAO
       .findOneAndUpdate(equal("guid", original.guid), set("favoriteFruit", "after-peach"), FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER))
       .resultOption()
 

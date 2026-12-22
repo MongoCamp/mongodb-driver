@@ -3,9 +3,9 @@ package dev.mongocamp.driver.mongodb.json
 import io.circe.DecodingFailure
 import io.circe.Json
 
-/** Task 10b (RED until the seam exists): decoding valid date strings never takes the exception path, invalid strings keep the old `DecodingFailure`
-  * message. Needs the seam `CirceCodecs.dateParseFallbacks: java.util.concurrent.atomic.LongAdder` (`private[json]`, in the companion object
-  * `object CirceCodecs`), counted once per run of the old `Try` chain that is entered after the inspected parser threw.
+/** Task 10b (RED until the seam exists): decoding valid date strings never takes the exception path, invalid strings keep the old `DecodingFailure` message.
+  * Needs the seam `CirceCodecs.dateParseFallbacks: java.util.concurrent.atomic.LongAdder` (`private[json]`, in the companion object `object CirceCodecs`),
+  * counted once per run of the old `Try` chain that is entered after the inspected parser threw.
   */
 class DateDecodeSuite extends munit.FunSuite {
   import BsonJsonFixtures._
@@ -61,13 +61,7 @@ class DateDecodeSuite extends munit.FunSuite {
   }
 
   test("strings the inspected parser rejects run the old chain once and give its result or its message") {
-    List(
-      "2024-05-01t10:00:00z",
-      "2024-05-01T10:00:00z",
-      "2024-05-01t10:00",
-      "2024-05-01T10:00:00+0200",
-      "2024-05-01T10:00:00+02:00[Europe/Berlin]"
-    ).foreach {
+    List("2024-05-01t10:00:00z", "2024-05-01T10:00:00z", "2024-05-01t10:00", "2024-05-01T10:00:00+0200", "2024-05-01T10:00:00+02:00[Europe/Berlin]").foreach {
       s =>
         val reference = scala.util.Try(refZonedFromString(s)).toEither.left.map(_.getMessage)
         val before    = CirceCodecs.dateParseFallbacks.sum()

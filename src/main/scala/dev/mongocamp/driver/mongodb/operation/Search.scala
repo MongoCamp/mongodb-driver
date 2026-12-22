@@ -10,8 +10,8 @@ import org.mongodb.scala.bson.ObjectId
 import org.mongodb.scala.model.Filters._
 import org.mongodb.scala.ClientSession
 import org.mongodb.scala.DistinctObservable
-import org.mongodb.scala.FindObservable
 import org.mongodb.scala.Document
+import org.mongodb.scala.FindObservable
 import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 import scala.reflect.ClassTag

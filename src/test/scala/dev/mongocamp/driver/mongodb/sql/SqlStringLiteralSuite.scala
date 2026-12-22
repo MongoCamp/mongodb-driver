@@ -6,8 +6,8 @@ import dev.mongocamp.driver.mongodb.GenericObservable
 import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.documentToUntypedDocument
 
-/**
-  * Pins the semantics of string literals and LIKE in the SQL converter (release review, item 8). Tests labelled `characterization` passed before the message change.
+/** Pins the semantics of string literals and LIKE in the SQL converter (release review, item 8). Tests labelled `characterization` passed before the message
+  * change.
   */
 class SqlStringLiteralSuite extends BasePersonSuite {
 
@@ -119,7 +119,14 @@ class SqlStringLiteralSuite extends BasePersonSuite {
   }
 
   test("characterization: metacharacters in a LIKE pattern are literal (a.c does not match abc)") {
-    withCollection("literal-like-meta", Document("t" -> "a.c"), Document("t" -> "abc"), Document("t" -> "a+c"), Document("t" -> "aac"), Document("t" -> "(x)")) {
+    withCollection(
+      "literal-like-meta",
+      Document("t" -> "a.c"),
+      Document("t" -> "abc"),
+      Document("t" -> "a+c"),
+      Document("t" -> "aac"),
+      Document("t" -> "(x)")
+    ) {
       assertEquals(texts("select t from `literal-like-meta` where t like 'a.c'"), Set("a.c"))
       assertEquals(texts("select t from `literal-like-meta` where t like 'a+c'"), Set("a+c"))
       assertEquals(texts("select t from `literal-like-meta` where t like '(x)'"), Set("(x)"))

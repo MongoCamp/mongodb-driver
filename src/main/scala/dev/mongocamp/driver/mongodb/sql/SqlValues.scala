@@ -9,19 +9,19 @@ import java.util.Date
 import net.sf.jsqlparser.expression.operators.arithmetic.Concat
 import net.sf.jsqlparser.expression.operators.relational._
 import net.sf.jsqlparser.expression.ArrayConstructor
-import net.sf.jsqlparser.expression.Expression
-import net.sf.jsqlparser.expression.LongValue
-import net.sf.jsqlparser.expression.DoubleValue
-import net.sf.jsqlparser.expression.StringValue
 import net.sf.jsqlparser.expression.BooleanValue
+import net.sf.jsqlparser.expression.DateTimeLiteralExpression
 import net.sf.jsqlparser.expression.DateValue
+import net.sf.jsqlparser.expression.DoubleValue
+import net.sf.jsqlparser.expression.Expression
+import net.sf.jsqlparser.expression.JdbcNamedParameter
+import net.sf.jsqlparser.expression.LongValue
+import net.sf.jsqlparser.expression.NullValue
+import net.sf.jsqlparser.expression.SignedExpression
+import net.sf.jsqlparser.expression.StringValue
+import net.sf.jsqlparser.expression.TimeKeyExpression
 import net.sf.jsqlparser.expression.TimeValue
 import net.sf.jsqlparser.expression.TimestampValue
-import net.sf.jsqlparser.expression.DateTimeLiteralExpression
-import net.sf.jsqlparser.expression.NullValue
-import net.sf.jsqlparser.expression.TimeKeyExpression
-import net.sf.jsqlparser.expression.JdbcNamedParameter
-import net.sf.jsqlparser.expression.SignedExpression
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
@@ -35,47 +35,52 @@ private[sql] trait SqlValues {
       case e: DoubleValue => e.getValue
       case e: StringValue =>
         e.getNotExcapedValue
-      case e: BooleanValue   => e.getValue
-      case e: DateValue      => e.getValue
-      case e: TimeValue      => e.getValue
-      case e: TimestampValue => e.getValue
+      case e: BooleanValue                                                                      => e.getValue
+      case e: DateValue                                                                         => e.getValue
+      case e: TimeValue                                                                         => e.getValue
+      case e: TimestampValue                                                                    => e.getValue
       case e: DateTimeLiteralExpression if e.getType != DateTimeLiteralExpression.DateTime.TIME =>
         dateTimeLiteralToDate(e.getValue.stripPrefix("'").stripSuffix("'"))
-      case _: NullValue => null
-      case e: Concat                                 => Map("$concat" -> List(convertValue(e.getLeftExpression), convertValue(e.getRightExpression)))
+      case _: NullValue         => null
+      case e: Concat            => Map("$concat" -> List(convertValue(e.getLeftExpression), convertValue(e.getRightExpression)))
       case t: TimeKeyExpression =>
         // CURRENT_DATE is the start of the current day in the default time zone, like a DATE literal (dateTimeLiteralToDate)
         t.getStringValue.trim.toUpperCase(java.util.Locale.ROOT).stripSuffix("()").trim.replaceAll("\\s+", "_") match {
           case "CURRENT_TIMESTAMP" | "NOW" | "LOCALTIMESTAMP" => new Date()
           case "CURRENT_DATE"                                 => Date.from(LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant)
-          case other =>
+          case other                                          =>
             throw new SqlCommandNotSupportedException(s"$other is not supported, use CURRENT_TIMESTAMP, NOW() or CURRENT_DATE")
         }
       case f: net.sf.jsqlparser.expression.Function if isNowFunction(f) => new Date()
-      case e: net.sf.jsqlparser.schema.Column =>
+      case e: net.sf.jsqlparser.schema.Column                           =>
         // the parser splits a quoted "x.y" at the dot: the whole quoted text is the value, a bare b.c keeps the last part
         val raw    = e.getColumnName
         val full   = e.getFullyQualifiedName
         val quoted = full.nonEmpty && "\"`[".contains(full.head)
         val name   = if (quoted) unquoteParts(full) else unquoteName(raw)
         // a bare DEFAULT is the column default, which does not exist in MongoDB: it must not become the text "DEFAULT"
-        if (name == raw && raw.equalsIgnoreCase("DEFAULT")) throw new SqlCommandNotSupportedException("DEFAULT is not supported, omit the column or use a value")
+        if (name == raw && raw.equalsIgnoreCase("DEFAULT"))
+          throw new SqlCommandNotSupportedException("DEFAULT is not supported, omit the column or use a value")
         // LOCALTIME is parsed as a column too and is no supported time key
-        if (name == raw && raw.equalsIgnoreCase("LOCALTIME")) throw new SqlCommandNotSupportedException("LOCALTIME is not supported, use CURRENT_TIMESTAMP, NOW() or CURRENT_DATE")
+        if (name == raw && raw.equalsIgnoreCase("LOCALTIME"))
+          throw new SqlCommandNotSupportedException("LOCALTIME is not supported, use CURRENT_TIMESTAMP, NOW() or CURRENT_DATE")
         // a quoted value stays text, only a bare word is converted to a number or boolean
         // LOCALTIMESTAMP is parsed as a column and is the current time
         if (name == raw && raw.equalsIgnoreCase("LOCALTIMESTAMP")) new Date()
-        else if (name != raw) name else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
+        else if (name != raw) name
+        else Try(name.toInt).toOption.getOrElse(Try(name.toBoolean).toOption.getOrElse(name))
       case e: SignedExpression =>
         val inner = convertValue(unwrapSingle(e.getExpression))
         e.getSign match {
-          case '+' => inner
-          case '-' => negate(inner)
+          case '+'   => inner
+          case '-'   => negate(inner)
           case other => throw new IllegalArgumentException(s"not supported sign <$other>")
         }
       case e: ArrayConstructor =>
         if (containsPlaceholder(e)) {
-          throw new StructuredParameterException("a document or array parameter is not supported as an element of an array literal, pass the whole array as one parameter")
+          throw new StructuredParameterException(
+            "a document or array parameter is not supported as an element of an array literal, pass the whole array as one parameter"
+          )
         }
         e.toString
       case e: JdbcNamedParameter =>
@@ -101,13 +106,13 @@ private[sql] trait SqlValues {
 
   // the sign of a number literal (`-5`) is a SignedExpression around the number; a value that is no number keeps its old behaviour (the sign is ignored)
   private[sql] def negate(value: Any): Any = value match {
-    case l: Long                  => -l
-    case i: Int                   => -i
-    case d: Double                => -d
-    case d: java.math.BigDecimal  => d.negate()
-    case d: scala.math.BigDecimal => -d
-    case d: org.bson.BsonDouble   => new org.bson.BsonDouble(-d.getValue)
-    case d: org.bson.BsonDecimal128 => new org.bson.BsonDecimal128(negateDecimal128(d.getValue))
+    case l: Long                                          => -l
+    case i: Int                                           => -i
+    case d: Double                                        => -d
+    case d: java.math.BigDecimal                          => d.negate()
+    case d: scala.math.BigDecimal                         => -d
+    case d: org.bson.BsonDouble                           => new org.bson.BsonDouble(-d.getValue)
+    case d: org.bson.BsonDecimal128                       => new org.bson.BsonDecimal128(negateDecimal128(d.getValue))
     case _: org.bson.BsonDocument | _: org.bson.BsonArray =>
       throw new StructuredParameterException("a sign in front of a document or array parameter is not supported")
     case other => other
@@ -136,8 +141,11 @@ private[sql] trait SqlValues {
   // a document or array parameter inside an array literal (`[?, 2]`, `[[?], 2]`)
   private[sql] def containsPlaceholder(expression: Expression): Boolean = expression match {
     case _: JdbcNamedParameter => true
-    case a: ArrayConstructor                                => a.getExpressions.asScala.exists(e => containsPlaceholder(e.asInstanceOf[Expression]))
-    case _                                                  => false
+    case a: ArrayConstructor   =>
+      a.getExpressions.asScala.exists(
+        e => containsPlaceholder(e.asInstanceOf[Expression])
+      )
+    case _ => false
   }
 
   // a placeholder of a document or array parameter in a clause that cannot take it (select list, GROUP BY, ORDER BY, JOIN) would become a field name
@@ -148,11 +156,15 @@ private[sql] trait SqlValues {
           // quoted text and quoted names are no placeholders
           val unquoted = MongoSqlQueryHolder.QuotedTextPattern.replaceAllIn(t, "")
           structuredParameters.keys
-            .filterNot(name => scalarsAllowed && scalarParameter(name).isDefined)
-            .find(name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined)
+            .filterNot(
+              name => scalarsAllowed && scalarParameter(name).isDefined
+            )
+            .find(
+              name => (":" + name + "(?![A-Za-z0-9_])").r.findFirstIn(unquoted).isDefined
+            )
             .foreach {
-            name => throw new StructuredParameterException(s"${parameterKind(name)} is not supported in $clause")
-          }
+              name => throw new StructuredParameterException(s"${parameterKind(name)} is not supported in $clause")
+            }
       }
     }
   }
@@ -160,7 +172,7 @@ private[sql] trait SqlValues {
   // a bound double or decimal (NaN and the infinities included) is a scalar value; documents and arrays are not
   private[sql] def scalarParameter(name: String): Option[org.bson.BsonValue] = structuredParameters.get(name).filter {
     case _: org.bson.BsonDouble | _: org.bson.BsonDecimal128 => true
-    case _                                                    => false
+    case _                                                   => false
   }
 
   // the text of a double or decimal parameter as Java prints it (a decimal keeps its scale: 1.50)
@@ -186,7 +198,9 @@ private[sql] trait SqlValues {
         }
         catch {
           case _: ArithmeticException | _: NumberFormatException =>
-            throw new StructuredParameterException(s"the parameter ${scalarParameterText(value)} for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}")
+            throw new StructuredParameterException(
+              s"the parameter ${scalarParameterText(value)} for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}"
+            )
         }
       case p: JdbcNamedParameter =>
         throw new StructuredParameterException(s"${parameterKind(p.getName)} is not supported in LIMIT or OFFSET")
@@ -194,7 +208,7 @@ private[sql] trait SqlValues {
         convertValue(expression) match {
           // a decimal literal with a zero fractional part (`LIMIT 2.0`) is accepted like in 3.3.7
           case d: java.lang.Double if d.doubleValue().isWhole && d.doubleValue() >= 0 && d.doubleValue() <= Int.MaxValue => Integer.valueOf(d.intValue())
-          case n: java.lang.Number if !isIntegral(n) || n.longValue() < 0 || n.longValue() > Int.MaxValue =>
+          case n: java.lang.Number if !isIntegral(n) || n.longValue() < 0 || n.longValue() > Int.MaxValue                =>
             throw new IllegalArgumentException(s"the value $n for LIMIT or OFFSET must be an integer between 0 and ${Int.MaxValue}")
           case other => other
         }
@@ -209,7 +223,7 @@ private[sql] trait SqlValues {
   // values without time zone offset are interpreted in the default time zone like SQL TIMESTAMP without time zone in JDBC
   private[sql] def dateTimeLiteralToDate(value: String): Date = {
     val isoValue = value.trim.replace(' ', 'T')
-    val instant = Try(OffsetDateTime.parse(isoValue).toInstant)
+    val instant  = Try(OffsetDateTime.parse(isoValue).toInstant)
       .orElse(Try(LocalDateTime.parse(isoValue).atZone(ZoneId.systemDefault()).toInstant))
       .orElse(Try(LocalDate.parse(isoValue).atStartOfDay(ZoneId.systemDefault()).toInstant))
       .getOrElse(throw new IllegalArgumentException(s"not supported date value <$value>"))

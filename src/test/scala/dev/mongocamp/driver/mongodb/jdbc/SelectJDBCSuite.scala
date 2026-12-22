@@ -168,8 +168,8 @@ class SelectJDBCSuite extends BaseJdbcSuite {
   }
 
   test("characterization: select _id as docId returns the document id under the alias") {
-    val stmt       = connection.createStatement()
-    val idRs       = stmt.executeQuery("select _id from people where id = 1")
+    val stmt = connection.createStatement()
+    val idRs = stmt.executeQuery("select _id from people where id = 1")
     assert(idRs.next())
     val documentId = idRs.getString("_id")
     val rs         = stmt.executeQuery("select _id as docId from people where id = 1")
@@ -239,7 +239,6 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     intercept[java.sql.SQLException](ps.executeQuery())
   }
 
-
   test("a comparison of two bound parameters is a constant condition") {
     def count(sql: String, bind: java.sql.PreparedStatement => Unit): Int = {
       val ps = connection.prepareStatement(sql)
@@ -262,7 +261,6 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(count(sql, ps => { ps.setLong(1, -1L); ps.setLong(2, -1L) }), all)
   }
 
-
   // --- ResultSetMetaData column count vs labels (Task 11) ---
 
   private def assertConsistent(rs: ResultSet): List[String] = {
@@ -283,9 +281,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
   private def assertRowAgrees(rs: ResultSet, labels: List[String]): Unit = {
     labels.zipWithIndex.foreach {
       case (label, i) =>
-        val byIndex = rs.getObject(i + 1)
+        val byIndex     = rs.getObject(i + 1)
         val nullByIndex = rs.wasNull()
-        val byLabel = rs.getObject(label)
+        val byLabel     = rs.getObject(label)
         assertEquals(byIndex, byLabel, label)
         assertEquals(nullByIndex, rs.wasNull(), label)
     }
@@ -387,14 +385,12 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertRowAgrees(rs, labels)
   }
 
-
   // --- fix round 1 ---
 
   test("two columns with the same label are ambiguous") {
     withOrders {
-      val e = intercept[java.sql.SQLException](
-        connection.createStatement().executeQuery("select p.name, o.name from people p join t11_orders o on p.id = o.pid")
-      )
+      val e =
+        intercept[java.sql.SQLException](connection.createStatement().executeQuery("select p.name, o.name from people p join t11_orders o on p.id = o.pid"))
       assert(e.getMessage.contains("ambiguous column 'name', use an alias"), e.getMessage)
     }
   }
@@ -485,7 +481,6 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     }
   }
 
-
   // --- fix round 2 ---
 
   test("join with unaliased tables: results and metadata") {
@@ -529,7 +524,6 @@ class SelectJDBCSuite extends BaseJdbcSuite {
         assertEquals(count, 21, sql)
     }
   }
-
 
   // --- fix round 3 ---
 
@@ -616,8 +610,16 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     val grouped = longRows("select age, count(*) as cnt, sum(age) as s from people group by age order by age", "age", "cnt", "s")
     assertEquals(grouped.size, 21)
     assertEquals(longRows("select age, count(*) as cnt, sum(age) as s from people p group by age order by age", "age", "cnt", "s"), grouped)
-    assertEquals(longRows("select p.age, count(*) as cnt, sum(p.age) as s from people p group by p.age order by p.age desc", "age", "cnt", "s"), grouped.reverse)
-    assertEquals(longRows("select p.age, sum(p.age) from people p group by p.age order by p.age", "age", "sum(p.age)"), grouped.map(r => List(r.head, r(2))))
+    assertEquals(
+      longRows("select p.age, count(*) as cnt, sum(p.age) as s from people p group by p.age order by p.age desc", "age", "cnt", "s"),
+      grouped.reverse
+    )
+    assertEquals(
+      longRows("select p.age, sum(p.age) from people p group by p.age order by p.age", "age", "sum(p.age)"),
+      grouped.map(
+        r => List(r.head, r(2))
+      )
+    )
     assertEquals(
       longRows("select p.age, count(*) as cnt from people p group by p.age having p.age > 30 order by p.age", "age", "cnt"),
       grouped.filter(_.head > 30).map(_.take(2))
@@ -636,7 +638,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
         List(List(24L, 6L, 1L), List(25L, 5L, 2L), List(40L, 6L, 1L))
       )
       intercept[java.sql.SQLException](connection.createStatement().executeQuery(s"select p.age, o.age, count(*) $r4Join group by p.age, o.age"))
-      intercept[java.sql.SQLException](connection.createStatement().executeQuery(s"select o.oid from people p join $r4Orders o on p.id = o.pid where $r4Orders.total > 1"))
+      intercept[java.sql.SQLException](
+        connection.createStatement().executeQuery(s"select o.oid from people p join $r4Orders o on p.id = o.pid where $r4Orders.total > 1")
+      )
     }
   }
 
@@ -671,7 +675,12 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assertEquals(stringRows("select distinct name from people p where p.id <= 3 order by name desc", "name"), names.reverse)
     assertEquals(stringRows("select name as age from people where id <= 3 order by age", "age"), names)
     val grouped = longRows("select age, count(*) as cnt from people group by age order by age", "age", "cnt")
-    assertEquals(longRows("select age, count(*) as cnt from people group by age order by cnt desc, age", "age", "cnt"), grouped.sortBy(r => (-r(1), r.head)))
+    assertEquals(
+      longRows("select age, count(*) as cnt from people group by age order by cnt desc, age", "age", "cnt"),
+      grouped.sortBy(
+        r => (-r(1), r.head)
+      )
+    )
     assertEquals(longRows("select age, count(*) as cnt from people group by age having cnt > 10 order by age", "age", "cnt"), grouped.filter(_(1) > 10))
   }
 
@@ -816,7 +825,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     val perGroup = longRows("select age, gender, count(*) as c from people group by age, gender", "age", "c")
     assertEquals(
       longRows("select distinct age, count(*) as c from people group by age, gender order by age, c", "age", "c"),
-      perGroup.distinct.sortBy(r => (r.head, r(1)))
+      perGroup.distinct.sortBy(
+        r => (r.head, r(1))
+      )
     )
   }
 
@@ -827,7 +838,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     assert(e.getMessage.contains("ORDER BY with DISTINCT needs a selected column"), e.getMessage)
     assertEquals(
       longRows("select distinct age, count(*) as c from people group by age, gender order by age desc, c", "age", "c"),
-      longRows("select age, gender, count(*) as c from people group by age, gender", "age", "c").distinct.sortBy(r => (-r.head, r(1)))
+      longRows("select age, gender, count(*) as c from people group by age, gender", "age", "c").distinct.sortBy(
+        r => (-r.head, r(1))
+      )
     )
   }
 
@@ -838,7 +851,13 @@ class SelectJDBCSuite extends BaseJdbcSuite {
       val dao = TestDatabase.provider.dao(r5Items)
       dao.insertOne(Document("account" -> org.mongodb.scala.bson.BsonNull(), "discount" -> 5, "grp" -> 2)).result()
       assertEquals(
-        longRows(s"select count(distinct account) as ca, count(account) as cn, count(*) as c, sum(distinct discount) as sd from $r5Items", "ca", "cn", "c", "sd"),
+        longRows(
+          s"select count(distinct account) as ca, count(account) as cn, count(*) as c, sum(distinct discount) as sd from $r5Items",
+          "ca",
+          "cn",
+          "c",
+          "sd"
+        ),
         List(List(2L, 3L, 4L, 13L))
       )
       assertEquals(
@@ -950,7 +969,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
   }
 
   test("functions and arithmetic of the select list are columns of the ResultSet, by label") {
-    val rs = connection.createStatement().executeQuery("select lower(name) as n, upper(gender) || '!', age + 1 as next, coalesce(stringNumber, 'none') as sn from people where id = 1")
+    val rs = connection
+      .createStatement()
+      .executeQuery("select lower(name) as n, upper(gender) || '!', age + 1 as next, coalesce(stringNumber, 'none') as sn from people where id = 1")
     val md = rs.getMetaData
     assertEquals((1 to md.getColumnCount).map(md.getColumnLabel).toList, List("n", "upper(gender) || '!'", "next", "sn"))
     assertEquals((1 to md.getColumnCount).map(md.getColumnName).toList, List("n", "upper(gender) || '!'", "next", "sn"))
@@ -993,9 +1014,19 @@ class SelectJDBCSuite extends BaseJdbcSuite {
   test("M3: JDBC returns the right rows for a chain of 300 OR terms") {
     val dao = TestDatabase.provider.dao("jdbc_or_chain")
     dao.drop().result()
-    dao.insertMany((1 to 400).map(i => Document("n" -> i))).result()
-    val where = (1 to 300).map(i => s"n = $i").mkString(" OR ")
-    val rs    = connection.createStatement().executeQuery(s"select n from jdbc_or_chain where $where")
+    dao
+      .insertMany(
+        (1 to 400).map(
+          i => Document("n" -> i)
+        )
+      )
+      .result()
+    val where = (1 to 300)
+      .map(
+        i => s"n = $i"
+      )
+      .mkString(" OR ")
+    val rs = connection.createStatement().executeQuery(s"select n from jdbc_or_chain where $where")
     assertEquals(countRows(rs), 300)
     dao.drop().result()
   }
@@ -1003,9 +1034,19 @@ class SelectJDBCSuite extends BaseJdbcSuite {
   test("M3: JDBC handles 20000 OR terms without an Error and rejects 20000 nested parentheses with an SQLException") {
     val dao = TestDatabase.provider.dao("jdbc_or_chain")
     dao.drop().result()
-    dao.insertMany((1 to 400).map(i => Document("n" -> i))).result()
-    val deepOr = (1 to 20000).map(i => s"n = $i").mkString(" OR ")
-    val rs     = connection.createStatement().executeQuery(s"select n from jdbc_or_chain where $deepOr")
+    dao
+      .insertMany(
+        (1 to 400).map(
+          i => Document("n" -> i)
+        )
+      )
+      .result()
+    val deepOr = (1 to 20000)
+      .map(
+        i => s"n = $i"
+      )
+      .mkString(" OR ")
+    val rs = connection.createStatement().executeQuery(s"select n from jdbc_or_chain where $deepOr")
     assertEquals(countRows(rs), 400)
     val deepParen = "(" * 20000 + "n = 1" + ")" * 20000
     intercept[java.sql.SQLException](connection.createStatement().executeQuery(s"select n from jdbc_or_chain where $deepParen"))
@@ -1034,7 +1075,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     dao.drop().result()
     dao.insertOne(Document("id" -> 1, "total" -> 10)).result()
     try {
-      val rs = connection.createStatement().executeQuery("select p.id, o.total from people p left join t27b_jdbc_orders o on p.id = o.id where p.id in (1, 2) order by p.id")
+      val rs = connection
+        .createStatement()
+        .executeQuery("select p.id, o.total from people p left join t27b_jdbc_orders o on p.id = o.id where p.id in (1, 2) order by p.id")
       assert(rs.next())
       assertEquals(rs.getInt("total"), 10)
       assert(rs.next())
@@ -1073,7 +1116,9 @@ class SelectJDBCSuite extends BaseJdbcSuite {
     dao.drop().result()
     dao.insertOne(Document("pid" -> 1, "total" -> 10)).result()
     try {
-      val rs = connection.createStatement().executeQuery("select \"a.b\".name, \"o.x\".total from people \"a.b\" join t28_jdbc_orders \"o.x\" on \"a.b\".id = \"o.x\".pid where \"a.b\".id = 1")
+      val rs = connection
+        .createStatement()
+        .executeQuery("select \"a.b\".name, \"o.x\".total from people \"a.b\" join t28_jdbc_orders \"o.x\" on \"a.b\".id = \"o.x\".pid where \"a.b\".id = 1")
       assert(rs.next())
       assertEquals(rs.getString("name"), "Bowen Leon")
       assertEquals(rs.getString("total"), "10")

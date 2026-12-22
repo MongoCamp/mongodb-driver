@@ -1,6 +1,7 @@
 package dev.mongocamp.driver.mongodb.dao
 
 import better.files.File
+import com.typesafe.config.ConfigFactory
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.test.ImportTempFiles
 import dev.mongocamp.driver.mongodb.test.TestDatabase
@@ -8,7 +9,6 @@ import dev.mongocamp.driver.MongoImplicits
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import com.typesafe.config.ConfigFactory
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -56,7 +56,9 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
     finally Files.deleteIfExists(path)
   }
 
-  private def docLines(count: Int, idOffset: Int = 0): Seq[String] = (0 until count).map(i => s"""{ "_id" : ${i + idOffset}, "value" : "v${i + idOffset}" }""")
+  private def docLines(count: Int, idOffset: Int = 0): Seq[String] = (0 until count).map(
+    i => s"""{ "_id" : ${i + idOffset}, "value" : "v${i + idOffset}" }"""
+  )
 
   private def count(dao: MongoDAO[Document]): Long = dao.count().result(maxWait)
 
@@ -72,7 +74,12 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
             val result = dao.importJsonFile(path.toUri.toURL).result(maxWait)
             assertEquals(result.getInsertedCount, 3)
             assertEquals(count(dao), 3L)
-            assertEquals(ImportTempFiles.leaked(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
+            assertEquals(
+              ImportTempFiles.leaked(before)(
+                bytes => new String(bytes, "UTF-8").contains(marker)
+              ),
+              Set.empty[String]
+            )
         }
     }
   }
@@ -98,7 +105,12 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
           val result = dao.importJsonFile(java.net.URI.create(s"http://localhost:$port/good.json").toURL).result(maxWait)
           assertEquals(result.getInsertedCount, 1)
           assertEquals(count(dao), 1L)
-          assertEquals(ImportTempFiles.leaked(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
+          assertEquals(
+            ImportTempFiles.leaked(before)(
+              bytes => new String(bytes, "UTF-8").contains(marker)
+            ),
+            Set.empty[String]
+          )
       }
     }
     finally server.stop(0)
@@ -204,7 +216,7 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
   test("importJsonFile parses batch k + 1 only after batch k was handed to the write") {
     withDao("parse-order") {
       dao =>
-        val parsed       = new AtomicInteger(0)
+        val parsed        = new AtomicInteger(0)
         val parsedAtBatch = new CopyOnWriteArrayList[Int]()
         dao.importParseListener = (_: Int) => { parsed.incrementAndGet(); () }
         dao.importBatchListener = (_: Int) => { parsedAtBatch.add(parsed.get()); () }
@@ -306,7 +318,12 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
           val port       = server.getAddress.getPort
           val observable = dao.importJsonFile(java.net.URI.create(s"http://localhost:$port/dup.json").toURL)
           intercept[com.mongodb.MongoBulkWriteException](observable.result(maxWait))
-          assertEquals(ImportTempFiles.leaked(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
+          assertEquals(
+            ImportTempFiles.leaked(before)(
+              bytes => new String(bytes, "UTF-8").contains(marker)
+            ),
+            Set.empty[String]
+          )
       }
     }
     finally server.stop(0)
@@ -334,7 +351,9 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
     while (Files.exists(path) && System.nanoTime() < deadline) {
       System.gc()
       // allocate garbage between the collections, so a collector that defers the work has a reason to run
-      (0 until 16).foreach(_ => new Array[Byte](1024 * 1024))
+      (0 until 16).foreach(
+        _ => new Array[Byte](1024 * 1024)
+      )
       Thread.sleep(100)
     }
     assert(!Files.exists(path), s"snapshot left: $path")
@@ -352,12 +371,14 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
   private def subscribeWithoutRequest(dao: MongoDAO[Document], path: Path): Path = {
     val snapshots = new CopyOnWriteArrayList[Path]()
     dao.importSnapshotListener = (snapshot: Path) => { snapshots.add(snapshot); () }
-    dao.importJsonFile(File(path), 4).subscribe(new Observer[BulkWriteResult] {
-      override def onSubscribe(subscription: Subscription): Unit = ()
-      override def onNext(result: BulkWriteResult): Unit         = ()
-      override def onError(e: Throwable): Unit                   = ()
-      override def onComplete(): Unit                            = ()
-    })
+    dao
+      .importJsonFile(File(path), 4)
+      .subscribe(new Observer[BulkWriteResult] {
+        override def onSubscribe(subscription: Subscription): Unit = ()
+        override def onNext(result: BulkWriteResult): Unit         = ()
+        override def onError(e: Throwable): Unit                   = ()
+        override def onComplete(): Unit                            = ()
+      })
     snapshots.get(0)
   }
 
@@ -406,12 +427,14 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
         }
         withFile(docLines(10)) {
           path =>
-            dao.importJsonFile(File(path), 4).subscribe(new Observer[BulkWriteResult] {
-              override def onSubscribe(s: Subscription): Unit    = { subscription.set(s); s.request(1) }
-              override def onNext(result: BulkWriteResult): Unit = { signals.add("next"); () }
-              override def onError(e: Throwable): Unit           = { signals.add("error"); () }
-              override def onComplete(): Unit                    = { signals.add("complete"); () }
-            })
+            dao
+              .importJsonFile(File(path), 4)
+              .subscribe(new Observer[BulkWriteResult] {
+                override def onSubscribe(s: Subscription): Unit    = { subscription.set(s); s.request(1) }
+                override def onNext(result: BulkWriteResult): Unit = { signals.add("next"); () }
+                override def onError(e: Throwable): Unit           = { signals.add("error"); () }
+                override def onComplete(): Unit                    = { signals.add("complete"); () }
+              })
             assert(cancelled.await(maxWait.toSeconds, TimeUnit.SECONDS))
             assert(!Files.exists(snapshots.get(0)), s"snapshot left: ${snapshots.get(0)}")
             // a batch that is running while the cancel arrives is the only one that may be written
@@ -444,12 +467,14 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
         try {
           withFile(docLines(10)) {
             path =>
-              dao.importJsonFile(File(path), 4).subscribe(new Observer[BulkWriteResult] {
-                override def onSubscribe(s: Subscription): Unit    = s.request(1)
-                override def onNext(result: BulkWriteResult): Unit = { signals.incrementAndGet(); () }
-                override def onError(e: Throwable): Unit           = { errors.add(e); signals.incrementAndGet(); done.countDown() }
-                override def onComplete(): Unit                    = { signals.incrementAndGet(); () }
-              })
+              dao
+                .importJsonFile(File(path), 4)
+                .subscribe(new Observer[BulkWriteResult] {
+                  override def onSubscribe(s: Subscription): Unit    = s.request(1)
+                  override def onNext(result: BulkWriteResult): Unit = { signals.incrementAndGet(); () }
+                  override def onError(e: Throwable): Unit           = { errors.add(e); signals.incrementAndGet(); done.countDown() }
+                  override def onComplete(): Unit                    = { signals.incrementAndGet(); () }
+                })
               assert(done.await(maxWait.toSeconds, TimeUnit.SECONDS))
               assertEquals(errors.size, 1)
               assert(errors.get(0).isInstanceOf[RejectedExecutionException], errors.get(0).toString)
@@ -474,12 +499,14 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
         dao.importBatchListener = (size: Int) => { sizes.add(size); batchStarted.countDown() }
         withFile(docLines(5000)) {
           path =>
-            dao.importJsonFile(File(path), 2500).subscribe(new Observer[BulkWriteResult] {
-              override def onSubscribe(s: Subscription): Unit    = { subscription.set(s); s.request(1) }
-              override def onNext(result: BulkWriteResult): Unit = { signals.add("next"); () }
-              override def onError(e: Throwable): Unit           = { signals.add("error"); () }
-              override def onComplete(): Unit                    = { signals.add("complete"); () }
-            })
+            dao
+              .importJsonFile(File(path), 2500)
+              .subscribe(new Observer[BulkWriteResult] {
+                override def onSubscribe(s: Subscription): Unit    = { subscription.set(s); s.request(1) }
+                override def onNext(result: BulkWriteResult): Unit = { signals.add("next"); () }
+                override def onError(e: Throwable): Unit           = { signals.add("error"); () }
+                override def onComplete(): Unit                    = { signals.add("complete"); () }
+              })
             assert(batchStarted.await(maxWait.toSeconds, TimeUnit.SECONDS))
             subscription.get().unsubscribe()
             val deadline = System.nanoTime() + maxWait.toNanos
@@ -501,12 +528,14 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
         dao.importSnapshotListener = (path: Path) => { snapshots.add(path); () }
         withFile(docLines(10)) {
           path =>
-            dao.importJsonFile(File(path), 4).subscribe(new Observer[BulkWriteResult] {
-              override def onSubscribe(s: Subscription): Unit    = s.request(0)
-              override def onNext(result: BulkWriteResult): Unit = ()
-              override def onError(e: Throwable): Unit           = { errors.add(e); () }
-              override def onComplete(): Unit                    = ()
-            })
+            dao
+              .importJsonFile(File(path), 4)
+              .subscribe(new Observer[BulkWriteResult] {
+                override def onSubscribe(s: Subscription): Unit    = s.request(0)
+                override def onNext(result: BulkWriteResult): Unit = ()
+                override def onError(e: Throwable): Unit           = { errors.add(e); () }
+                override def onComplete(): Unit                    = ()
+              })
             assertEquals(errors.size, 1)
             assert(errors.get(0).isInstanceOf[IllegalArgumentException], errors.get(0).toString)
             assert(!Files.exists(snapshots.get(0)), s"snapshot left: ${snapshots.get(0)}")
@@ -582,7 +611,7 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
 
   test("the result merger shifts the indices by the offset of the batch and sums the counts") {
     val merger = new MongoDAO.ImportResultMerger()
-    val first = com.mongodb.bulk.BulkWriteResult.acknowledged(
+    val first  = com.mongodb.bulk.BulkWriteResult.acknowledged(
       2,
       0,
       0,
@@ -608,10 +637,7 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
 
   test("the result merger of an unacknowledged batch yields an unacknowledged result") {
     val merger = new MongoDAO.ImportResultMerger()
-    merger.add(
-      com.mongodb.bulk.BulkWriteResult.acknowledged(1, 0, 0, 0, java.util.Collections.emptyList(), java.util.Collections.emptyList()),
-      0
-    )
+    merger.add(com.mongodb.bulk.BulkWriteResult.acknowledged(1, 0, 0, 0, java.util.Collections.emptyList(), java.util.Collections.emptyList()), 0)
     merger.add(com.mongodb.bulk.BulkWriteResult.unacknowledged(), 1)
     assert(!merger.result().wasAcknowledged())
   }
@@ -632,7 +658,7 @@ class ImportJsonFileSuite extends munit.FunSuite with MongoImplicits {
               .subscribe(new Observer[BulkWriteResult] {
                 override def onSubscribe(subscription: Subscription): Unit = subscription.request(1)
                 override def onNext(result: BulkWriteResult): Unit         = throw failure
-                override def onError(e: Throwable): Unit = {
+                override def onError(e: Throwable): Unit                   = {
                   errors.add(e)
                   done.countDown()
                 }

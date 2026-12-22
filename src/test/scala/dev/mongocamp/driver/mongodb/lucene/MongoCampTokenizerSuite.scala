@@ -93,7 +93,7 @@ class MongoCampTokenizerSuite extends munit.FunSuite {
 
   test("analyzer creates a tokenizer for each thread") {
     val createdTokenizers = new java.util.concurrent.CopyOnWriteArrayList[Tokenizer]()
-    val analyzer = new MongoCampLuceneAnalyzer(tokenizerFactory = () => {
+    val analyzer          = new MongoCampLuceneAnalyzer(tokenizerFactory = () => {
       val tokenizer = new MongoCampTokenizer(255)
       createdTokenizers.add(tokenizer)
       tokenizer
@@ -102,7 +102,7 @@ class MongoCampTokenizerSuite extends munit.FunSuite {
     assertEquals(tokens("c d", analyzer).map(_._1), List("c", "d"))
     assertEquals(createdTokenizers.size(), 1)
     var otherThreadResult: Try[List[String]] = null
-    val thread = new Thread(
+    val thread                               = new Thread(
       () => otherThreadResult = Try(tokens("e f", analyzer).map(_._1))
     )
     thread.start()
@@ -118,7 +118,7 @@ class MongoCampTokenizerSuite extends munit.FunSuite {
     val analyzer        = new MongoCampLuceneAnalyzer(tokenizerFactory = () => sharedTokenizer)
     assertEquals(tokens("a b", analyzer).map(_._1), List("a", "b"))
     var otherThreadResult: Try[List[String]] = null
-    val thread = new Thread(
+    val thread                               = new Thread(
       () => otherThreadResult = Try(tokens("c d", analyzer).map(_._1))
     )
     thread.start()
@@ -196,7 +196,9 @@ class MongoCampTokenizerSuite extends munit.FunSuite {
   test("surrogate pair at the chunk border stays intact") {
     val result = directTokens(3, "ab\uD83D\uDE00c")
     assertEquals(result, List("ab", "\uD83D\uDE00c"))
-    result.foreach(t => assertEquals(new String(t.codePoints().toArray, 0, t.codePointCount(0, t.length())), t))
+    result.foreach(
+      t => assertEquals(new String(t.codePoints().toArray, 0, t.codePointCount(0, t.length())), t)
+    )
   }
 
   test("maxTokenLength 1 with emoji terminates") {
