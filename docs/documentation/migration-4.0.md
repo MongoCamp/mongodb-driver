@@ -17,6 +17,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Lucene
 
+* **Breaking:** an all-digit value with a leading zero (`plz:01067`, also quoted) is text. 3.3.7 interpreted it as a date (`01067` became a date in the year 1067). Plain numbers like `0` and `0.5` are still numbers. The workaround `searchWithValueAndString` is no longer needed for these values.
 * **Breaking:** boolean clauses are mapped by their `occur`, independent of their order (3.3.7 mapped them by position). One clause gives the clause itself, several give `{"$and": [...]}`, a negated group gives `{"$nor": [<group>]}`.
   * L1: an exclusion after another term is enforced. `name:x -status:deleted` was `{"$or": [name = x, status != deleted]}` and is now `name = x AND status != deleted`. `*:* -status:deleted` was `{"$or": [{}, status != deleted]}` (all documents) and is now `status != deleted`.
   * L3: a negated group follows De Morgan. `-(a:x AND b:y OR c:z)` was `{"$and": [{"$nor": [c = z]}]}` (only `c` was negated) and is now `NOT (a = x AND b = y)`, as Lucene evaluates `+a +b c` (the optional `c` is ignored next to required clauses).
@@ -163,7 +164,7 @@ This page lists every change in 4.0.0 that a caller of 3.3.7 can see, grouped by
 
 ### Pagination
 
-* A pagination result with a missing facet metadata or data entry returns an empty page instead of throwing `NoSuchElementException`.
+* **Breaking:** `MongoPaginatedAggregation.paginate` loads the page and the total count with two queries (pipeline with `$skip` and `$limit`, pipeline with `$count`) instead of one `$facet`, so a page is no longer limited by the 16 MB size of one result document. The two queries are not a snapshot: documents that change between them can make the total differ from the page.
 * **Breaking:** `foreach` of `MongoPaginatedFilter` and `MongoPaginatedAggregation` streams all documents over one cursor (`rows` is the batch size) instead of paging with `skip` and a count query. Changes made while iterating can now be seen or missed like with any cursor. The callback runs on the calling thread.
 * **Breaking:** `foreach(rows)` with `rows < 1` throws a `MongoCampPaginationException` (3.3.7 loaded everything in one page). The default `foreach` reads `dev.mongocamp.mongodb.pagination.rows` and throws as well if the configured value is below 1.
 * **Breaking:** the trait `MongoPagination` has two new abstract members, `maxWait` and `cursor(rows)`. Custom implementations must provide them.
