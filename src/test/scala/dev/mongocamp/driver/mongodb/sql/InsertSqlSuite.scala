@@ -390,6 +390,18 @@ class InsertSqlSuite extends BasePersonSuite {
     dao.drop().resultList()
   }
 
+  test("DB2 style CURRENT TIMESTAMP and CURRENT DATE and a precision CURRENT_TIMESTAMP(3) are the current time") {
+    val dao = TestDatabase.provider.dao("insert_time_keys")
+    dao.drop().resultList()
+    val before = System.currentTimeMillis()
+    MongoSqlQueryHolder("INSERT INTO insert_time_keys (d, ts, p, l) VALUES (CURRENT DATE, CURRENT TIMESTAMP, CURRENT_TIMESTAMP(3), LOCALTIMESTAMP(3))").run(TestDatabase.provider).resultList()
+    val document = dao.find().resultList().head
+    val today    = java.time.LocalDate.now(java.time.ZoneId.systemDefault()).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli
+    assertEquals(document("d").asDateTime().getValue, today)
+    List("ts", "p", "l").foreach(key => assert(document(key).asDateTime().getValue >= before - 1000, key))
+    dao.drop().resultList()
+  }
+
   test("M3 DEFAULT, LOCALTIME and CURRENT_TIME are rejected instead of stored as text") {
     List("default", "localtime", "current_time").foreach {
       value =>
