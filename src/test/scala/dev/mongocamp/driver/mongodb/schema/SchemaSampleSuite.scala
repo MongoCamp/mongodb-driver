@@ -179,9 +179,9 @@ class SchemaSampleSuite extends munit.FunSuite {
     withDocuments("collision", Seq(Document("node" -> Document("a" -> 1)), Document("node" -> arr(new BsonDocument("node", new BsonDocument("b", new BsonInt32(1))))))) {
       dao =>
         val schema = detectSchema(dao)
-        val oneOf  = rootProperties(schema)("node")("oneOf").asInstanceOf[List[Map[String, Any]]]
-        val objectRef = oneOf.flatMap(_.get("$ref")).head.toString.stripPrefix("#/$defs/")
-        val itemsRef  = oneOf.flatMap(_.get("items")).head.asInstanceOf[Map[String, Any]]("$ref").toString.stripPrefix("#/$defs/")
+        val anyOf  = rootProperties(schema)("node")("anyOf").asInstanceOf[List[Map[String, Any]]]
+        val objectRef = anyOf.flatMap(_.get("$ref")).head.toString.stripPrefix("#/$defs/")
+        val itemsRef  = anyOf.flatMap(_.get("items")).head.asInstanceOf[Map[String, Any]]("$ref").toString.stripPrefix("#/$defs/")
         assert(objectRef != itemsRef)
         assertEquals(schema.`$defs`(objectRef).properties.keySet, Set("a"))
         val itemProperties = schema.`$defs`(itemsRef).properties
@@ -193,14 +193,14 @@ class SchemaSampleSuite extends munit.FunSuite {
     }
   }
 
-  test("mixed string and object element types give items oneOf with a $ref that resolves") {
+  test("mixed string and object element types give items anyOf with a $ref that resolves") {
     withDocuments("mixedobject", Seq(Document("x" -> arr(new BsonDocument("k", new BsonInt32(1)), new BsonString("a"))))) {
       dao =>
         val schema = detectSchema(dao)
-        val oneOf  = rootProperties(schema)("x")("items").asInstanceOf[Map[String, Any]]("oneOf").asInstanceOf[List[Map[String, Any]]]
-        assertEquals(oneOf.size, 2)
-        assert(oneOf.exists(_.get("type").contains("string")), oneOf.toString)
-        assert(oneOf.exists(_.contains("$ref")), oneOf.toString)
+        val anyOf  = rootProperties(schema)("x")("items").asInstanceOf[Map[String, Any]]("anyOf").asInstanceOf[List[Map[String, Any]]]
+        assertEquals(anyOf.size, 2)
+        assert(anyOf.exists(_.get("type").contains("string")), anyOf.toString)
+        assert(anyOf.exists(_.contains("$ref")), anyOf.toString)
         refNames(schema.toJson).foreach(name => assert(schema.`$defs`.contains(name), name))
     }
   }
@@ -218,10 +218,10 @@ class SchemaSampleSuite extends munit.FunSuite {
     withDocuments("objectandarray", Seq(Document("x" -> Document("a" -> 1)), Document("x" -> Seq(Document("b" -> "s"))))) {
       dao =>
         val schema = detectSchema(dao)
-        val oneOf  = rootProperties(schema)("x")("oneOf").asInstanceOf[List[Map[String, Any]]]
-        assertEquals(oneOf.size, 2)
-        val objectRef = oneOf.flatMap(_.get("$ref")).head.toString.stripPrefix("#/$defs/")
-        val itemsRef  = oneOf.flatMap(_.get("items")).head.asInstanceOf[Map[String, Any]]("$ref").toString.stripPrefix("#/$defs/")
+        val anyOf  = rootProperties(schema)("x")("anyOf").asInstanceOf[List[Map[String, Any]]]
+        assertEquals(anyOf.size, 2)
+        val objectRef = anyOf.flatMap(_.get("$ref")).head.toString.stripPrefix("#/$defs/")
+        val itemsRef  = anyOf.flatMap(_.get("items")).head.asInstanceOf[Map[String, Any]]("$ref").toString.stripPrefix("#/$defs/")
         assert(objectRef != itemsRef)
         assertEquals(schema.`$defs`(objectRef).properties.keySet, Set("a"))
         assertEquals(schema.`$defs`(itemsRef).properties.keySet, Set("b"))
@@ -246,13 +246,13 @@ class SchemaSampleSuite extends munit.FunSuite {
     }
   }
 
-  test("array of objects in oneOf has $ref and no type Error anywhere") {
+  test("array of objects in anyOf has $ref and no type Error anywhere") {
     val dao = newDao("oneofarray")
     try {
       dao.drop().result()
       dao.insertMany(Seq(Document("x" -> "text"), Document("x" -> Seq(Document("a" -> 1), Document("a" -> 2))))).result()
       val json = detect(dao)
-      assert(json.contains("oneOf"), json)
+      assert(json.contains("anyOf"), json)
       assert("\"items\":\\{\"\\$ref\":\"#/\\$defs/[^\"]+\"\\}".r.findFirstIn(json).isDefined, json)
       assert(!json.contains("\"Error\""), json)
     }
