@@ -89,6 +89,8 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   // the WHERE stages (top level), which refreshRow drops: the row is selected by its _id
   private[sql] val whereStages: ArrayBuffer[Document]            = ArrayBuffer()
   private[sql] var sqlTable: Table                                = null
+  // the one row of a SELECT without FROM (`SELECT 1`)
+  private[sql] var constantRow: Option[Document]                  = None
   private[sql] var alias: Option[String]                          = None
   private[sql] var sqlCommandType: SQLCommandType                 = null
   private[sql] var updateOrDeleteFilter: Option[Map[String, Any]] = None
@@ -136,6 +138,7 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
   }
 
   private[sql] def convertStatement(statement: net.sf.jsqlparser.statement.Statement): Unit = {
+    UnsupportedClauses.check(statement)
     if (classOf[Select].isAssignableFrom(statement.getClass)) {
       val select = statement.asInstanceOf[Select]
       convertSelectStatement(select)
@@ -255,14 +258,19 @@ class MongoSqlQueryHolder extends SqlValues with ConcatText with SelectCalc with
           )
 
       case SQLCommandType.Select =>
-        // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
-        val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows, options.rowId)
-        val aggregated = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
-        options.batchSize.fold(aggregated) {
-          size =>
-            val batched = aggregated.batchSize(size)
-            // CSOT is an alpha API of the driver, used through the Scala wrapper only: with a time limit each batch gets its own timeout
-            if (maxTime.isDefined) batched.timeoutMode(TimeoutMode.ITERATION) else batched
+        if (constantRow.isDefined) {
+          SingleObservable(constantRow.get)
+        }
+        else {
+          // a further $limit stage keeps an explicit smaller SQL LIMIT (the minimum wins)
+          val pipeline   = buildPipeline(options.excludeUnselectedId, maxRows, options.rowId)
+          val aggregated = collection(getCollection).aggregate(pipeline).allowDiskUse(allowDiskUsage)
+          options.batchSize.fold(aggregated) {
+            size =>
+              val batched = aggregated.batchSize(size)
+              // CSOT is an alpha API of the driver, used through the Scala wrapper only: with a time limit each batch gets its own timeout
+              if (maxTime.isDefined) batched.timeoutMode(TimeoutMode.ITERATION) else batched
+          }
         }
 
       case SQLCommandType.Update =>
