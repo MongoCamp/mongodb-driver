@@ -120,6 +120,9 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     closeClient()
   }
 
+  /** Closes the client and drops the cached databases and DAOs. This is not final: the next access builds a new client (DAOs and GridFS DAOs held across the call
+    * keep working). A provider that must stay closed is closed by `connection.close()` of the JDBC driver.
+    */
   def closeClient(): Unit = synchronized {
     val current = cachedClient
     if (current != null) current.close()
