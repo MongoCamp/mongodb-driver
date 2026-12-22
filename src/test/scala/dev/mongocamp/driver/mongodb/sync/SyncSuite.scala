@@ -20,12 +20,14 @@ class SyncSuite extends FunSuite {
   override def beforeAll(): Unit =
     UniversityDatabase.LocalTestServer = LocalServer.fromPath("unit.test.local.mongo.server")
 
-  override def afterAll(): Unit = {
-    // #region sync-terminate
-    TestSync.mongoSyncer.terminate()
-    // #endregion sync-terminate
-    UniversityDatabase.LocalTestServer.shutdown()
-  }
+  override def afterAll(): Unit =
+    // the server is shut down even if the syncer fails to start, otherwise the port stays bound for the next suite
+    try {
+      // #region sync-terminate
+      TestSync.mongoSyncer.terminate()
+      // #endregion sync-terminate
+    }
+    finally UniversityDatabase.LocalTestServer.shutdown()
 
   test("Collection should be synced from source to target") {
     var result: MongoSyncResult = TestSync.mongoSyncer.sync(TestCollectionSourceTargetName).head
