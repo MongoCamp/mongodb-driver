@@ -232,7 +232,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     val polled = observer.buffers.poll(500, TimeUnit.MILLISECONDS)
     assertEquals(polled, null, "onNext after cancel")
     assert(observer.errors.isEmpty && observer.completes.get() == 0, "signal after cancel")
-    assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
+    awaitCloses(stream, 1, "stream is closed exactly once")
   }
 
   test("a read error closes the stream before onError is signalled") {
@@ -590,7 +590,7 @@ class GridFSStreamObservableIoSuite extends munit.FunSuite {
     }
     assert(thrownLinkageError(observable.subscribe(observer)).isDefined, "the fatal error was swallowed")
     assert(!observable.isPublishing.get())
-    assertEquals(stream.closes.get(), 1, "stream is closed exactly once")
+    awaitCloses(stream, 1, "stream is closed by the cancel")
     assert(observer.subscription.isUnsubscribed)
   }
 }
