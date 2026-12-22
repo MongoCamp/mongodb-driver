@@ -80,7 +80,11 @@ class MongoDbResultSet private[jdbc] (
   // the row of the cursor: a getter before the first next() or after the last row has no row to read
   private def row: Document = {
     // on the insert row the getters return the values set with update* (a column that was not set reads as NULL)
-    if (onInsertRow) return Document(insertLabelValues.toSeq*)
+    if (onInsertRow) {
+      val values = new org.bson.BsonDocument()
+      insertLabelValues.foreach { case (label, value) => values.put(label, value) }
+      return Document(values)
+    }
     val r = currentRow
     if (r == null) {
       throw new SQLException("no current row")

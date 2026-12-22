@@ -484,8 +484,8 @@ class ConnectionSuite extends BaseJdbcSuite {
     assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", Some("p"))).getCredential.getSource, "admin")
   }
 
-  test("user property without password creates no credential") {
-    assertEquals(settingsOf("jdbc:mongodb://localhost/db", credProps("u", None)).getCredential, null)
+  test("user property without password is rejected") {
+    intercept[java.sql.SQLException](settingsOf("jdbc:mongodb://localhost/db", credProps("u", None)))
   }
 
   test("pool defaults are kept unless URL overrides them") {
