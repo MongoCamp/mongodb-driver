@@ -54,7 +54,7 @@ trait CirceConverter {
           string
         }
       case a if a.isBoolean => a.asBoolean.getOrElse(false)
-      case a if a.isArray =>
+      case a if a.isArray   =>
         a.asArray.get.toList.map(
           e => decodeFromJson(e)
         )
@@ -101,7 +101,7 @@ trait CirceConverter {
       case b: Byte                  => Json.fromInt(b.toInt)
       case bd: java.math.BigDecimal => Json.fromBigDecimal(BigDecimal(bd))
       case bi: java.math.BigInteger => Json.fromBigInt(BigInt(bi))
-      case option: Option[_] =>
+      case option: Option[_]        =>
         option
           .map(
             e => recurse(e, depth, path)
@@ -118,7 +118,11 @@ trait CirceConverter {
         Json.fromString(j.toString)
       case m: Map[_, _] =>
         // keys that are not strings are converted with toString
-        val stringKeyed = m.asInstanceOf[Map[Any, Any]].map(entry => (String.valueOf(entry._1), entry._2))
+        val stringKeyed = m
+          .asInstanceOf[Map[Any, Any]]
+          .map(
+            entry => (String.valueOf(entry._1), entry._2)
+          )
         if (path == null) encodeMapStringAny(stringKeyed)
         else
           Json.fromFields(
@@ -140,15 +144,15 @@ trait CirceConverter {
             )
             .toList*
         )
-      case r: Document                                          => BsonJson.toJson(r.toBsonDocument)
+      case r: Document => BsonJson.toJson(r.toBsonDocument)
       // raw BSON values: BsonDocument and BsonArray are Java Map/List too, so they must come before the Java cases
-      case d: org.bson.BsonDocument                             => BsonJson.toJson(d)
-      case a: org.bson.BsonArray                                => BsonJson.toJson(a)
-      case d: org.bson.BsonDecimal128                           => BsonJson.decimalToJson(d.getValue)
-      case v: org.bson.BsonValue                                => bsonScalar(v, depth, path)
+      case d: org.bson.BsonDocument                              => BsonJson.toJson(d)
+      case a: org.bson.BsonArray                                 => BsonJson.toJson(a)
+      case d: org.bson.BsonDecimal128                            => BsonJson.decimalToJson(d.getValue)
+      case v: org.bson.BsonValue                                 => bsonScalar(v, depth, path)
       case d: org.mongodb.scala.bson.collection.mutable.Document => BsonJson.toJson(d.toBsonDocument)
-      case d: org.bson.types.Decimal128                         => BsonJson.decimalToJson(d)
-      case m: java.util.Map[_, _] =>
+      case d: org.bson.types.Decimal128                          => BsonJson.decimalToJson(d)
+      case m: java.util.Map[_, _]                                =>
         guarded(m, path) {
           p =>
             Json.fromFields(
@@ -174,7 +178,14 @@ trait CirceConverter {
             )
         }
       // binary data is a JSON array of numbers, the format of circe's default Array[Byte] decoder (so case classes with binary fields can be read back)
-      case b: Array[Byte] => Json.fromValues(b.iterator.map(x => Json.fromInt(x.toInt)).toVector)
+      case b: Array[Byte] =>
+        Json.fromValues(
+          b.iterator
+            .map(
+              x => Json.fromInt(x.toInt)
+            )
+            .toVector
+        )
       case a: Array[_] =>
         guarded(a.asInstanceOf[AnyRef], path) {
           p =>
@@ -188,7 +199,7 @@ trait CirceConverter {
         }
       case e: Enumeration#Value                                 => Json.fromString(e.toString)
       case e: Product if EnumValues.isValueWithoutParameters(e) => Json.fromString(e.toString)
-      case product: Product =>
+      case product: Product                                     =>
         // the first occurrence of a repeated field name wins (as in 3.3.7), the key keeps the position of the first occurrence
         val seen = scala.collection.mutable.HashSet.empty[String]
         Json.fromFields(
@@ -202,18 +213,17 @@ trait CirceConverter {
             }
             .toList
         )
-      case null => Json.Null
+      case null     => Json.Null
       case any: Any => Json.fromString(any.toString)
     }
   }
-
 
   // fromBson returns an unknown BsonValue unchanged (toString fallback, no recursion: a converted value is never a BsonValue). BsonTimestamp and
   // BsonRegularExpression would lose information (seconds as milliseconds, the options), a UUID binary of the wrong length throws: all three keep toString.
   private def bsonScalar(v: org.bson.BsonValue, depth: Int, path: Path): Json = {
     val converted: Any = v match {
       case _: org.bson.BsonTimestamp | _: org.bson.BsonRegularExpression => v
-      case _ =>
+      case _                                                             =>
         try BsonConverter.fromBson(v)
         catch {
           case _: org.bson.BSONException => v

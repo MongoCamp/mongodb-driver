@@ -17,8 +17,8 @@ import org.mongodb.scala.bson.conversions.Bson
 import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
-import scala.util.Try
 import scala.util.control.NonFatal
+import scala.util.Try
 
 object LuceneQueryConverter extends LazyLogging {
 
@@ -44,7 +44,13 @@ object LuceneQueryConverter extends LazyLogging {
 
   // lucene field names become mongo keys, a $-prefixed segment would inject operators such as $where or $expr
   private def safeField(field: String): String = {
-    if (field == null || field.isEmpty || field.split("\\.", -1).exists(segment => segment.isEmpty || segment.startsWith("$"))) {
+    if (
+      field == null || field.isEmpty || field
+        .split("\\.", -1)
+        .exists(
+          segment => segment.isEmpty || segment.startsWith("$")
+        )
+    ) {
       throw new IllegalArgumentException(s"Invalid field name: '$field' (must not be empty or contain empty segments or segments starting with '$$')")
     }
     field
@@ -71,9 +77,9 @@ object LuceneQueryConverter extends LazyLogging {
       // the boost only changes the score, which a filter does not have
       case boostQuery: BoostQuery => searchMapResponse ++= getMongoDbSearchMap(boostQuery.getQuery, negated, searchWithValueAndString)
       // a negated match all query matches nothing, $nor over the empty filter is always false
-      case _: MatchAllDocsQuery => if (negated) searchMapResponse.put("$nor", List(Map[String, Any]()))
+      case _: MatchAllDocsQuery    => if (negated) searchMapResponse.put("$nor", List(Map[String, Any]()))
       case query: FieldExistsQuery => appendExistsToSearchMap(negated, searchMapResponse, query.getField)
-      case a: Any =>
+      case a: Any                  =>
         validateFieldOfOtherQuery(a)
         throw new IllegalArgumentException(s"Unsupported Lucene query type <${a.getClass.getName}>: it can not be converted to a MongoDB filter")
     }
@@ -101,16 +107,22 @@ object LuceneQueryConverter extends LazyLogging {
     )
     def maps(occurs: Occur*): List[Map[String, Any]] =
       clauses
-        .filter(c => occurs.contains(c.occur))
-        .map(c => getMongoDbSearchMap(c.query(), c.occur == Occur.MUST_NOT, searchWithValueAndString))
+        .filter(
+          c => occurs.contains(c.occur)
+        )
+        .map(
+          c => getMongoDbSearchMap(c.query(), c.occur == Occur.MUST_NOT, searchWithValueAndString)
+        )
 
     // FILTER is MUST without scoring, which does not matter for a MongoDB filter
-    val hasRequired = clauses.exists(c => c.occur == Occur.MUST || c.occur == Occur.FILTER)
-    val required    = maps(Occur.MUST, Occur.FILTER).filter(_.nonEmpty)
-    val excluded    = maps(Occur.MUST_NOT)
-    val optional    = maps(Occur.SHOULD)
+    val hasRequired = clauses.exists(
+      c => c.occur == Occur.MUST || c.occur == Occur.FILTER
+    )
+    val required = maps(Occur.MUST, Occur.FILTER).filter(_.nonEmpty)
+    val excluded = maps(Occur.MUST_NOT)
+    val optional = maps(Occur.SHOULD)
     // optional clauses only count without required ones (or with minimumShouldMatch 1), then at least one of them has to match
-    val shouldRequired = !hasRequired || booleanQuery.getMinimumNumberShouldMatch == 1
+    val shouldRequired                       = !hasRequired || booleanQuery.getMinimumNumberShouldMatch == 1
     val optionalPart: List[Map[String, Any]] =
       if (!shouldRequired || optional.isEmpty || optional.exists(_.isEmpty)) Nil
       else if (optional.size == 1) optional

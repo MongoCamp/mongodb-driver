@@ -2,9 +2,9 @@ package dev.mongocamp.driver.mongodb.operation
 
 import dev.mongocamp.driver.mongodb.Aggregate._
 import dev.mongocamp.driver.mongodb.Aggregate.ZeroDividendStrategy
+import org.bson.conversions.Bson
 import org.bson.BsonDocument
 import org.bson.BsonString
-import org.bson.conversions.Bson
 import org.mongodb.scala.MongoClient
 
 class DivideProjectionSuite extends munit.FunSuite {

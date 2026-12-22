@@ -127,7 +127,13 @@ class PaginationAggregationSuite extends BasePersonSuite {
     val text = "x" * (1024 * 1024)
     LargePagesDAO.drop().result()
     try {
-      LargePagesDAO.insertMany((1 to 20).map(i => Document("index" -> i, "text" -> text))).result()
+      LargePagesDAO
+        .insertMany(
+          (1 to 20).map(
+            i => Document("index" -> i, "text" -> text)
+          )
+        )
+        .result()
       val pagination = MongoPaginatedAggregation(LargePagesDAO, List(sort(sortByKey("index"))), allowDiskUse = true)
       val page       = pagination.paginate(1, 20)
       assertEquals(page.databaseObjects.size, 20)
@@ -138,9 +144,8 @@ class PaginationAggregationSuite extends BasePersonSuite {
       assertEquals(second.databaseObjects.size, 5)
       assertEquals(second.paginationInfo.allCount, 20L)
     }
-    finally {
+    finally
       LargePagesDAO.drop().result()
-    }
   }
 
 }

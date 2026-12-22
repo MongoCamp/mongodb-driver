@@ -15,8 +15,8 @@ class ChangeObserverLifecycleSuite extends munit.FunSuite {
 
   test("ChangeObserver instances with the same arguments are not equal") {
     val callback: org.mongodb.scala.model.changestream.ChangeStreamDocument[String] => Unit = _ => ()
-    val a = ChangeObserver[String](callback)
-    val b = ChangeObserver[String](callback)
+    val a                                                                                   = ChangeObserver[String](callback)
+    val b                                                                                   = ChangeObserver[String](callback)
     assertNotEquals(a, b)
     val set = new java.util.HashSet[Any]()
     set.add(a)
@@ -27,7 +27,9 @@ class ChangeObserverLifecycleSuite extends munit.FunSuite {
   test("an observer attached to two streams cancels both subscriptions on close") {
     val first    = new FakeSubscription
     val second   = new FakeSubscription
-    val observer = ChangeObserver[String](_ => ())
+    val observer = ChangeObserver[String](
+      _ => ()
+    )
     observer.onSubscribe(first)
     observer.onSubscribe(second)
     observer.close()
@@ -36,12 +38,16 @@ class ChangeObserverLifecycleSuite extends munit.FunSuite {
   }
 
   test("a subscription is removed when its stream completes or fails") {
-    val completed = ChangeObserver[String](_ => ())
+    val completed = ChangeObserver[String](
+      _ => ()
+    )
     completed.onSubscribe(new FakeSubscription)
     assertEquals(completed.activeSubscriptions, 1)
     completed.onComplete()
     assertEquals(completed.activeSubscriptions, 0)
-    val failed = ChangeObserver[String](_ => ())
+    val failed = ChangeObserver[String](
+      _ => ()
+    )
     failed.onSubscribe(new FakeSubscription)
     failed.onError(new RuntimeException("boom"))
     assertEquals(failed.activeSubscriptions, 0)
@@ -52,7 +58,9 @@ class ChangeObserverLifecycleSuite extends munit.FunSuite {
       override def isUnsubscribed: Boolean = true
     }
     val live     = new FakeSubscription
-    val observer = ChangeObserver[String](_ => ())
+    val observer = ChangeObserver[String](
+      _ => ()
+    )
     observer.onSubscribe(ended)
     observer.onSubscribe(live)
     observer.onComplete()
@@ -64,7 +72,9 @@ class ChangeObserverLifecycleSuite extends munit.FunSuite {
   test("a subscription arriving after close is cancelled too") {
     val first    = new FakeSubscription
     val second   = new FakeSubscription
-    val observer = ChangeObserver[String](_ => ())
+    val observer = ChangeObserver[String](
+      _ => ()
+    )
     observer.onSubscribe(first)
     observer.close()
     observer.onSubscribe(second)

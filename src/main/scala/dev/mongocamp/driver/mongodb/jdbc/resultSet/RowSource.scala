@@ -1,11 +1,11 @@
 package dev.mongocamp.driver.mongodb.jdbc.resultSet
 
-import org.mongodb.scala.bson.collection.immutable.Document
 import java.sql.SQLException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicInteger
+import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.Observable
 import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
@@ -26,7 +26,7 @@ private[jdbc] trait RowSource {
 
 /** The rows of an already loaded result, read by an iterator over a `Vector` (no index lookups, O(1) per row). `close()` releases the rows. */
 private[jdbc] class ListRowSource(rows: Vector[Document]) extends RowSource {
-  private var all: Vector[Document]    = rows
+  private var all: Vector[Document]        = rows
   private var iterator: Iterator[Document] = rows.iterator
 
   override def hasNext: Boolean = iterator.hasNext
@@ -45,10 +45,10 @@ private[jdbc] class ListRowSource(rows: Vector[Document]) extends RowSource {
 
 /** Reads the rows of a query lazily from a Reactive Streams source.
   *
-  * The rows are requested in batches of `batchSize`: the first batch is awaited by the constructor (an error or a timeout before the first row is thrown
-  * there, a later one is thrown by `hasNext`), every further batch is requested when the previous one is consumed. The queue is filled by the driver
-  * threads and read by the caller thread only; `wait` bounds each wait for the next row (`Duration.Inf` waits without limit). `close()` cancels the
-  * subscription, the cursor on the server is killed by the driver.
+  * The rows are requested in batches of `batchSize`: the first batch is awaited by the constructor (an error or a timeout before the first row is thrown there,
+  * a later one is thrown by `hasNext`), every further batch is requested when the previous one is consumed. The queue is filled by the driver threads and read
+  * by the caller thread only; `wait` bounds each wait for the next row (`Duration.Inf` waits without limit). `close()` cancels the subscription, the cursor on
+  * the server is killed by the driver.
   */
 private[jdbc] class ObservableRowSource(observable: Observable[Document], batchSize: Int, wait: Duration) extends RowSource {
   require(batchSize > 0, "batchSize must be positive")
@@ -69,10 +69,10 @@ private[jdbc] class ObservableRowSource(observable: Observable[Document], batchS
   @volatile private var upstreamCancelled: Boolean = false
 
   // only touched by the caller thread (the constructor included)
-  private var outstanding: Long       = batchSize.toLong
-  private var head: Document          = null
-  private var terminal: AnyRef        = null
-  private var firstBatch: Vector[Document] = Vector.empty
+  private var outstanding: Long                 = batchSize.toLong
+  private var head: Document                    = null
+  private var terminal: AnyRef                  = null
+  private var firstBatch: Vector[Document]      = Vector.empty
   private var firstIterator: Iterator[Document] = Iterator.empty
 
   observable.subscribe(new Observer[Document] {
@@ -114,7 +114,7 @@ private[jdbc] class ObservableRowSource(observable: Observable[Document], batchS
             builder += doc
             count += 1
             outstanding -= 1
-          case Complete      => terminal = Complete
+          case Complete       => terminal = Complete
           case failed: Failed => if (count == 0) throw failed.error else terminal = failed
           case Closed         => throw new SQLException("Closed result")
           case other          => throw new IllegalStateException("unexpected " + other)
@@ -170,14 +170,14 @@ private[jdbc] class ObservableRowSource(observable: Observable[Document], batchS
           outstanding -= 1
           head = doc
           true
-        case Complete       =>
+        case Complete =>
           terminal = Complete
           false
         case failed: Failed =>
           terminal = failed
           throw failed.error
-        case Closed         => throw new SQLException("Closed result")
-        case other          => throw new IllegalStateException("unexpected " + other)
+        case Closed => throw new SQLException("Closed result")
+        case other  => throw new IllegalStateException("unexpected " + other)
       }
     }
   }

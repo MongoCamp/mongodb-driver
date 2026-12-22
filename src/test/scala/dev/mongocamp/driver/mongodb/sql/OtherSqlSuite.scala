@@ -9,9 +9,9 @@ import dev.mongocamp.driver.mongodb.test.TestDatabase
 import dev.mongocamp.driver.mongodb.test.UniversityDatabase.GradeDAO
 import java.sql.SQLException
 import org.bson.types.ObjectId
-import org.mongodb.scala.Document
 import org.mongodb.scala.documentToUntypedDocument
 import org.mongodb.scala.model.Sorts.ascending
+import org.mongodb.scala.Document
 
 class OtherSqlSuite extends BasePersonSuite {
 
@@ -108,7 +108,6 @@ class OtherSqlSuite extends BasePersonSuite {
   test("characterization: JSqlParser does not parse a dotted column in CREATE INDEX") {
     intercept[SQLException](MongoSqlQueryHolder("CREATE INDEX idx_nested ON index_quoted_nested (\"address\".\"city\");"))
   }
-
 
   test("drop index") {
     prepareDatabase()
@@ -211,7 +210,9 @@ class OtherSqlSuite extends BasePersonSuite {
       sql =>
         val outcome = scala.util.Try(MongoSqlQueryHolder(sql))
         assert(
-          outcome.failed.toOption.exists(e => e.isInstanceOf[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException] || e.isInstanceOf[SQLException]),
+          outcome.failed.toOption.exists(
+            e => e.isInstanceOf[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException] || e.isInstanceOf[SQLException]
+          ),
           s"$sql: $outcome"
         )
     }
@@ -224,7 +225,9 @@ class OtherSqlSuite extends BasePersonSuite {
   }
 
   test("H2 CREATE TABLE AS SELECT is rejected") {
-    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](MongoSqlQueryHolder("CREATE TABLE copy_of_people AS SELECT * FROM people"))
+    val e = intercept[dev.mongocamp.driver.mongodb.exception.SqlCommandNotSupportedException](
+      MongoSqlQueryHolder("CREATE TABLE copy_of_people AS SELECT * FROM people")
+    )
     assert(e.getMessage.contains("CREATE TABLE ... AS SELECT"), e.getMessage)
   }
 }

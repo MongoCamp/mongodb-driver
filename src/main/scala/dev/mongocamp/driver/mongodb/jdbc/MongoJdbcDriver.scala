@@ -1,14 +1,14 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
+import com.mongodb.connection.ConnectionPoolSettings
 import com.vdurmont.semver4j.Semver
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
 import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.database.Secret
 import dev.mongocamp.driver.mongodb.BuildInfo
-import com.mongodb.connection.ConnectionPoolSettings
 import java.sql.Connection
-import java.util.concurrent.TimeUnit
 import java.sql.DriverPropertyInfo
+import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 import java.util.Properties
 import org.mongodb.scala.ConnectionString
@@ -43,11 +43,17 @@ class MongoJdbcDriver extends java.sql.Driver {
     val password      = Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.AuthPassword)).filter(_.trim.nonEmpty)
 
     val strictTransactions = MongoJdbcDriver.parseTransactions(
-      MongoJdbcDriver.queryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.Transactions).filter(_.trim.nonEmpty).orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.Transactions)))
+      MongoJdbcDriver
+        .queryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.Transactions)
+        .filter(_.trim.nonEmpty)
+        .orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.Transactions)))
     )
 
     val columnCacheMillis = MongoJdbcDriver.parseColumnCacheSeconds(
-      MongoJdbcDriver.queryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds).filter(_.trim.nonEmpty).orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds)))
+      MongoJdbcDriver
+        .queryOption(connectionUrl, MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds)
+        .filter(_.trim.nonEmpty)
+        .orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds)))
     )
 
     val connectionString = new ConnectionString(
@@ -61,9 +67,10 @@ class MongoJdbcDriver extends java.sql.Driver {
 
     val hostList: List[ServerAddress] = connectionString.getHosts.asScala.toList.map(MongoConfig.extractServerAddressFromString)
 
-    val urlAuthSource = MongoJdbcDriver.queryOption(connectionUrl, "authSource").filter(_.trim.nonEmpty)
+    val urlAuthSource   = MongoJdbcDriver.queryOption(connectionUrl, "authSource").filter(_.trim.nonEmpty)
     val effectiveAuthDb = urlAuthSource.getOrElse(authDb)
-    val appName = Option(connectionString.getApplicationName).filter(_.trim.nonEmpty)
+    val appName         = Option(connectionString.getApplicationName)
+      .filter(_.trim.nonEmpty)
       .orElse(Option(info.getProperty(MongodbJdbcDriverPropertyInfoHelper.ApplicationName)).filter(_.trim.nonEmpty))
       .getOrElse(MongoConfig.DefaultApplicationName)
 
@@ -85,11 +92,15 @@ class MongoJdbcDriver extends java.sql.Driver {
     if (urlCredential.isEmpty) {
       // customClientSettings bypass the MongoConfig check: only one of user and password must not connect without credentials
       if (username.isDefined != password.isDefined) {
-        throw new java.sql.SQLException(s"The connection properties '${MongodbJdbcDriverPropertyInfoHelper.AuthUser}' and '${MongodbJdbcDriverPropertyInfoHelper.AuthPassword}' must be set together")
+        throw new java.sql.SQLException(
+          s"The connection properties '${MongodbJdbcDriverPropertyInfoHelper.AuthUser}' and '${MongodbJdbcDriverPropertyInfoHelper.AuthPassword}' must be set together"
+        )
       }
-      for (user <- username; pw <- password) {
+      for {
+        user <- username
+        pw   <- password
+      }
         settingsBuilder.credential(MongoCredential.createCredential(user, effectiveAuthDb, pw.toCharArray))
-      }
     }
 
     val provider = DatabaseProvider(
@@ -130,13 +141,14 @@ class MongoJdbcDriver extends java.sql.Driver {
 }
 
 object MongoJdbcDriver {
+
   /** `true` for `strict`, `false` for `lenient` or no value (case-insensitive), otherwise an `SQLException` naming the allowed values. */
   private[jdbc] def parseTransactions(value: Option[String]): Boolean = {
     value.map(_.trim).filter(_.nonEmpty) match {
-      case None => false
+      case None                                                                                   => false
       case Some(v) if v.equalsIgnoreCase(MongodbJdbcDriverPropertyInfoHelper.TransactionsLenient) => false
       case Some(v) if v.equalsIgnoreCase(MongodbJdbcDriverPropertyInfoHelper.TransactionsStrict)  => true
-      case Some(v) =>
+      case Some(v)                                                                                =>
         throw new java.sql.SQLException(
           s"Invalid value '$v' for the connection property 'transactions', allowed values are '${MongodbJdbcDriverPropertyInfoHelper.TransactionsLenient}' and '${MongodbJdbcDriverPropertyInfoHelper.TransactionsStrict}'"
         )
@@ -146,11 +158,18 @@ object MongoJdbcDriver {
   /** The `columnCacheSeconds` option as milliseconds: no value is `0` (cache off), a negative or non-numeric value is an `SQLException`. */
   private[jdbc] def parseColumnCacheSeconds(value: Option[String]): Long = {
     value.map(_.trim).filter(_.nonEmpty) match {
-      case None => 0L
+      case None    => 0L
       case Some(v) =>
-        scala.util.Try(v.toLong).toOption.filter(_ >= 0).map(_ * 1000L).getOrElse(
-          throw new java.sql.SQLException(s"Invalid value '$v' for the connection property '${MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds}', allowed is a number of seconds (0 turns the cache off)")
-        )
+        scala.util
+          .Try(v.toLong)
+          .toOption
+          .filter(_ >= 0)
+          .map(_ * 1000L)
+          .getOrElse(
+            throw new java.sql.SQLException(
+              s"Invalid value '$v' for the connection property '${MongodbJdbcDriverPropertyInfoHelper.ColumnCacheSeconds}', allowed is a number of seconds (0 turns the cache off)"
+            )
+          )
     }
   }
 
@@ -170,7 +189,13 @@ object MongoJdbcDriver {
     val idx = url.indexOf('?')
     if (idx < 0) url
     else {
-      val kept = url.substring(idx + 1).split('&').toList.filter(kv => kv.nonEmpty && !kv.split("=", 2)(0).equalsIgnoreCase(key))
+      val kept = url
+        .substring(idx + 1)
+        .split('&')
+        .toList
+        .filter(
+          kv => kv.nonEmpty && !kv.split("=", 2)(0).equalsIgnoreCase(key)
+        )
       if (kept.isEmpty) url.substring(0, idx) else url.substring(0, idx) + "?" + kept.mkString("&")
     }
   }
@@ -179,11 +204,17 @@ object MongoJdbcDriver {
     val idx = url.indexOf('?')
     if (idx < 0) None
     else
-      url.substring(idx + 1).split('&').toList.flatMap { kv =>
-        kv.split("=", 2) match {
-          case Array(k, v) if k.equalsIgnoreCase(key) => Some(java.net.URLDecoder.decode(v, "UTF-8"))
-          case _                                      => None
+      url
+        .substring(idx + 1)
+        .split('&')
+        .toList
+        .flatMap {
+          kv =>
+            kv.split("=", 2) match {
+              case Array(k, v) if k.equalsIgnoreCase(key) => Some(java.net.URLDecoder.decode(v, "UTF-8"))
+              case _                                      => None
+            }
         }
-      }.headOption
+        .headOption
   }
 }

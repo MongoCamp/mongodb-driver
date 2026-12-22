@@ -46,7 +46,12 @@ abstract class Base extends LazyLogging {
 
   def readConcern: ReadConcern = gridfsBucket.readConcern
 
-  def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int = gridfsBucket.chunkSizeBytes): Observable[ObjectId] = {
+  def upload(
+    fileName: String,
+    source: Observable[ByteBuffer],
+    metadata: AnyRef = Document(),
+    chunkSizeBytes: Int = gridfsBucket.chunkSizeBytes
+  ): Observable[ObjectId] = {
     val metadataDocument = {
       metadata match {
         case document: Document => document

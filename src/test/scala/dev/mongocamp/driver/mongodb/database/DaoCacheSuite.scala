@@ -70,32 +70,33 @@ class DaoCacheSuite extends FunSuite {
         val workers = (0 until threads).map(
           index =>
             new Thread(
-              () => {
-                try {
-                  started.countDown()
-                  // the race phase: errors of operations on the closing client are allowed
-                  while (closeReturned.getCount > 0) {
-                    try {
-                      dao.collection
-                      dao.count().result()
+              () =>
+                {
+                  try {
+                    started.countDown()
+                    // the race phase: errors of operations on the closing client are allowed
+                    while (closeReturned.getCount > 0) {
+                      try {
+                        dao.collection
+                        dao.count().result()
+                      }
+                      catch {
+                        case _: Exception => ()
+                      }
                     }
-                    catch {
-                      case _: Exception => ()
-                    }
-                  }
-                  // after closeClient returned: only the new client may be used
-                  val current = dao.collection
-                  if (current eq old) failures.add(s"worker $index got the collection of the closed client")
-                  if (dao.count().result() != 0L) failures.add(s"worker $index got an unexpected count")
-                  ()
-                }
-                catch {
-                  case e: Throwable =>
-                    failures.add(s"worker $index failed: $e")
+                    // after closeClient returned: only the new client may be used
+                    val current = dao.collection
+                    if (current eq old) failures.add(s"worker $index got the collection of the closed client")
+                    if (dao.count().result() != 0L) failures.add(s"worker $index got an unexpected count")
                     ()
-                }
-                finally finished.countDown()
-              }: Unit,
+                  }
+                  catch {
+                    case e: Throwable =>
+                      failures.add(s"worker $index failed: $e")
+                      ()
+                  }
+                  finally finished.countDown()
+                }: Unit,
               s"dao-cache-worker-$index"
             )
         )

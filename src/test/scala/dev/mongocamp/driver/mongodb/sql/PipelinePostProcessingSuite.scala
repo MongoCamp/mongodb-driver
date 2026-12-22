@@ -3,16 +3,16 @@ package dev.mongocamp.driver.mongodb.sql
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.jdbc.BaseJdbcSuite
 import dev.mongocamp.driver.mongodb.test.TestDatabase
-import org.mongodb.scala.Document
 import org.mongodb.scala.bson.BsonArray
 import org.mongodb.scala.bson.BsonDocument
 import org.mongodb.scala.bson.BsonValue
+import org.mongodb.scala.Document
 import scala.collection.mutable
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters._
 
-/** Post processing of a SELECT inside the pipeline (Task 3 of the performance plan): `_id` removal and label renames.
-  * Tests named "RED" fail on the code before the change, "characterization" tests pass before and after.
+/** Post processing of a SELECT inside the pipeline (Task 3 of the performance plan): `_id` removal and label renames. Tests named "RED" fail on the code before
+  * the change, "characterization" tests pass before and after.
   */
 class PipelinePostProcessingSuite extends BaseJdbcSuite {
 
@@ -84,10 +84,7 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
 
   // (2) rename stage ---------------------------------------------------------------------------------------------------------------------
 
-  private val renameSql = List(
-    "select sum(p.age) from people p",
-    "select count(p.id), p.city from people p group by p.city"
-  )
+  private val renameSql = List("select sum(p.age) from people p", "select count(p.id), p.city from people p group by p.city")
 
   test("RED: the pipeline renames the aggregate labels with $replaceRoot and $arrayToObject") {
     renameSql.foreach {
@@ -107,8 +104,8 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
   }
 
   test("characterization: the dotted aggregate label and its value are unchanged") {
-    val ages  = runRows("select age from people").map(number(_, "age"))
-    val rows  = runRows("select sum(p.age) from people p")
+    val ages = runRows("select age from people").map(number(_, "age"))
+    val rows = runRows("select sum(p.age) from people p")
     assertEquals(rows.size, 1)
     assertEquals(number(rows.head, "sum(p.age)"), ages.sum)
     assert(!rows.head.keySet().asScala.exists(_.startsWith("_mongocamp")), rows.head.toString)
@@ -116,9 +113,18 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
 
   test("characterization: labels and values of a grouped query are unchanged") {
     val genders  = runRows("select gender from people").map(_.getString("gender").getValue)
-    val expected = genders.groupBy(identity).map { case (gender, list) => gender -> list.size.toLong }
-    val rows     = runRows("select count(p.id), p.gender from people p group by p.gender")
-    assertEquals(rows.map(r => r.getString("gender").getValue -> number(r, "count(p.id)")).toMap, expected)
+    val expected = genders.groupBy(identity).map {
+      case (gender, list) => gender -> list.size.toLong
+    }
+    val rows = runRows("select count(p.id), p.gender from people p group by p.gender")
+    assertEquals(
+      rows
+        .map(
+          r => r.getString("gender").getValue -> number(r, "count(p.id)")
+        )
+        .toMap,
+      expected
+    )
     assert(rows.forall(!_.keySet().asScala.exists(_.startsWith("_mongocamp"))), rows.toString)
   }
 
@@ -142,97 +148,97 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
   /** Every `$operator` key (stage, query or expression operator) allowed in a generated pipeline; MongoDB 4.4 is the oldest supported server. */
   private val Mongo44Operators: Set[String] = Set(
     // pipeline stages
-    "$match",        // 2.2
-    "$project",      // 2.2
-    "$group",        // 2.2
-    "$sort",         // 2.2
-    "$limit",        // 2.2
-    "$skip",         // 2.2
-    "$unwind",       // 2.2
-    "$addFields",    // 3.4
-    "$replaceRoot",  // 3.4
-    "$facet",        // 3.4
-    "$count",        // 3.4
-    "$lookup",       // 3.2
-    "$replaceWith",  // 4.2
-    "$set",          // 4.2
-    "$unset",        // 4.2
+    "$match",       // 2.2
+    "$project",     // 2.2
+    "$group",       // 2.2
+    "$sort",        // 2.2
+    "$limit",       // 2.2
+    "$skip",        // 2.2
+    "$unwind",      // 2.2
+    "$addFields",   // 3.4
+    "$replaceRoot", // 3.4
+    "$facet",       // 3.4
+    "$count",       // 3.4
+    "$lookup",      // 3.2
+    "$replaceWith", // 4.2
+    "$set",         // 4.2
+    "$unset",       // 4.2
     // $group accumulators
-    "$sum",          // 2.2
-    "$avg",          // 2.2
-    "$min",          // 2.2
-    "$max",          // 2.2
-    "$first",        // 2.2
-    "$last",         // 2.2
-    "$push",         // 2.2
-    "$addToSet",     // 2.2
-    "$stdDevPop",    // 3.2
-    "$stdDevSamp",   // 3.2
+    "$sum",        // 2.2
+    "$avg",        // 2.2
+    "$min",        // 2.2
+    "$max",        // 2.2
+    "$first",      // 2.2
+    "$last",       // 2.2
+    "$push",       // 2.2
+    "$addToSet",   // 2.2
+    "$stdDevPop",  // 3.2
+    "$stdDevSamp", // 3.2
     // query operators
-    "$eq",           // 2.2
-    "$ne",           // 2.2
-    "$gt",           // 2.2
-    "$gte",          // 2.2
-    "$lt",           // 2.2
-    "$lte",          // 2.2
-    "$in",           // 2.2
-    "$nin",          // 2.2
-    "$and",          // 2.2
-    "$or",           // 2.2
-    "$nor",          // 2.2
-    "$not",          // 2.2
-    "$regex",        // 2.2
-    "$options",      // 2.2
-    "$exists",       // 2.2
-    "$type",         // 2.2
-    "$expr",         // 3.6
-    "$size",         // 2.2
-    "$mod",          // 2.2
-    "$elemMatch",    // 2.2
+    "$eq",        // 2.2
+    "$ne",        // 2.2
+    "$gt",        // 2.2
+    "$gte",       // 2.2
+    "$lt",        // 2.2
+    "$lte",       // 2.2
+    "$in",        // 2.2
+    "$nin",       // 2.2
+    "$and",       // 2.2
+    "$or",        // 2.2
+    "$nor",       // 2.2
+    "$not",       // 2.2
+    "$regex",     // 2.2
+    "$options",   // 2.2
+    "$exists",    // 2.2
+    "$type",      // 2.2
+    "$expr",      // 3.6
+    "$size",      // 2.2
+    "$mod",       // 2.2
+    "$elemMatch", // 2.2
     // expression operators
-    "$cond",         // 2.2
-    "$ifNull",       // 2.2
-    "$switch",       // 3.4
-    "$literal",      // 2.6
-    "$concat",       // 2.4
-    "$toUpper",      // 2.2
-    "$toLower",      // 2.2
-    "$substrCP",     // 3.4
-    "$strLenCP",     // 3.4
-    "$trim",         // 4.0
-    "$add",          // 2.2
-    "$subtract",     // 2.2
-    "$multiply",     // 2.2
-    "$divide",       // 2.2
-    "$abs",          // 3.2
-    "$ceil",         // 3.2
-    "$floor",        // 3.2
-    "$sqrt",         // 3.2
-    "$pow",          // 3.2
-    "$cmp",          // 2.2
+    "$cond",          // 2.2
+    "$ifNull",        // 2.2
+    "$switch",        // 3.4
+    "$literal",       // 2.6
+    "$concat",        // 2.4
+    "$toUpper",       // 2.2
+    "$toLower",       // 2.2
+    "$substrCP",      // 3.4
+    "$strLenCP",      // 3.4
+    "$trim",          // 4.0
+    "$add",           // 2.2
+    "$subtract",      // 2.2
+    "$multiply",      // 2.2
+    "$divide",        // 2.2
+    "$abs",           // 3.2
+    "$ceil",          // 3.2
+    "$floor",         // 3.2
+    "$sqrt",          // 3.2
+    "$pow",           // 3.2
+    "$cmp",           // 2.2
     "$arrayToObject", // 3.4.4
     "$objectToArray", // 3.4.4
-    "$mergeObjects", // 3.6
-    "$arrayElemAt",  // 3.2
-    "$concatArrays", // 3.2
-    "$filter",       // 3.2
-    "$map",          // 2.6
-    "$reduce",       // 3.4
-    "$replaceAll",   // 4.4
-    "$isArray",      // 3.2
-    "$toString",     // 4.0
-    "$toInt",        // 4.0
-    "$toLong",       // 4.0
-    "$toDouble",     // 4.0
-    "$toDecimal",    // 4.0
-    "$convert",      // 4.0
-    "$dateToString", // 3.0
-    "$let"           // 2.6
+    "$mergeObjects",  // 3.6
+    "$arrayElemAt",   // 3.2
+    "$concatArrays",  // 3.2
+    "$filter",        // 3.2
+    "$map",           // 2.6
+    "$reduce",        // 3.4
+    "$replaceAll",    // 4.4
+    "$isArray",       // 3.2
+    "$toString",      // 4.0
+    "$toInt",         // 4.0
+    "$toLong",        // 4.0
+    "$toDouble",      // 4.0
+    "$toDecimal",     // 4.0
+    "$convert",       // 4.0
+    "$dateToString",  // 3.0
+    "$let"            // 2.6
   )
 
   /** Every key starting with `$` anywhere in the given value (documents and arrays are walked recursively). */
   private def operatorKeys(value: BsonValue): Set[String] = {
-    val found = mutable.Set[String]()
+    val found                    = mutable.Set[String]()
     def walk(v: BsonValue): Unit =
       if (v.isDocument) {
         v.asDocument().entrySet().asScala.foreach {
@@ -250,7 +256,12 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
   }
 
   private def unknownOperators(stageList: List[BsonDocument]): Set[String] =
-    stageList.flatMap(stage => operatorKeys(stage)).toSet.diff(Mongo44Operators)
+    stageList
+      .flatMap(
+        stage => operatorKeys(stage)
+      )
+      .toSet
+      .diff(Mongo44Operators)
 
   private val allowListStatements: List[String] = List(
     "select * from people",
@@ -312,7 +323,9 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
   }
 
   test("characterization: the walker flags $setField (MongoDB 5.0) nested in arrays and documents") {
-    val stage = org.bson.BsonDocument.parse("""{"$replaceRoot": {"newRoot": {"$arrayToObject": [[{"k": "a", "v": {"$setField": {"field": "x", "input": "$$ROOT", "value": 1}}}]]}}}""")
+    val stage = org.bson.BsonDocument.parse(
+      """{"$replaceRoot": {"newRoot": {"$arrayToObject": [[{"k": "a", "v": {"$setField": {"field": "x", "input": "$$ROOT", "value": 1}}}]]}}}"""
+    )
     assertEquals(unknownOperators(List(stage)), Set("$setField"))
     assertEquals(unknownOperators(List(org.bson.BsonDocument.parse("""{"$match": {"$or": [{"a": {"$gt": 1}}]}}"""))), Set.empty[String])
   }
@@ -344,7 +357,15 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
     val ordersDao = TestDatabase.provider.dao("t21_orders")
     peopleDao.drop().result()
     ordersDao.drop().result()
-    peopleDao.insertMany(List(Document("_id" -> 1, "name" -> "Ann", "age" -> 35), Document("_id" -> 2, "name" -> "Bob", "age" -> 25), Document("_id" -> 3, "name" -> "Cid", "age" -> 40))).result()
+    peopleDao
+      .insertMany(
+        List(
+          Document("_id" -> 1, "name" -> "Ann", "age" -> 35),
+          Document("_id" -> 2, "name" -> "Bob", "age" -> 25),
+          Document("_id" -> 3, "name" -> "Cid", "age" -> 40)
+        )
+      )
+      .result()
     ordersDao
       .insertMany(
         List(
@@ -375,7 +396,10 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
 
   test("characterization: select * of a single table alias keeps labels and values") {
     withTask21Data {
-      assertEquals(runRows("select * from t21_people p where p.age > 30"), parsed("""{"_id": 1, "name": "Ann", "age": 35}""", """{"_id": 3, "name": "Cid", "age": 40}"""))
+      assertEquals(
+        runRows("select * from t21_people p where p.age > 30"),
+        parsed("""{"_id": 1, "name": "Ann", "age": 35}""", """{"_id": 3, "name": "Cid", "age": 40}""")
+      )
     }
   }
 
@@ -413,11 +437,15 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
       assertAgeGreater30(pipeline.head, pipeline.toString)
       val lookupIndex = pipeline.indexWhere(_.containsKey("$lookup"))
       assert(lookupIndex > 0, pipeline.toString)
-      assert(pipeline.drop(lookupIndex + 1).exists(stage => matchedFields(stage) == Set("o.x")), pipeline.toString)
-      assertEquals(
-        runRows(sql),
-        parsed("""{"name": "Ann", "x": 1, "p": {"name": "Ann"}, "o": {"x": 1}}""")
+      assert(
+        pipeline
+          .drop(lookupIndex + 1)
+          .exists(
+            stage => matchedFields(stage) == Set("o.x")
+          ),
+        pipeline.toString
       )
+      assertEquals(runRows(sql), parsed("""{"name": "Ann", "x": 1, "p": {"name": "Ann"}, "o": {"x": 1}}"""))
     }
   }
 
@@ -429,7 +457,13 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
     dao
       .insertMany(
         List(
-          Document("_id" -> 1, "name" -> "Ann", "age" -> 35, "address" -> Document("city" -> "X", "zip" -> "1"), "items" -> List(Document("name" -> "a"), Document("name" -> "b"))),
+          Document(
+            "_id"     -> 1,
+            "name"    -> "Ann",
+            "age"     -> 35,
+            "address" -> Document("city" -> "X", "zip" -> "1"),
+            "items"   -> List(Document("name" -> "a"), Document("name" -> "b"))
+          ),
           Document("_id" -> 2, "name" -> "Bob", "age" -> 25),
           Document("_id" -> 3, "name" -> "Cid", "age" -> 40, "address" -> List(Document("city" -> "Y"), Document("city" -> "Z")))
         )
@@ -441,10 +475,7 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
 
   test("characterization: unqualified path of an array of documents with an alias") {
     withTask21Docs {
-      assertEquals(
-        runRows("select items.name from t21_docs o where o._id < 3"),
-        parsed("""{"items": {"name": ["a", "b"]}}""", """{"items": {}}""")
-      )
+      assertEquals(runRows("select items.name from t21_docs o where o._id < 3"), parsed("""{"items": {"name": ["a", "b"]}}""", """{"items": {}}"""))
     }
   }
 
@@ -504,7 +535,10 @@ class PipelinePostProcessingSuite extends BaseJdbcSuite {
 
   test("characterization: p.* with an alias") {
     withTask21Data {
-      assertEquals(runRows("select p.* from t21_people p where p.age > 30"), parsed("""{"_id": 1, "name": "Ann", "age": 35}""", """{"_id": 3, "name": "Cid", "age": 40}"""))
+      assertEquals(
+        runRows("select p.* from t21_people p where p.age > 30"),
+        parsed("""{"_id": 1, "name": "Ann", "age": 35}""", """{"_id": 3, "name": "Cid", "age": 40}""")
+      )
     }
   }
 

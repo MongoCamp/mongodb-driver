@@ -34,7 +34,7 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
   @transient private lazy val cachedDatabaseMap = new TrieMap[String, MongoDatabase]()
   // bounded, built lazily so that withDaoCacheSize takes effect before the first dao(), not serialized with the provider
   @transient @volatile private var cachedMongoDAOMap: Cache[String, MongoDAO[Document]] = null
-  @transient @volatile private var cachedClient: MongoClient = null
+  @transient @volatile private var cachedClient: MongoClient                            = null
 
   // incremented whenever the client and the caches derived from it are dropped
   @volatile private var clientGenerationCounter: Long = 0L
@@ -120,8 +120,8 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
     closeClient()
   }
 
-  /** Closes the client and drops the cached databases and DAOs. This is not final: the next access builds a new client (DAOs and GridFS DAOs held across the call
-    * keep working). A provider that must stay closed is closed by `connection.close()` of the JDBC driver.
+  /** Closes the client and drops the cached databases and DAOs. This is not final: the next access builds a new client (DAOs and GridFS DAOs held across the
+    * call keep working). A provider that must stay closed is closed by `connection.close()` of the JDBC driver.
     */
   def closeClient(): Unit = synchronized {
     val current = cachedClient
@@ -179,8 +179,8 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 
   /** Runs the block in a transaction on a new session and commits it.
     *
-    * With `dev.mongocamp.mongodb.transaction.transientRetries` greater than 0 the whole block is run again on a new session when it (or the commit) fails with the
-    * error label `TransientTransactionError`. The block then has to be safe to run more than once. The default is 0 (no retry).
+    * With `dev.mongocamp.mongodb.transaction.transientRetries` greater than 0 the whole block is run again on a new session when it (or the commit) fails with
+    * the error label `TransientTransactionError`. The block then has to be safe to run more than once. The default is 0 (no retry).
     */
   def withTransaction[T](block: ClientSession => T): T =
     DatabaseProvider.retryTransient(DatabaseProvider.configuredTransientRetries) {
@@ -390,7 +390,7 @@ object DatabaseProvider {
     }
 
   private[mongodb] val DefaultCommitRetries = 3
-  private[mongodb] val DefaultCommitMaxWait  = 60.seconds
+  private[mongodb] val DefaultCommitMaxWait = 60.seconds
 
   private val TransactionConfigPath = "dev.mongocamp.mongodb.transaction"
 
@@ -413,7 +413,7 @@ object DatabaseProvider {
 
   /** Runs `attempt` and repeats it (at most `maxRetries` times) when it fails with a `MongoException` labelled `TransientTransactionError`. */
   private[mongodb] def retryTransient[T](maxRetries: Int)(attempt: => T): T = {
-    var retriesLeft = maxRetries
+    var retriesLeft       = maxRetries
     var result: Option[T] = None
     while (result.isEmpty) {
       try result = Some(attempt)

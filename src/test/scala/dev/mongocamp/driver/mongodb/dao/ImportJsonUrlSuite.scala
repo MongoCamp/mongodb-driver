@@ -134,7 +134,12 @@ class ImportJsonUrlSuite extends munit.FunSuite with MongoImplicits {
       val before = ImportTempFiles.snapshot()
       val port   = server.getAddress.getPort
       intercept[IllegalArgumentException](allOrNothingDao.importJsonFile(java.net.URI.create(s"http://localhost:$port/bad.json").toURL))
-      assertEquals(ImportTempFiles.leaked(before)(bytes => new String(bytes, "UTF-8").contains(marker)), Set.empty[String])
+      assertEquals(
+        ImportTempFiles.leaked(before)(
+          bytes => new String(bytes, "UTF-8").contains(marker)
+        ),
+        Set.empty[String]
+      )
     }
     finally server.stop(0)
   }

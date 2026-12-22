@@ -29,10 +29,7 @@ class LuceneBooleanSuite extends munit.FunSuite {
   }
 
   test("optional clauses together with an exclusion") {
-    assertQuery(
-      "a:x OR b:y -c:z",
-      """{"$and":[{"$or":[{"a":{"$eq":"x"}},{"b":{"$eq":"y"}}]},{"c":{"$ne":"z"}}]}"""
-    )
+    assertQuery("a:x OR b:y -c:z", """{"$and":[{"$or":[{"a":{"$eq":"x"}},{"b":{"$eq":"y"}}]},{"c":{"$ne":"z"}}]}""")
   }
 
   test("negated group becomes nor") {
@@ -69,7 +66,9 @@ class LuceneBooleanSuite extends munit.FunSuite {
 
   test("minimumShouldMatch greater than one is rejected") {
     val builder = new BooleanQuery.Builder()
-    List("a", "b", "c").foreach(field => builder.add(new TermQuery(new Term(field, "x")), BooleanClause.Occur.SHOULD))
+    List("a", "b", "c").foreach(
+      field => builder.add(new TermQuery(new Term(field, "x")), BooleanClause.Occur.SHOULD)
+    )
     builder.setMinimumNumberShouldMatch(2)
     intercept[IllegalArgumentException](LuceneQueryConverter.toDocument(builder.build()))
   }

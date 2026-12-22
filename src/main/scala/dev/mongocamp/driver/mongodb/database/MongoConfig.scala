@@ -46,15 +46,17 @@ case class MongoConfig(
       port,
       applicationName,
       userName,
-      password.map(_ => "***"),
+      password.map(
+        _ => "***"
+      ),
       authDatabase,
       replicaSetName
     )
 
   /** The settings for the next client. Built on every call, so an `applicationName` changed after construction is part of them (also for
-    * `customClientSettings`). With `customClientSettings`, an `applicationName` other than the default (passed to the constructor or assigned later,
-    * it survives `copy()`) wins; while it is the default value, the name of the custom settings is kept (an explicit name equal to the default value
-    * cannot be told from the default and does not win).
+    * `customClientSettings`). With `customClientSettings`, an `applicationName` other than the default (passed to the constructor or assigned later, it
+    * survives `copy()`) wins; while it is the default value, the name of the custom settings is kept (an explicit name equal to the default value cannot be
+    * told from the default and does not win).
     */
   def clientSettings: MongoClientSettings = {
     if (customClientSettings.isDefined) {
@@ -143,7 +145,7 @@ case class MongoConfig(
   }
 
   def fullServerAddressList: List[ServerAddress] = {
-    val hostClientBasedList = List(new ServerAddress(host, port))
+    val hostClientBasedList       = List(new ServerAddress(host, port))
     val internalServerAddressList = if (serverAddressList.nonEmpty) {
       hostClientBasedList ++ serverAddressList
     }
@@ -196,10 +198,9 @@ object MongoConfig extends ConfigHelper {
       }
     }
 
-    val host            = stringConfig(configPath, "host", DefaultHost).get
-    val database = stringConfig(configPath, "database").getOrElse(
-      throw new IllegalArgumentException("Missing required config value '%s.database'".format(configPath))
-    )
+    val host     = stringConfig(configPath, "host", DefaultHost).get
+    val database =
+      stringConfig(configPath, "database").getOrElse(throw new IllegalArgumentException("Missing required config value '%s.database'".format(configPath)))
     val userName        = stringConfig(configPath, "userName")
     val password        = stringConfig(configPath, "password").map(Secret(_))
     val authDatabase    = stringConfig(configPath, "authDatabase", DefaultAuthenticationDatabaseName).get

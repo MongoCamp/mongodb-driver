@@ -8,7 +8,8 @@ private[sql] object SqlNames {
   // quoted text and quoted names
   private[mongodb] val QuotedTextPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`".r
 
-  private[mongodb] val KeywordPattern = "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
+  private[mongodb] val KeywordPattern =
+    "'[^']*+(?:''[^']*+)*+'|\"[^\"]*+(?:\"\"[^\"]*+)*+\"|`[^`]*`|[A-Za-z_]+(?=\\s*\\()|\\b(?i:from|for|both|leading|trailing)\\b|[()]".r
   private[mongodb] val KeywordFunctions = Set("trim", "substring", "substr")
 
   // the parts of a dotted name; a dot inside "..", `..` or [..] belongs to the part

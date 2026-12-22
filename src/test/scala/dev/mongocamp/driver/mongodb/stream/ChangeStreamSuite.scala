@@ -4,7 +4,8 @@ import com.mongodb.client.model.changestream.{ ChangeStreamDocument => JChangeSt
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
-import dev.mongocamp.driver.mongodb.database.{ ChangeEvent, ChangeObserver }
+import dev.mongocamp.driver.mongodb.database.ChangeEvent
+import dev.mongocamp.driver.mongodb.database.ChangeObserver
 import dev.mongocamp.driver.mongodb.exception.MongoCampDecodingException
 import dev.mongocamp.driver.mongodb.model.Friend
 import dev.mongocamp.driver.mongodb.model.Person
@@ -13,11 +14,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.bson.BsonDocument
 import org.mongodb.scala.bson.ObjectId
-import org.mongodb.scala.Document
 import org.mongodb.scala.model.changestream.FullDocument
 import org.mongodb.scala.model.Aggregates
 import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.Updates.set
+import org.mongodb.scala.Document
 
 class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
 
@@ -36,21 +37,39 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
 
   private def fakeEvent(fullDocument: Document): JChangeStreamDocument[Document] =
     new JChangeStreamDocument[Document](
-      "insert", new BsonDocument(), new BsonDocument(), null, null, fullDocument, null, new BsonDocument(), null, null, null, null, null, null, null
+      "insert",
+      new BsonDocument(),
+      new BsonDocument(),
+      null,
+      null,
+      fullDocument,
+      null,
+      new BsonDocument(),
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
     )
 
   test("adapter forwards Document events unchanged") {
     val received = new AtomicReference[AnyRef]()
-    val observer = ChangeObserver[Document](e => received.set(e))
-    val event    = fakeEvent(Document("name" -> "a"))
+    val observer = ChangeObserver[Document](
+      e => received.set(e)
+    )
+    val event = fakeEvent(Document("name" -> "a"))
     PersonDocumentDAO.changeAdapter(observer).onNext(event)
     assert(received.get() eq event)
   }
 
   test("plain observer on typed DAO receives decoded full document without ClassCastException") {
     val received = new AtomicReference[AnyRef]()
-    val observer = ChangeObserver[Friend](e => received.set(e.getFullDocument))
-    val event    = fakeEvent(Document("id" -> 7L, "name" -> "Anna"))
+    val observer = ChangeObserver[Friend](
+      e => received.set(e.getFullDocument)
+    )
+    val event = fakeEvent(Document("id" -> 7L, "name" -> "Anna"))
     FriendDAO.changeAdapter(observer).onNext(event)
     assertEquals(received.get(), Friend(7L, "Anna"))
   }
@@ -65,12 +84,26 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
   }
 
   test("convert keeps all other raw event fields") {
-    val resume   = BsonDocument.parse("""{"_data": "abc"}""")
-    val key      = BsonDocument.parse("""{"_id": 1}""")
-    val ns       = BsonDocument.parse("""{"db": "d", "coll": "c"}""")
-    val clock    = new org.bson.BsonTimestamp(5, 1)
-    val raw      = new JChangeStreamDocument[Document](
-      "update", resume, ns, null, null, Document("id" -> 1L, "name" -> "a"), null, key, clock, null, null, null, null, null, null
+    val resume = BsonDocument.parse("""{"_data": "abc"}""")
+    val key    = BsonDocument.parse("""{"_id": 1}""")
+    val ns     = BsonDocument.parse("""{"db": "d", "coll": "c"}""")
+    val clock  = new org.bson.BsonTimestamp(5, 1)
+    val raw    = new JChangeStreamDocument[Document](
+      "update",
+      resume,
+      ns,
+      null,
+      null,
+      Document("id" -> 1L, "name" -> "a"),
+      null,
+      key,
+      clock,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
     )
     val converted = ChangeEvent.convert[Friend](raw, d => Friend(d.toBsonDocument.getInt64("id").getValue, d.toBsonDocument.getString("name").getValue))
     assertEquals(converted.getOperationTypeString, "update")
@@ -84,8 +117,10 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
 
   test("typed adapter decodes full document") {
     val received = new AtomicReference[ChangeEvent[Friend]]()
-    val observer = ChangeObserver.typed[Friend](e => received.set(e))
-    val event    = fakeEvent(Document("id" -> 7L, "name" -> "Anna"))
+    val observer = ChangeObserver.typed[Friend](
+      e => received.set(e)
+    )
+    val event = fakeEvent(Document("id" -> 7L, "name" -> "Anna"))
     FriendDAO.changeAdapter(observer).onNext(event)
     assertEquals(received.get().fullDocument, Some(Friend(7L, "Anna")))
     assert(received.get().raw eq event)
@@ -93,7 +128,9 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
 
   test("typed adapter yields None when full document is absent") {
     val received = new AtomicReference[ChangeEvent[Friend]]()
-    val observer = ChangeObserver.typed[Friend](e => received.set(e))
+    val observer = ChangeObserver.typed[Friend](
+      e => received.set(e)
+    )
     FriendDAO.changeAdapter(observer).onNext(fakeEvent(null))
     assertEquals(received.get().fullDocument, None)
   }
@@ -109,7 +146,9 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
 
   test("typed observer receives no events after close") {
     val received = new AtomicInteger(0)
-    val observer = ChangeObserver.typed[Friend](_ => received.incrementAndGet())
+    val observer = ChangeObserver.typed[Friend](
+      _ => received.incrementAndGet()
+    )
     observer.close()
     FriendDAO.changeAdapter(observer).onNext(fakeEvent(Document("id" -> 1L, "name" -> "x")))
     assertEquals(received.get(), 0)
@@ -140,7 +179,7 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
   test("addChangeObserver(observer) subscribes to collection changes") {
     withChangeStreamSupport {
       val receivedCount = new AtomicInteger(0)
-      val observer = ChangeObserver[Person](
+      val observer      = ChangeObserver[Person](
         _ => receivedCount.incrementAndGet()
       )
 
@@ -159,7 +198,7 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
   test("addChangeObserver with FullDocument.UPDATE_LOOKUP delivers full document on update") {
     withChangeStreamSupport {
       val receivedCount = new AtomicInteger(0)
-      val observer = ChangeObserver[Person] {
+      val observer      = ChangeObserver[Person] {
         _ => receivedCount.incrementAndGet()
       }
 
@@ -181,7 +220,7 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
       val receivedUpdates = new AtomicInteger(0)
 
       val insertOnlyPipeline = Seq(Aggregates.`match`(equal("operationType", "insert")))
-      val observer = ChangeObserver[Person] {
+      val observer           = ChangeObserver[Person] {
         event =>
           event.getOperationType.getValue match {
             case "insert" => receivedInserts.incrementAndGet()
@@ -223,7 +262,7 @@ class ChangeStreamSuite extends BasePersonSuite with LazyLogging {
       val token = capturedToken.get()
       assert(token.nonEmpty, "A resume token should be captured from the first event")
       locally {
-        val secondCount = new AtomicInteger(0)
+        val secondCount    = new AtomicInteger(0)
         val secondObserver = ChangeObserver[Person](
           _ => secondCount.incrementAndGet()
         )

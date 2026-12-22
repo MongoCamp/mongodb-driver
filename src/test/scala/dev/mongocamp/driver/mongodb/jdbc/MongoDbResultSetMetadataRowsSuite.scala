@@ -19,19 +19,25 @@ class MongoDbResultSetMetadataRowsSuite extends FunSuite {
   }
 
   test("onMetadataRows is called with the rows of the source itself, not copies") {
-    val rows = (1 to 1000).map(i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> 2))).toVector
-    val rs   = new MongoDbResultSet(null, sourceOf(rows), 0, List("a.x", "a.y"))
+    val rows = (1 to 1000)
+      .map(
+        i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> 2))
+      )
+      .toVector
+    val rs                       = new MongoDbResultSet(null, sourceOf(rows), 0, List("a.x", "a.y"))
     var seen: Iterable[Document] = null
     rs.onMetadataRows = passed => seen = passed
     assertEquals(rs.getMetaData.getColumnCount, 2)
     assert(seen eq rows)
-    assert(seen.iterator.zip(rows.iterator).forall { case (a, b) => a eq b })
+    assert(seen.iterator.zip(rows.iterator).forall {
+      case (a, b) => a eq b
+    })
     assertEquals(rs.nestedRowCopies, 0)
   }
 
   test("onMetadataRows is not called before the metadata is read") {
-    val rows = Vector(Document("a" -> 1))
-    val rs   = new MongoDbResultSet(null, sourceOf(rows), 0, List("a"))
+    val rows  = Vector(Document("a" -> 1))
+    val rs    = new MongoDbResultSet(null, sourceOf(rows), 0, List("a"))
     var calls = 0
     rs.onMetadataRows = _ => calls += 1
     assertEquals(calls, 0)
@@ -53,10 +59,16 @@ class MongoDbResultSetMetadataRowsSuite extends FunSuite {
 
   // fix round 4, M1: `rowCopies` counts every row copy made by MongoDbResultSetMetaData (test seam, like `nestedRowCopies`)
   test("the metadata reads the rows it is given without producing row copies") {
-    val rows = (1 to 50).map(i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> "s"))).toVector
-    var reads = 0
+    val rows = (1 to 50)
+      .map(
+        i => Document("id" -> i, "a" -> Document("x" -> 1, "y" -> "s"))
+      )
+      .toVector
+    var reads                        = 0
     val tracking: Iterable[Document] = new Iterable[Document] {
-      override def iterator: Iterator[Document] = rows.iterator.map { d => reads += 1; d }
+      override def iterator: Iterator[Document] = rows.iterator.map {
+        d => reads += 1; d
+      }
     }
     val md = new MongoDbResultSetMetaData(null, tracking, List("id", "a.x", "a.y", "*"), Array("a.x" -> Array("a", "x"), "a.y" -> Array("a", "y")))
     assert(md.getColumnCount >= 3)

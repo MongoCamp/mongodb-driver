@@ -61,7 +61,9 @@ object CollectionStatus {
   private def indexSizes(map: Map[String, Any]): Map[String, Long] =
     map.getOrElse("indexSizes", Map()) match {
       case m: scala.collection.Map[_, _] =>
-        m.collect { case (k: String, n: Number) => k -> n.longValue() }.toMap
+        m.collect {
+          case (k: String, n: Number) => k -> n.longValue()
+        }.toMap
       case _ => Map.empty
     }
 }

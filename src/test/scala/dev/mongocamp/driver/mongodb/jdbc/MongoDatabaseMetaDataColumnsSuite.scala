@@ -1,17 +1,17 @@
 package dev.mongocamp.driver.mongodb.jdbc
 
-import dev.mongocamp.driver.mongodb._
-import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
-import dev.mongocamp.driver.mongodb.test.TestDatabase
 import com.mongodb.event.CommandFailedEvent
 import com.mongodb.event.CommandListener
 import com.mongodb.event.CommandStartedEvent
 import com.mongodb.event.CommandSucceededEvent
+import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.database.DatabaseProvider
+import dev.mongocamp.driver.mongodb.schema.SchemaExplorer
+import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.sql.ResultSet
 import java.util.concurrent.ConcurrentLinkedQueue
-import org.bson.BsonDocument
 import org.bson.conversions.Bson
+import org.bson.BsonDocument
 import org.mongodb.scala.Document
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
@@ -64,7 +64,11 @@ class MongoDatabaseMetaDataColumnsSuite extends BaseJdbcSuite {
       val cols = columns(md, table).map(_._1)
       assert(Set("_id", "i", "name").subsetOf(cols.toSet))
       assert(!commands.asScala.exists(_._1 == "count"), commands.asScala.map(_._1).toString)
-      val aggregates = commands.asScala.filter(c => c._1 == "aggregate" && c._2.getString("aggregate").getValue == table).toList
+      val aggregates = commands.asScala
+        .filter(
+          c => c._1 == "aggregate" && c._2.getString("aggregate").getValue == table
+        )
+        .toList
       assertEquals(aggregates.size, 1, commands.asScala.map(_._1).toString)
       assert(aggregates.head._2.getArray("pipeline").get(0).asDocument().containsKey("$sample"))
     }

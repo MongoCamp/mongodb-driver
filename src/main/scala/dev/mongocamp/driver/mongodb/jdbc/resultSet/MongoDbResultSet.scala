@@ -2,9 +2,9 @@ package dev.mongocamp.driver.mongodb.jdbc.resultSet
 
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
+import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import dev.mongocamp.driver.mongodb.jdbc.MongoJdbcCloseable
 import dev.mongocamp.driver.mongodb.jdbc.SqlDateTimeConverter
-import dev.mongocamp.driver.mongodb.jdbc.statement.MongoPreparedStatement
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.Reader
@@ -29,33 +29,27 @@ import java.sql.Time
 import java.sql.Timestamp
 import java.time.Instant
 import java.util
-import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import java.util.Calendar
 import javax.sql.rowset.serial.SerialBlob
 import javax.sql.rowset.serial.SerialClob
 import org.bson.conversions.Bson
-import org.mongodb.scala.bson.collection.immutable.Document
-import org.mongodb.scala.model.Filters
-import org.mongodb.scala.model.Updates
-import org.mongodb.scala.MongoCollection
+import org.bson.types.Decimal128
 import org.bson.BsonDecimal128
 import org.bson.BsonValue
-import org.bson.types.Decimal128
+import org.mongodb.scala.bson.collection.immutable.Document
 import org.mongodb.scala.bson.BsonDouble
 import org.mongodb.scala.bson.BsonInt32
 import org.mongodb.scala.bson.BsonInt64
 import org.mongodb.scala.bson.BsonObjectId
 import org.mongodb.scala.bson.BsonString
 import org.mongodb.scala.documentToUntypedDocument
+import org.mongodb.scala.model.Filters
+import org.mongodb.scala.model.Updates
+import org.mongodb.scala.MongoCollection
 import scala.concurrent.duration.Duration
 
-class MongoDbResultSet private[jdbc] (
-    collectionDao: MongoDAO[Document],
-    source: RowSource,
-    queryTimeOut: Int,
-    keySet: List[String],
-    updatable: Boolean = false
-)
+class MongoDbResultSet private[jdbc] (collectionDao: MongoDAO[Document], source: RowSource, queryTimeOut: Int, keySet: List[String], updatable: Boolean = false)
     extends ResultSet
     with MongoJdbcCloseable {
   def this(collectionDao: MongoDAO[Document], data: List[Document], queryTimeOut: Int, keySet: List[String]) =
@@ -82,7 +76,9 @@ class MongoDbResultSet private[jdbc] (
     // on the insert row the getters return the values set with update* (a column that was not set reads as NULL)
     if (onInsertRow) {
       val values = new org.bson.BsonDocument()
-      insertLabelValues.foreach { case (label, value) => values.put(label, value) }
+      insertLabelValues.foreach {
+        case (label, value) => values.put(label, value)
+      }
       return Document(values)
     }
     val r = currentRow
@@ -91,7 +87,7 @@ class MongoDbResultSet private[jdbc] (
     }
     r
   }
-  private var index: Int           = 0
+  private var index: Int = 0
 
   private[jdbc] def fetched: Int = source.fetched
 
@@ -109,14 +105,25 @@ class MongoDbResultSet private[jdbc] (
   )
 
   // the paths are split once, not per row
-  private lazy val nestedPaths: Array[(String, Array[String])] = nestedLabels.map(label => (label, label.split('.'))).toArray
+  private lazy val nestedPaths: Array[(String, Array[String])] = nestedLabels
+    .map(
+      label => (label, label.split('.'))
+    )
+    .toArray
 
   // the row with the values of the nested path labels, one shallow copy per row (the raw row itself if there is nothing to add)
   private def resolveNested(row: Document): (Document, Boolean) = {
     if (nestedPaths.isEmpty) (row, false)
     else {
       val additions = nestedPaths.flatMap {
-        case (label, path) => if (row.contains(label)) None else NestedPath.resolve(row, path).map(v => label -> v)
+        case (label, path) =>
+          if (row.contains(label)) None
+          else
+            NestedPath
+              .resolve(row, path)
+              .map(
+                v => label -> v
+              )
       }
       if (additions.isEmpty) (row, false) else (NestedPath.copyWith(row, additions.toSeq), true)
     }
@@ -128,7 +135,9 @@ class MongoDbResultSet private[jdbc] (
   // `SELECT *` (or `alias.*`): the documents may differ, a field that is in no row of the metadata (streaming: the first batch only) reads as NULL
   // in a row without it and as its value in a row with it
   // Only a streaming source may read an unknown label as NULL (its metadata may miss the fields of later batches); in a fully loaded result a unknown label is a typo
-  private lazy val selectsAllColumns: Boolean = source.isInstanceOf[ObservableRowSource] && keySet.exists(label => label == "*" || label.endsWith(".*"))
+  private lazy val selectsAllColumns: Boolean = source.isInstanceOf[ObservableRowSource] && keySet.exists(
+    label => label == "*" || label.endsWith(".*")
+  )
 
   // the metadata reads the raw rows, nested path labels are resolved by it without copying the rows
   // cached in a var, released on close (it keeps the union of the columns, not the rows)
@@ -158,7 +167,7 @@ class MongoDbResultSet private[jdbc] (
 
   // test seam: the metadata is held
   private[jdbc] def holdsMetaData: Boolean = cachedMetaData != null
-  private[jdbc] def holdsRow: Boolean       = currentRow != null || rawRow != null
+  private[jdbc] def holdsRow: Boolean      = currentRow != null || rawRow != null
 
   /** The row as selected (without the values resolved for the labels of nested paths). */
   def getDocument: Document = rawRow
@@ -179,9 +188,8 @@ class MongoDbResultSet private[jdbc] (
 
   // the source is closed once (also for concurrent or repeated calls), the result set is closed even if the source throws
   override def close(): Unit = {
-    try {
+    try
       if (sourceClosed.compareAndSet(false, true)) source.close()
-    }
     finally {
       // the closed flag first, so a concurrent getMetaData cannot cache again after the release
       super.close()
@@ -306,10 +314,11 @@ class MongoDbResultSet private[jdbc] (
       case Some(v: BsonString)   => v.getValue
       case Some(v: BsonObjectId) => v.getValue.toHexString
       // generic binary is a list of numbers like in 3.3.7 (UUID subtypes are read as the UUID string)
-      case Some(v: org.bson.BsonBinary) if v.getType != org.bson.BsonBinarySubType.UUID_STANDARD.getValue && v.getType != org.bson.BsonBinarySubType.UUID_LEGACY.getValue =>
+      case Some(v: org.bson.BsonBinary)
+          if v.getType != org.bson.BsonBinarySubType.UUID_STANDARD.getValue && v.getType != org.bson.BsonBinarySubType.UUID_LEGACY.getValue =>
         new dev.mongocamp.driver.mongodb.json.JsonConverter().toJson(v.getData)
-      case Some(v)               => Option(BsonConverter.fromBson(v)).map(_.toString).orNull
-      case None                  => null
+      case Some(v) => Option(BsonConverter.fromBson(v)).map(_.toString).orNull
+      case None    => null
     }
   }
 
@@ -317,9 +326,12 @@ class MongoDbResultSet private[jdbc] (
   // and checks that the column exists only when the row has no value for it
   private def value(columnLabel: String): Option[BsonValue] = {
     // a dotted label whose first segment is a field of the row is a path into the row (a real path is not a typo)
-    val result = row.get(columnLabel).orElse(
-      if (columnLabel.indexOf('.') > 0 && row.contains(columnLabel.substring(0, columnLabel.indexOf('.')))) NestedPath.resolve(row, columnLabel.split('.')) else None
-    )
+    val result = row
+      .get(columnLabel)
+      .orElse(
+        if (columnLabel.indexOf('.') > 0 && row.contains(columnLabel.substring(0, columnLabel.indexOf('.')))) NestedPath.resolve(row, columnLabel.split('.'))
+        else None
+      )
     if (result.isEmpty && !selectsAllColumns && metaData.getColumnIndex(columnLabel) <= 0) {
       throw new SQLException("Column not found: " + columnLabel)
     }
@@ -542,7 +554,11 @@ class MongoDbResultSet private[jdbc] (
 
   override def getAsciiStream(columnLabel: String): InputStream = {
     checkClosed()
-    Option(getString(columnLabel)).map(text => new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII)): InputStream).orNull
+    Option(getString(columnLabel))
+      .map(
+        text => new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII)): InputStream
+      )
+      .orNull
   }
 
   override def getUnicodeStream(columnLabel: String): InputStream = {
@@ -552,7 +568,11 @@ class MongoDbResultSet private[jdbc] (
 
   override def getBinaryStream(columnLabel: String): InputStream = {
     checkClosed()
-    Option(getBytes(columnLabel)).map(bytes => new ByteArrayInputStream(bytes): InputStream).orNull
+    Option(getBytes(columnLabel))
+      .map(
+        bytes => new ByteArrayInputStream(bytes): InputStream
+      )
+      .orNull
   }
 
   override def getWarnings: SQLWarning = {
@@ -584,11 +604,11 @@ class MongoDbResultSet private[jdbc] (
     value(columnLabel) match {
       // binary data is handed out as a copy (like getBytes), the UUID subtypes are converted to a UUID
       case Some(b: org.bson.BsonBinary) if b.getType != 3 && b.getType != 4 => b.getData.clone()
-      case Some(d: org.bson.BsonDateTime)                                    => new Timestamp(d.getValue)
-      case Some(t: org.bson.BsonTimestamp)                                   => new Timestamp(Integer.toUnsignedLong(t.getTime) * 1000L)
-      case Some(d: org.bson.BsonDecimal128)                                  => decimalToBigDecimal(d.getValue, columnLabel)
-      case Some(v)                                                           => BsonConverter.fromBson(v).asInstanceOf[AnyRef]
-      case None                                                              => null
+      case Some(d: org.bson.BsonDateTime)                                   => new Timestamp(d.getValue)
+      case Some(t: org.bson.BsonTimestamp)                                  => new Timestamp(Integer.toUnsignedLong(t.getTime) * 1000L)
+      case Some(d: org.bson.BsonDecimal128)                                 => decimalToBigDecimal(d.getValue, columnLabel)
+      case Some(v)                                                          => BsonConverter.fromBson(v).asInstanceOf[AnyRef]
+      case None                                                             => null
     }
   }
 
@@ -613,7 +633,11 @@ class MongoDbResultSet private[jdbc] (
 
   override def getCharacterStream(columnLabel: String): Reader = {
     checkClosed()
-    Option(getString(columnLabel)).map(text => new StringReader(text): Reader).orNull
+    Option(getString(columnLabel))
+      .map(
+        text => new StringReader(text): Reader
+      )
+      .orNull
   }
 
   override def getBigDecimal(columnIndex: Int): java.math.BigDecimal = {
@@ -873,9 +897,7 @@ class MongoDbResultSet private[jdbc] (
     requireWritable()
     if (onInsertRow) {
       findColumn(columnLabel)
-      val path = updateSourcePath(columnLabel).getOrElse(
-        throw new SQLException(s"The column '$columnLabel' is an expression, it cannot be set")
-      )
+      val path = updateSourcePath(columnLabel).getOrElse(throw new SQLException(s"The column '$columnLabel' is an expression, it cannot be set"))
       val bson = BsonConverter.toBson(x)
       insertValues.put(path, bson)
       insertLabelValues.put(columnLabel, bson)
@@ -885,9 +907,7 @@ class MongoDbResultSet private[jdbc] (
       throw new SQLException("the result set is not positioned on a row")
     }
     findColumn(columnLabel)
-    val path = updateSourcePath(columnLabel).getOrElse(
-      throw new SQLException(s"The column '$columnLabel' is an expression, it cannot be updated")
-    )
+    val path = updateSourcePath(columnLabel).getOrElse(throw new SQLException(s"The column '$columnLabel' is an expression, it cannot be updated"))
     if (path == "_id") {
       throw new SQLException("The _id column cannot be updated")
     }
@@ -902,12 +922,13 @@ class MongoDbResultSet private[jdbc] (
 
   // sets the value at the path inside the nested documents (creating missing ones), the counterpart of how the label of a nested path is resolved
   private def setNested(document: Document, path: List[String], value: BsonValue): Document = path match {
-    case last :: Nil => document.updated(last, value)
+    case last :: Nil  => document.updated(last, value)
     case head :: tail =>
       val child = document.get(head) match {
         case Some(existing) if existing.isDocument => Document(existing.asDocument())
-        case Some(existing) if !existing.isNull    => throw new SQLException(s"Cannot set '${path.mkString(".")}': '$head' is not a document but ${existing.getBsonType}")
-        case _                                     => Document()
+        case Some(existing) if !existing.isNull    =>
+          throw new SQLException(s"Cannot set '${path.mkString(".")}': '$head' is not a document but ${existing.getBsonType}")
+        case _ => Document()
       }
       document.updated(head, setNested(child, tail, value).toBsonDocument)
     case Nil => document
@@ -917,8 +938,8 @@ class MongoDbResultSet private[jdbc] (
   @volatile private[jdbc] var updateSourcePath: String => Option[String] = label => Some(label)
 
   // the row as the cursor moved to it, for cancelRowUpdates, and the _id it is addressed by (an update of another column must never move it)
-  private var snapshotRow: Document        = null
-  private var snapshotRaw: Document        = null
+  private var snapshotRow: Document         = null
+  private var snapshotRaw: Document         = null
   private var originalId: Option[BsonValue] = None
 
   private def positioned(): Unit = {
@@ -933,7 +954,7 @@ class MongoDbResultSet private[jdbc] (
   }
 
   // the insert row (moveToInsertRow): the values set by update* with the field they are written to, nothing of the current row
-  private var onInsertRow = false
+  private var onInsertRow  = false
   private val insertValues = scala.collection.mutable.LinkedHashMap[String, BsonValue]()
   // the same values by the label they were set with, read by the getters of the insert row
   private val insertLabelValues = scala.collection.mutable.LinkedHashMap[String, BsonValue]()
@@ -952,7 +973,9 @@ class MongoDbResultSet private[jdbc] (
     checkClosed()
     if (!updatable) {
       if (readOnlyRequested) throw new SQLException("The result set is read-only: the statement was created with CONCUR_READ_ONLY")
-      throw new SQLException("The result set is read-only: only a plain SELECT of one collection (no JOIN, GROUP BY, aggregate, DISTINCT or aliased _id) is updatable")
+      throw new SQLException(
+        "The result set is read-only: only a plain SELECT of one collection (no JOIN, GROUP BY, aggregate, DISTINCT or aliased _id) is updatable"
+      )
     }
   }
 
@@ -964,7 +987,7 @@ class MongoDbResultSet private[jdbc] (
 
   // set by the statement when setQueryTimeout was called: then the query timeout (seconds, 0 is no limit) is also the server operation timeout
   // of the row operations and the client waits a little longer; otherwise the client waits the query timeout only, as in 3.3.7
-  private[jdbc] var serverTimeout: Boolean = false
+  private[jdbc] var serverTimeout: Boolean               = false
   private def timedCollection: MongoCollection[Document] =
     if (serverTimeout && queryTimeOut > 0) collectionDao.collection.withTimeout(Duration(queryTimeOut.toLong, TimeUnit.SECONDS))
     else collectionDao.collection
@@ -1033,7 +1056,7 @@ class MongoDbResultSet private[jdbc] (
             currentRow = resolved
             rawRow = selected
             positioned()
-          case None           => throw new SQLException("the row was deleted")
+          case None => throw new SQLException("the row was deleted")
         }
       case None => throw new SQLException("No _id field in current row")
     }
@@ -1134,15 +1157,15 @@ class MongoDbResultSet private[jdbc] (
       def fail(cause: Throwable = null): Nothing =
         throw new SQLException("Cannot convert %s to %s".format(value.getClass.getName, target.getName), cause)
       def bigDecimal: java.math.BigDecimal = value match {
-        case d: java.math.BigDecimal => d
-        case d: BigDecimal           => d.bigDecimal
+        case d: java.math.BigDecimal      => d
+        case d: BigDecimal                => d.bigDecimal
         case d: org.bson.types.Decimal128 => d.bigDecimalValue()
-        case d: java.math.BigInteger => new java.math.BigDecimal(d)
-        case d: java.lang.Double     => doubleToBigDecimal(d.doubleValue(), columnLabel)
-        case d: java.lang.Float      => new java.math.BigDecimal(d.toString)
-        case n: Number               => java.math.BigDecimal.valueOf(n.longValue())
-        case s: String               => new java.math.BigDecimal(s.trim)
-        case _                       => fail()
+        case d: java.math.BigInteger      => new java.math.BigDecimal(d)
+        case d: java.lang.Double          => doubleToBigDecimal(d.doubleValue(), columnLabel)
+        case d: java.lang.Float           => new java.math.BigDecimal(d.toString)
+        case n: Number                    => java.math.BigDecimal.valueOf(n.longValue())
+        case s: String                    => new java.math.BigDecimal(s.trim)
+        case _                            => fail()
       }
       def number: Number = value match {
         case d: org.bson.types.Decimal128 => d.bigDecimalValue()
@@ -1152,25 +1175,25 @@ class MongoDbResultSet private[jdbc] (
         case _                            => fail()
       }
       def instant: java.time.Instant = value match {
-        case d: java.sql.Timestamp          => d.toInstant
-        case d: java.sql.Date               => new java.util.Date(d.getTime).toInstant
-        case d: java.util.Date              => d.toInstant
-        case i: java.time.Instant           => i
-        case l: java.time.LocalDateTime     => l.atZone(java.time.ZoneId.systemDefault()).toInstant
-        case o: java.time.OffsetDateTime    => o.toInstant
-        case z: java.time.ZonedDateTime     => z.toInstant
-        case _                              => fail()
+        case d: java.sql.Timestamp       => d.toInstant
+        case d: java.sql.Date            => new java.util.Date(d.getTime).toInstant
+        case d: java.util.Date           => d.toInstant
+        case i: java.time.Instant        => i
+        case l: java.time.LocalDateTime  => l.atZone(java.time.ZoneId.systemDefault()).toInstant
+        case o: java.time.OffsetDateTime => o.toInstant
+        case z: java.time.ZonedDateTime  => z.toInstant
+        case _                           => fail()
       }
       def zone = java.time.ZoneId.systemDefault()
       try {
         val converted: Any =
           if (target.isInstance(value)) value
           else if (target == classOf[java.lang.String]) value match {
-            case bytes: Array[Byte]                                         => java.util.Base64.getEncoder.encodeToString(bytes)
-            case d: org.mongodb.scala.bson.collection.immutable.Document    => d.toJson()
-            case d: org.bson.BsonValue                                      => d.toString
-            case m: java.util.Map[_, _]                                     => new org.bson.Document(m.asInstanceOf[java.util.Map[String, AnyRef]]).toJson()
-            case other              => other.toString
+            case bytes: Array[Byte]                                      => java.util.Base64.getEncoder.encodeToString(bytes)
+            case d: org.mongodb.scala.bson.collection.immutable.Document => d.toJson()
+            case d: org.bson.BsonValue                                   => d.toString
+            case m: java.util.Map[_, _]                                  => new org.bson.Document(m.asInstanceOf[java.util.Map[String, AnyRef]]).toJson()
+            case other                                                   => other.toString
           }
           else if (target == classOf[java.lang.Long]) java.lang.Long.valueOf(bigDecimal.longValueExact())
           else if (target == classOf[java.lang.Integer]) java.lang.Integer.valueOf(bigDecimal.intValueExact())
@@ -1181,14 +1204,14 @@ class MongoDbResultSet private[jdbc] (
           else if (target == classOf[java.math.BigDecimal]) bigDecimal
           else if (target == classOf[java.math.BigInteger]) bigDecimal.toBigIntegerExact()
           else if (target == classOf[java.lang.Boolean]) value match {
-            case n: Number  => java.lang.Boolean.valueOf(n.doubleValue() != 0)
-            case s: String  =>
+            case n: Number => java.lang.Boolean.valueOf(n.doubleValue() != 0)
+            case s: String =>
               s.trim.toLowerCase(java.util.Locale.ROOT) match {
                 case "true" | "1"  => java.lang.Boolean.TRUE
                 case "false" | "0" => java.lang.Boolean.FALSE
                 case _             => fail()
               }
-            case _          => fail()
+            case _ => fail()
           }
           else if (target == classOf[java.sql.Timestamp]) java.sql.Timestamp.from(instant)
           else if (target == classOf[java.sql.Date]) new java.sql.Date(instant.toEpochMilli)
@@ -1346,7 +1369,11 @@ class MongoDbResultSet private[jdbc] (
 
   override def getClob(columnLabel: String): Clob = {
     checkClosed()
-    Option(getString(columnLabel)).map(text => new SerialClob(text.toCharArray): Clob).orNull
+    Option(getString(columnLabel))
+      .map(
+        text => new SerialClob(text.toCharArray): Clob
+      )
+      .orNull
   }
 
   override def updateClob(columnIndex: Int, x: Clob): Unit = updateClob(metaData.getColumnName(columnIndex), x)
@@ -1385,18 +1412,43 @@ class MongoDbResultSet private[jdbc] (
 
   private def storeBinary(columnLabel: String, in: InputStream, length: Option[Long]): Unit =
     if (prepareStream(columnLabel, in, length)) {
-      updateBytes(columnLabel, length.map(l => in.readNBytes(l.toInt)).getOrElse(in.readAllBytes()))
+      updateBytes(
+        columnLabel,
+        length
+          .map(
+            l => in.readNBytes(l.toInt)
+          )
+          .getOrElse(in.readAllBytes())
+      )
     }
 
   private def storeText(columnLabel: String, in: InputStream, length: Option[Long]): Unit =
     if (prepareStream(columnLabel, in, length)) {
-      updateString(columnLabel, new String(length.map(l => in.readNBytes(l.toInt)).getOrElse(in.readAllBytes()), StandardCharsets.UTF_8))
+      updateString(
+        columnLabel,
+        new String(
+          length
+            .map(
+              l => in.readNBytes(l.toInt)
+            )
+            .getOrElse(in.readAllBytes()),
+          StandardCharsets.UTF_8
+        )
+      )
     }
 
   private def storeCharacters(columnLabel: String, reader: Reader, length: Option[Long]): Unit =
     if (prepareStream(columnLabel, reader, length)) {
       val text = convertReaderToString(reader)
-      updateString(columnLabel, length.filter(_ < text.length).map(l => text.substring(0, l.toInt)).getOrElse(text))
+      updateString(
+        columnLabel,
+        length
+          .filter(_ < text.length)
+          .map(
+            l => text.substring(0, l.toInt)
+          )
+          .getOrElse(text)
+      )
     }
 
   private def convertReaderToString(reader: Reader): String = {

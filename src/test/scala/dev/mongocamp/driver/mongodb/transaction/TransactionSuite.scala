@@ -105,7 +105,7 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
 
   test("runTransaction propagates commit failure and does not abort") {
     var aborted = 0
-    val ex = intercept[MongoClientException] {
+    val ex      = intercept[MongoClientException] {
       DatabaseProvider.runTransaction(
         1,
         throw new MongoClientException("commit failed"), {
@@ -150,7 +150,7 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
 
   test("retryTransient repeats the block after a TransientTransactionError") {
     var attempts = 0
-    val result = DatabaseProvider.retryTransient(2) {
+    val result   = DatabaseProvider.retryTransient(2) {
       attempts += 1
       if (attempts < 3) throw transientError() else "done"
     }
@@ -171,7 +171,7 @@ class TransactionSuite extends BasePersonSuite with LazyLogging {
 
   test("retryTransient rethrows the last error when the retries are used up") {
     var attempts = 0
-    val ex = intercept[com.mongodb.MongoException] {
+    val ex       = intercept[com.mongodb.MongoException] {
       DatabaseProvider.retryTransient(2) {
         attempts += 1
         throw transientError()
