@@ -1,3 +1,12 @@
+## [v4.0.1] - 2026-12-23
+### :sparkles: New Features
+- [`884d5ea`](https://github.com/MongoCamp/mongodb-driver/commit/884d5ea48d574bc19b28d32ad646b0d3d9dc8dba) - **lucene**: options for the conversion of a query to a filter *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+
+### :wrench: Chores
+- [`6987a94`](https://github.com/MongoCamp/mongodb-driver/commit/6987a9461b71119bd3515ad6d870e4f6ab9deb91) - merge main into feature/lucene-query-options *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+- [`66f7fd1`](https://github.com/MongoCamp/mongodb-driver/commit/66f7fd149ff4f2b3494089c216e40f80fa6341e3) - set version to 4.0.1 *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+
+
 ## [v4.0.0] - 2026-12-23
 ### :boom: BREAKING CHANGES
 - due to [`17545cd`](https://github.com/MongoCamp/mongodb-driver/commit/17545cd87b1292a8aca81465f40d908f47794eac) - propagate commit failure from withTransaction and suppress abort errors *(commit by [@QuadStingray](https://github.com/QuadStingray))*:
@@ -1718,3 +1727,4 @@
 [v3.3.5]: https://github.com/MongoCamp/mongodb-driver/compare/v3.3.4...v3.3.5
 [v3.3.7]: https://github.com/MongoCamp/mongodb-driver/compare/v3.3.6...v3.3.7
 [v4.0.0]: https://github.com/MongoCamp/mongodb-driver/compare/v3.3.7...v4.0.0
+[v4.0.1]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.0...v4.0.1
