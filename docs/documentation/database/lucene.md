@@ -149,6 +149,25 @@ Date values are parsed as ISO date (`2014-04-19T22:44:27+02:00`) or in the basic
 
 An all-digit value with a leading zero (`plz:01067`, also quoted) is text, it is not converted to a number or a date. Plain numbers (`0`, `0.5`) are still converted to numbers.
 
+## Options
+`LuceneQueryConverter.toDocument(query, options)` takes `LuceneQueryOptions`. Without them nothing changes, every option is off by default.
+
+| Option | Effect |
+|---|---|
+| `searchWithValueAndString` | A value that is converted (`123`, `true`, a date) is also searched as text. |
+| `caseSensitive` | Wildcards and prefixes match the case. A prefix (`name:Jo*`) uses the bounds of an index then. |
+| `numberWildcards` | Patterns of number characters also match numbers by their decimal text: `n:1*` finds `10` and `"1a"`. They can not use an index. |
+| `objectIdWildcards` | Patterns of hex characters on `_id` also match an ObjectId by its hex text (`_id:6ad7*`). A prefix uses the index on `_id`. |
+| `exactQuotedValues` | A quoted value is the exact text: `*` is no wildcard, and a value that is converted is also searched as text (`note:"2024-06-15"`). |
+| `fullDatesOnly` | Only a date with a four-digit year, month and day is a date. `2014-04`, `2014-W16-7` or `T10:00` stay text. |
+| `wholeDayUpperBound` | A day without a time as inclusive upper bound contains the whole day (`d:[* TO 2024-06-15]`). |
+| `timeZone` | The time zone of dates without `Z` or an offset, by default the one of the JVM. |
+
+```scala
+val options = LuceneQueryOptions(caseSensitive = true, timeZone = TimeZone.getTimeZone("UTC"))
+val filter  = LuceneQueryConverter.toDocument(LuceneQueryConverter.parse("name:Jo*", "name"), options)
+```
+
 ## Search Cases
 The following search cases show the behavior of the lucene queries in MongoDB. Every search case is a test in `LuceneSearchCasesSuite`, so the cases are always up to date.
 

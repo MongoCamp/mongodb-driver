@@ -5,9 +5,7 @@ import org.apache.lucene.index.Term
 import org.apache.lucene.queryparser.classic.QueryParser
 import org.apache.lucene.search.FieldExistsQuery
 import org.apache.lucene.search.Query
-import org.apache.lucene.search.TermQuery
 import org.apache.lucene.search.TermRangeQuery
-import org.apache.lucene.search.WildcardQuery
 import org.apache.lucene.util.BytesRef
 
 /** QueryParser for LuceneQueryConverter. Leading wildcards are allowed and quoted values like `name:"Hallo Welt"` are searched as exact value, they are not
@@ -39,10 +37,10 @@ class MongoCampLuceneQueryParser(defaultField: String, analyzer: Analyzer = new 
 
   private def getValueQuery(field: String, queryText: String, quoted: Boolean): Query = {
     if (quoted && queryText.contains("*")) {
-      new WildcardQuery(new Term(field, MongoCampLuceneQueryParser.escape(queryText, "\\?")))
+      new QuotedWildcardQuery(new Term(field, MongoCampLuceneQueryParser.escape(queryText, "\\?")), queryText)
     }
     else if (quoted) {
-      new TermQuery(new Term(field, queryText))
+      new QuotedTermQuery(new Term(field, queryText))
     }
     else {
       super.getFieldQuery(field, queryText, quoted)
