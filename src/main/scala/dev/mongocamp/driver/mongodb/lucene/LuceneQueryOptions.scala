@@ -22,12 +22,12 @@ import java.util.TimeZone
   *   the time zone of dates without `Z` or an offset
   */
 final case class LuceneQueryOptions(
-    searchWithValueAndString: Boolean = false,
-    caseSensitive: Boolean = false,
-    numberWildcards: Boolean = false,
-    objectIdWildcards: Boolean = false,
-    exactQuotedValues: Boolean = false,
-    fullDatesOnly: Boolean = false,
-    wholeDayUpperBound: Boolean = false,
-    timeZone: TimeZone = TimeZone.getDefault
+  searchWithValueAndString: Boolean = false,
+  caseSensitive: Boolean = false,
+  numberWildcards: Boolean = false,
+  objectIdWildcards: Boolean = false,
+  exactQuotedValues: Boolean = false,
+  fullDatesOnly: Boolean = false,
+  wholeDayUpperBound: Boolean = false,
+  timeZone: TimeZone = TimeZone.getDefault
 )

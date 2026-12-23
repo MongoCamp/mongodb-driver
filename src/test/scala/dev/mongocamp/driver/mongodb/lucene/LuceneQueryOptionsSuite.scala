@@ -32,13 +32,13 @@ class LuceneQueryOptionsSuite extends munit.FunSuite {
     OptionsDAO
       .insertMany(
         List(
-          Document("key" -> "bob", "name"      -> "bob", "n" -> 10),
-          Document("key" -> "Bob", "name"      -> "Bob", "n" -> 123L),
+          Document("key" -> "bob", "name"      -> "bob", "n"   -> 10),
+          Document("key" -> "Bob", "name"      -> "Bob", "n"   -> 123L),
           Document("key" -> "lines", "name"    -> "Bo\nb", "n" -> 2.5),
           Document("key" -> "numberText", "n"  -> "1a"),
-          Document("key" -> "other", "n"       -> 20, "at" -> new Date(1718452800000L)), // 2024-06-15T12:00:00Z
-          Document("key" -> "midnight", "at"   -> new Date(1718409600000L)),             // 2024-06-15T00:00:00Z
-          Document("key" -> "nextDay", "at"    -> new Date(1718496000000L)),             // 2024-06-16T00:00:00Z
+          Document("key" -> "other", "n"       -> 20, "at"     -> new Date(1718452800000L)), // 2024-06-15T12:00:00Z
+          Document("key" -> "midnight", "at"   -> new Date(1718409600000L)), // 2024-06-15T00:00:00Z
+          Document("key" -> "nextDay", "at"    -> new Date(1718496000000L)), // 2024-06-16T00:00:00Z
           Document("key" -> "dateText", "note" -> "2024-06-15T12:00:00Z"),
           Document("key" -> "star", "note"     -> "a*c"),
           Document("key" -> "noStar", "note"   -> "abc"),
@@ -132,18 +132,19 @@ class LuceneQueryOptionsSuite extends munit.FunSuite {
 
   test("timeZone: a date without an offset is read in the time zone, whatever the one of the JVM is") {
     val jvmZone = TimeZone.getDefault
-    try List("UTC", "Europe/Berlin", "America/New_York").foreach {
-      jvm =>
-        TimeZone.setDefault(TimeZone.getTimeZone(jvm))
-        val berlin = defaults.copy(timeZone = TimeZone.getTimeZone("Europe/Berlin"))
-        assertQuery("d:2014-04-19", defaults, """{"d": {"$eq": {"$date": "2014-04-19T00:00:00Z"}}}""")
-        assertQuery("d:20140419T224427", defaults, """{"d": {"$eq": {"$date": "2014-04-19T22:44:27Z"}}}""")
-        assertQuery("d:2014-04-19", berlin, """{"d": {"$eq": {"$date": "2014-04-18T22:00:00Z"}}}""")
-        assertQuery("d:2014-01-19", berlin, """{"d": {"$eq": {"$date": "2014-01-18T23:00:00Z"}}}""")
-        assertQuery("d:20140419T224427", berlin, """{"d": {"$eq": {"$date": "2014-04-19T20:44:27Z"}}}""")
-        assertQuery("d:2014-04-19T22\\:44\\:27Z", berlin, """{"d": {"$eq": {"$date": "2014-04-19T22:44:27Z"}}}""")
-        assertQuery("d:>=2014-04-19", berlin, """{"d": {"$gte": {"$date": "2014-04-18T22:00:00Z"}}}""")
-    }
+    try
+      List("UTC", "Europe/Berlin", "America/New_York").foreach {
+        jvm =>
+          TimeZone.setDefault(TimeZone.getTimeZone(jvm))
+          val berlin = defaults.copy(timeZone = TimeZone.getTimeZone("Europe/Berlin"))
+          assertQuery("d:2014-04-19", defaults, """{"d": {"$eq": {"$date": "2014-04-19T00:00:00Z"}}}""")
+          assertQuery("d:20140419T224427", defaults, """{"d": {"$eq": {"$date": "2014-04-19T22:44:27Z"}}}""")
+          assertQuery("d:2014-04-19", berlin, """{"d": {"$eq": {"$date": "2014-04-18T22:00:00Z"}}}""")
+          assertQuery("d:2014-01-19", berlin, """{"d": {"$eq": {"$date": "2014-01-18T23:00:00Z"}}}""")
+          assertQuery("d:20140419T224427", berlin, """{"d": {"$eq": {"$date": "2014-04-19T20:44:27Z"}}}""")
+          assertQuery("d:2014-04-19T22\\:44\\:27Z", berlin, """{"d": {"$eq": {"$date": "2014-04-19T22:44:27Z"}}}""")
+          assertQuery("d:>=2014-04-19", berlin, """{"d": {"$gte": {"$date": "2014-04-18T22:00:00Z"}}}""")
+      }
     finally TimeZone.setDefault(jvmZone)
   }
 
