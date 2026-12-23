@@ -14,12 +14,26 @@ jobs:
           ref: ${{ github.head_ref }}
 
       - name: Generate Changelog
-        id: changelog
         uses: requarks/changelog-action@v1
         with:
           token: ${{ github.token }}
           tag: ${{ github.ref_name }}
-          writeToFile: false
+          changelogFilePath: release-notes.md
+
+      - name: Prepare release notes
+        # the notes are passed as a file, because a long changelog exceeds the size limit of an environment variable ("Argument list too long");
+        # GitHub rejects release bodies with more than 125000 characters, so longer notes are cut at a line end and link to the full changelog
+        env:
+          CHANGELOG_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/CHANGELOG.md
+        run: |
+          touch release-notes.md
+          sed -E -e '1,/^## \[/d' -e '/^\[v[0-9.]+\]: /d' -e 's/\[(@[^]]+)\]\([^)]*\)/\1/g' release-notes.md > release-body.md
+          if [ "$(wc -c < release-body.md)" -gt 124000 ]; then
+            LC_ALL=C awk '{ size += length($0) + 1; if (size > 124000) exit; print }' release-body.md > release-body-short.md
+            printf '\n---\n**The release notes are shortened, see the [full changelog](%s).**\n' "$CHANGELOG_URL" >> release-body-short.md
+            mv release-body-short.md release-body.md
+          fi
+          wc -c release-body.md
 
       - name: Create Release
         uses: ncipollo/release-action@v1
@@ -28,6 +42,6 @@ jobs:
           draft: false
           makeLatest: true
           name: ${{ github.ref_name }}
-          body: ${{ steps.changelog.outputs.changes }}
+          bodyFile: release-body.md
           token: ${{ github.token }}
 
