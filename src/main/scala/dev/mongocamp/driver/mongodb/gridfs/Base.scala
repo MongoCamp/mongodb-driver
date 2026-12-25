@@ -97,7 +97,8 @@ abstract class Base extends LazyLogging {
   /** Downloads the file chunk by chunk, on demand of the subscriber. A missing or damaged chunk ends the download with a `MongoGridFSException`.
     *
     * @param chunksPerBatch
-    *   chunks per response of the database: more chunks need more memory and fewer round trips, which can help for files with a small chunk size
+    *   chunks per response of the database: more chunks need more memory and fewer round trips, which can help for files with a small chunk size. For chunks
+    *   larger than 256 KiB the number is reduced, so that a response has at most `chunksPerBatch` * 256 KiB, but at least one chunk.
     */
   def downloadToObservable(oid: ObjectId, chunksPerBatch: Int = Base.DefaultDownloadChunksPerBatch): Observable[ByteBuffer] = {
     val bucket = gridfsBucket

@@ -6,8 +6,8 @@ import dev.mongocamp.driver.mongodb.database.MongoConfig
 import dev.mongocamp.driver.mongodb.test.TestDatabase
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.InputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -55,7 +55,8 @@ class GridFSChunkedUploadSuite extends munit.FunSuite {
   }
 
   /** A source with `count` buffers that calls `onRequest` before every buffer. */
-  private class TestSource(count: Int, buffer: Int => ByteBuffer, onRequest: Int => Unit = _ => (), end: Option[Throwable] = None) extends Observable[ByteBuffer] {
+  private class TestSource(count: Int, buffer: Int => ByteBuffer, onRequest: Int => Unit = _ => (), end: Option[Throwable] = None)
+      extends Observable[ByteBuffer] {
     val delivered = new AtomicInteger(0)
     val requested = new AtomicLong(0)
     val cancelled = new AtomicBoolean(false)
@@ -104,8 +105,11 @@ class GridFSChunkedUploadSuite extends munit.FunSuite {
         List(1000, 1024, 4096, 7001, 100000).foreach {
           bufferSize =>
             val parts  = bytes.grouped(bufferSize).toVector
-            val source = new TestSource(parts.size, i => if (i % 2 == 0) ByteBuffer.wrap(parts(i)) else ByteBuffer.allocateDirect(parts(i).length).put(parts(i)).flip().asInstanceOf[ByteBuffer])
-            val id     = dao.upload(s"b$bufferSize", source, chunkSizeBytes = 4096).result(30)
+            val source = new TestSource(
+              parts.size,
+              i => if (i % 2 == 0) ByteBuffer.wrap(parts(i)) else ByteBuffer.allocateDirect(parts(i).length).put(parts(i)).flip().asInstanceOf[ByteBuffer]
+            )
+            val id = dao.upload(s"b$bufferSize", source, chunkSizeBytes = 4096).result(30)
             assertEquals(content(dao, id).toSeq, bytes.toSeq)
             val chunks = dao.Chunks.find(equal("files_id", id), Document("n" -> 1)).resultList()
             assertEquals(chunks.map(_.toBsonDocument.getInt32("n").getValue), (0 until 25).toList)
@@ -139,8 +143,8 @@ class GridFSChunkedUploadSuite extends munit.FunSuite {
         val closed = new AtomicBoolean(false)
         val chunks = new AtomicLong(0)
         val stream = new InputStream {
-          private var position                                           = 0
-          override def read(): Int                                       = throw new UnsupportedOperationException
+          private var position                                       = 0
+          override def read(): Int                                   = throw new UnsupportedOperationException
           override def read(b: Array[Byte], off: Int, len: Int): Int = {
             if (position >= 20 * 1024) {
               chunks.set(dao.Chunks.count().result())
@@ -171,11 +175,11 @@ class GridFSChunkedUploadSuite extends munit.FunSuite {
   test("a cancelled upload is removed and cancels the source") {
     withDao("cancel") {
       dao =>
-        val reached                    = new CountDownLatch(1)
+        val reached                     = new CountDownLatch(1)
         @volatile var sub: Subscription = null
-        val stored                     = new AtomicLong(0)
-        val signals                    = new AtomicInteger(0)
-        val source                     = new TestSource(
+        val stored                      = new AtomicLong(0)
+        val signals                     = new AtomicInteger(0)
+        val source                      = new TestSource(
           1000,
           _ => ByteBuffer.wrap(new Array[Byte](ChunkSize)),
           index =>
@@ -233,7 +237,7 @@ class GridFSChunkedUploadSuite extends munit.FunSuite {
         dao.insertOne("a", new ByteArrayInputStream(Array[Byte](1))).result()
         dao.insertOne("b", new ByteArrayInputStream(Array[Byte](1))).result()
         def indexes(collection: org.mongodb.scala.MongoCollection[Document]) = collection.listIndexes[Document]().resultList().map(_.toBsonDocument)
-        val files  = indexes(dao.filesCollection).filter(_.getDocument("key").containsKey("filename"))
+        val files                                                            = indexes(dao.filesCollection).filter(_.getDocument("key").containsKey("filename"))
         val chunks = indexes(dao.chunksCollection).filter(_.getDocument("key").containsKey("files_id"))
         assertEquals(files.map(_.getDocument("key").toJson), List("""{"filename": 1, "uploadDate": 1}"""))
         assertEquals(chunks.map(_.getDocument("key").toJson), List("""{"files_id": 1, "n": 1}"""))

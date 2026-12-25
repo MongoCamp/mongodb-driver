@@ -91,6 +91,26 @@ class GridFSChunkedDownloadSuite extends munit.FunSuite {
     }
   }
 
+  test("large chunks reduce the number of chunks per response") {
+    val mb = 1024 * 1024
+    assertEquals(List(1024, 255 * 1024, 256 * 1024, 512 * 1024, mb, 15 * mb).map(GridFSChunkedDownload.batchSizeFor(4, _)), List(4, 4, 4, 2, 1, 1))
+    assertEquals(List(256 * 1024, mb, 15 * mb).map(GridFSChunkedDownload.batchSizeFor(20, _)), List(20, 5, 1))
+    withListener {
+      (provider, commands) =>
+        withFile("large_chunks", provider) {
+          (dao, _) =>
+            val bytes = new Array[Byte](3 * mb + 5)
+            new scala.util.Random(3).nextBytes(bytes)
+            val id = dao.insertOne("large.bin", new ByteArrayInputStream(bytes), chunkSizeBytes = mb).result()
+            assertEquals(download(dao, id).toSeq, bytes.toSeq)
+            val find = commands().filter(
+              c => c.containsKey("find") && c.getString("find").getValue.endsWith(".chunks")
+            )
+            assertEquals(find.map(_.getNumber("batchSize").intValue()), List(1))
+        }
+    }
+  }
+
   test("a missing chunk ends the download with an error that names the file and the chunk") {
     withFile("missing") {
       (dao, id) =>

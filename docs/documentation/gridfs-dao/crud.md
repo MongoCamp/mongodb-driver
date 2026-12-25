@@ -85,6 +85,10 @@ def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWa
 
 `chunksPerBatch` is the number of chunks per response of the database. The default of 4 is about 1 MB with the default chunk size and keeps the memory of parallel downloads small. A file with a small chunk size needs many round trips then, a higher value makes its download faster.
 
+For chunks larger than 256 KiB the number is reduced: a response has at most `chunksPerBatch` × 256 KiB, but at least one chunk. With the default, a file with 1 MB chunks is read one chunk at a time.
+
+The memory of one download is small, the number of parallel downloads is not limited. Limit the parallel transfers in your application and set timeouts for stalled connections: a receiver that does not read on keeps its part of the memory. A download needs a multiple of the chunk size, so avoid chunks of many MB when many downloads run in parallel.
+
 A missing chunk (also at the end of the file), a chunk of an unexpected size or a chunk too many ends the download with a `MongoGridFSException` that names the file and the chunk.
 
 ::: warning

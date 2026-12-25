@@ -22,10 +22,10 @@ import org.mongodb.scala.Document
 import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 import org.mongodb.scala.ObservableFuture
-import org.mongodb.scala.SingleObservableFuture
 import org.mongodb.scala.Observer
 import org.mongodb.scala.ReadPreference
 import org.mongodb.scala.SingleObservable
+import org.mongodb.scala.SingleObservableFuture
 import org.mongodb.scala.Subscription
 import scala.concurrent.ExecutionContext
 import scala.concurrent.ExecutionException
@@ -73,7 +73,7 @@ private[gridfs] class GridFSChunkedUpload(
 
   private class Upload(observer: Observer[? >: ObjectId]) extends Subscription {
     // not the pool of the driver: the source and the observer may block
-    private implicit val executionContext: ExecutionContext = ExecutionContext.fromExecutor(GridFSIo.Executor)
+    implicit private val executionContext: ExecutionContext = ExecutionContext.fromExecutor(GridFSIo.Executor)
 
     val subscribed = Promise[Unit]()
 
@@ -302,6 +302,6 @@ private[gridfs] object GridFSChunkedUpload {
   // a Future boxes errors that are no exceptions
   private def unboxed(t: Throwable): Throwable = t match {
     case e: ExecutionException if e.getCause.isInstanceOf[Error] || e.getCause.isInstanceOf[InterruptedException] => e.getCause
-    case _                                                                                                       => t
+    case _                                                                                                        => t
   }
 }

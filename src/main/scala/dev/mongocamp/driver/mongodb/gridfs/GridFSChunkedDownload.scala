@@ -14,19 +14,15 @@ import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 import scala.util.control.NonFatal
 
-/** Downloads a file from GridFS with `chunksPerBatch` chunks per response of the database. The download of the MongoDB Java driver sets no batch size, so every
-  * response has up to 16 MB.
+/** Downloads a file from GridFS with `chunksPerBatch` chunks per response of the database, fewer for chunks larger than 256 KiB (see `batchSizeFor`). The
+  * download of the MongoDB Java driver sets no batch size, so every response has up to 16 MB.
   *
   * Every chunk is published as one buffer, on demand of the subscriber. A missing chunk, a chunk of an unexpected size and a chunk too many end the download
-  * with a `MongoGridFSException` that names the file and the chunk. A cancel closes the cursor. The download starts with the first request, an observable can be
-  * subscribed more than once.
+  * with a `MongoGridFSException` that names the file and the chunk. A cancel closes the cursor. The download starts with the first request, an observable can
+  * be subscribed more than once.
   */
-private[gridfs] class GridFSChunkedDownload(
-  id: ObjectId,
-  findFile: Observable[GridFSFile],
-  chunks: MongoCollection[Document],
-  chunksPerBatch: Int
-) extends Observable[ByteBuffer] {
+private[gridfs] class GridFSChunkedDownload(id: ObjectId, findFile: Observable[GridFSFile], chunks: MongoCollection[Document], chunksPerBatch: Int)
+    extends Observable[ByteBuffer] {
   require(chunksPerBatch > 0, "chunksPerBatch must be positive, was " + chunksPerBatch)
 
   override def subscribe(observer: Observer[? >: ByteBuffer]): Unit = {
@@ -141,7 +137,12 @@ private[gridfs] class GridFSChunkedDownload(
           case None                        => fail(new MongoGridFSException(s"File not found: $id"))
           case Some(f) if f.getLength == 0 => complete()
           case Some(f)                     =>
-            try chunks.find(equal("files_id", id)).sort(ascending("n")).batchSize(chunksPerBatch).subscribe(new ChunkObserver(f))
+            try
+              chunks
+                .find(equal("files_id", id))
+                .sort(ascending("n"))
+                .batchSize(GridFSChunkedDownload.batchSizeFor(chunksPerBatch, f.getChunkSize))
+                .subscribe(new ChunkObserver(f))
             catch {
               case NonFatal(t) => fail(t)
             }
@@ -186,4 +187,11 @@ private[gridfs] class GridFSChunkedDownload(
         if (next < numberOfChunks) fail(error(s"Could not find chunk $next, the file has $numberOfChunks chunks")) else complete()
     }
   }
+}
+
+private[gridfs] object GridFSChunkedDownload {
+
+  /** A response has at most `chunksPerBatch` chunks and not more bytes than that number of chunks of the default size (256 KiB), but at least one chunk. */
+  def batchSizeFor(chunksPerBatch: Int, chunkSizeBytes: Int): Int =
+    math.max(1L, math.min(chunksPerBatch.toLong, chunksPerBatch.toLong * Base.DefaultChunkSize / math.max(1, chunkSizeBytes))).toInt
 }
