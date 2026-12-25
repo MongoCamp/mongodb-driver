@@ -43,6 +43,16 @@ lazy val mongodb = (project in file("."))
 
 buildInfoOptions += BuildInfoOption.BuildTime
 
+// fallback for Maven Central, which rejects requests for a while when there were too many of them (also set in project/plugins.sbt)
+val MavenCentralMirror = "Google Maven Central Mirror".at("https://maven-central.storage-download.googleapis.com/maven2/")
+
+resolvers += MavenCentralMirror
+
+// only for this build: projects that use the library resolve from their own repositories
+pomIncludeRepository := {
+  repository => repository.name != MavenCentralMirror.name && !repository.root.startsWith("file:")
+}
+
 resolvers += "Sonatype OSS Snapshots".at("https://oss.sonatype.org/content/repositories/snapshots")
 
 libraryDependencies += "joda-time" % "joda-time" % "2.15.2"
