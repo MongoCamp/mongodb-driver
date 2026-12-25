@@ -100,10 +100,30 @@ abstract class Base extends LazyLogging {
     *   chunks per response of the database: more chunks need more memory and fewer round trips, which can help for files with a small chunk size. For chunks
     *   larger than 256 KiB the number is reduced, so that a response has at most `chunksPerBatch` * 256 KiB, but at least one chunk.
     */
-  def downloadToObservable(oid: ObjectId, chunksPerBatch: Int = Base.DefaultDownloadChunksPerBatch): Observable[ByteBuffer] = {
+  def downloadToObservable(oid: ObjectId, chunksPerBatch: Int = Base.DefaultDownloadChunksPerBatch): Observable[ByteBuffer] =
+    downloadToObservable(oid, None, chunksPerBatch)
+
+  /** Downloads a file whose length and chunk size are already known, without a query of `<bucket>.files`.
+    *
+    * Every chunk is still checked, so a deleted file or a wrong length or chunk size ends the download with a `MongoGridFSException` (there is no second try
+    * with the stored values, because the subscriber can already have data). Only an empty file is not checked: with a length of 0 nothing is queried, so it is
+    * not noticed when that file was deleted.
+    */
+  def downloadToObservable(file: GridFSFileInfo): Observable[ByteBuffer] = downloadToObservable(file, Base.DefaultDownloadChunksPerBatch)
+
+  /** Like `downloadToObservable(file)` with `chunksPerBatch` chunks per response of the database. */
+  def downloadToObservable(file: GridFSFileInfo, chunksPerBatch: Int): Observable[ByteBuffer] = downloadToObservable(file.id, Some(file), chunksPerBatch)
+
+  /** Downloads a file whose length and chunk size may be known: `Some` works like `downloadToObservable(file)`, `None` loads them from `<bucket>.files`. Throws
+    * an `IllegalArgumentException` when `file` belongs to another id.
+    */
+  def downloadToObservable(oid: ObjectId, file: Option[GridFSFileInfo], chunksPerBatch: Int): Observable[ByteBuffer] = {
+    file.foreach(
+      info => require(info.id == oid, s"the file info belongs to ${info.id}, not to $oid")
+    )
     val bucket = gridfsBucket
     val chunks = chunksCollection.withReadPreference(bucket.readPreference).withReadConcern(bucket.readConcern)
-    new GridFSChunkedDownload(oid, bucket.find(equal("_id", oid)).first(), chunks, chunksPerBatch)
+    new GridFSChunkedDownload(oid, file, bucket.find(equal("_id", oid)).first(), chunks, chunksPerBatch)
   }
 
   def download(id: ObjectId, file: File): GridFSStreamObserver = download(id, file, Base.DefaultDownloadChunksPerBatch)
@@ -114,6 +134,14 @@ abstract class Base extends LazyLogging {
     writeTo(observable, file.newOutputStream)
   }
 
+  def download(info: GridFSFileInfo, file: File): GridFSStreamObserver = download(info, file, Base.DefaultDownloadChunksPerBatch)
+
+  def download(info: GridFSFileInfo, file: File, chunksPerBatch: Int): GridFSStreamObserver = {
+    // checks the parameters before the file is overwritten
+    val observable = downloadToObservable(info, chunksPerBatch)
+    writeTo(observable, file.newOutputStream)
+  }
+
   def downloadFileResult(id: ObjectId, file: File): Long = downloadFileResult(id, file, Base.DownloadDefaultMaxWait)
 
   def downloadFileResult(id: ObjectId, file: File, maxWait: Duration): Long = downloadFileResult(id, file, maxWait, Base.DefaultDownloadChunksPerBatch)
@@ -121,10 +149,23 @@ abstract class Base extends LazyLogging {
   def downloadFileResult(id: ObjectId, file: File, maxWait: Duration, chunksPerBatch: Int): Long =
     streamObserverResult(download(id, file, chunksPerBatch), maxWait)
 
+  def downloadFileResult(info: GridFSFileInfo, file: File): Long = downloadFileResult(info, file, Base.DownloadDefaultMaxWait)
+
+  def downloadFileResult(info: GridFSFileInfo, file: File, maxWait: Duration): Long =
+    downloadFileResult(info, file, maxWait, Base.DefaultDownloadChunksPerBatch)
+
+  def downloadFileResult(info: GridFSFileInfo, file: File, maxWait: Duration, chunksPerBatch: Int): Long =
+    streamObserverResult(download(info, file, chunksPerBatch), maxWait)
+
   def download(oid: ObjectId, outputStream: OutputStream): GridFSStreamObserver = download(oid, outputStream, Base.DefaultDownloadChunksPerBatch)
 
   def download(oid: ObjectId, outputStream: OutputStream, chunksPerBatch: Int): GridFSStreamObserver =
     writeTo(downloadToObservable(oid, chunksPerBatch), outputStream)
+
+  def download(info: GridFSFileInfo, outputStream: OutputStream): GridFSStreamObserver = download(info, outputStream, Base.DefaultDownloadChunksPerBatch)
+
+  def download(info: GridFSFileInfo, outputStream: OutputStream, chunksPerBatch: Int): GridFSStreamObserver =
+    writeTo(downloadToObservable(info, chunksPerBatch), outputStream)
 
   private def writeTo(observable: Observable[ByteBuffer], outputStream: OutputStream): GridFSStreamObserver = {
     val observer = GridFSStreamObserver(outputStream)
@@ -139,6 +180,14 @@ abstract class Base extends LazyLogging {
 
   def downloadStreamResult(id: ObjectId, outputStream: OutputStream, maxWait: Duration, chunksPerBatch: Int): Long =
     streamObserverResult(download(id, outputStream, chunksPerBatch), maxWait)
+
+  def downloadStreamResult(info: GridFSFileInfo, outputStream: OutputStream): Long = downloadStreamResult(info, outputStream, Base.DownloadDefaultMaxWait)
+
+  def downloadStreamResult(info: GridFSFileInfo, outputStream: OutputStream, maxWait: Duration): Long =
+    downloadStreamResult(info, outputStream, maxWait, Base.DefaultDownloadChunksPerBatch)
+
+  def downloadStreamResult(info: GridFSFileInfo, outputStream: OutputStream, maxWait: Duration, chunksPerBatch: Int): Long =
+    streamObserverResult(download(info, outputStream, chunksPerBatch), maxWait)
 
   private[mongodb] def streamObserverResult(observer: GridFSStreamObserver, maxWait: Duration = Base.DownloadDefaultMaxWait): Long =
     try Await.result(observer.done, maxWait)

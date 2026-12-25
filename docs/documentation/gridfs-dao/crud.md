@@ -83,6 +83,8 @@ def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWa
 def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration, chunksPerBatch: Int): Long
 ```
 
+Each of these functions first reads the document in `<bucket>.files` to get the length and the chunk size, see [Known file information](#known-file-information) to avoid that query.
+
 `chunksPerBatch` is the number of chunks per response of the database. The default of 4 is about 1 MB with the default chunk size and keeps the memory of parallel downloads small. A file with a small chunk size needs many round trips then, a higher value makes its download faster.
 
 For chunks larger than 256 KiB the number is reduced: a response has at most `chunksPerBatch` × 256 KiB, but at least one chunk. With the default, a file with 1 MB chunks is read one chunk at a time.
@@ -90,6 +92,28 @@ For chunks larger than 256 KiB the number is reduced: a response has at most `ch
 The memory of one download is small, the number of parallel downloads is not limited. Limit the parallel transfers in your application and set timeouts for stalled connections: a receiver that does not read on keeps its part of the memory. A download needs a multiple of the chunk size, so avoid chunks of many MB when many downloads run in parallel.
 
 A missing chunk (also at the end of the file), a chunk of an unexpected size or a chunk too many ends the download with a `MongoGridFSException` that names the file and the chunk.
+
+### Known file information
+
+When the document in `<bucket>.files` was already read, pass its values as `GridFSFileInfo`. The download then queries only `<bucket>.chunks`, which makes the download of small files faster.
+
+```scala
+def downloadToObservable(file: GridFSFileInfo): Observable[ByteBuffer]
+def downloadToObservable(file: GridFSFileInfo, chunksPerBatch: Int): Observable[ByteBuffer]
+def downloadToObservable(oid: ObjectId, file: Option[GridFSFileInfo], chunksPerBatch: Int): Observable[ByteBuffer]
+```
+
+`download`, `downloadFileResult` and `downloadStreamResult` have the same variants with a `GridFSFileInfo` instead of the `ObjectId`. The variant with an `Option` loads the values itself for `None`. It throws an `IllegalArgumentException` when the `GridFSFileInfo` belongs to another id.
+
+```scala
+GridFSFileInfo.fromFile(file)                                     // a GridFSFile of a find function
+GridFSFileInfo.fromDocument(document)                             // Option, a document of <bucket>.files
+GridFSFileInfo.fromValues(id, length, chunkSize, fileName)        // Option, single values
+```
+
+`fromDocument` and `fromValues` return `None` when the id, the length or the chunk size is missing or invalid.
+
+Every chunk is still checked, so wrong values or a file that was deleted in the meantime end the download with a `MongoGridFSException`. An empty file is not checked: with a length of 0 nothing is queried, so it is not noticed when that file was deleted.
 
 ::: warning
 `download(oid: ObjectId): GridFSDownloadObservable` is deprecated since 4.0.2, use `downloadToObservable`. It reads the file with the MongoDB driver, which receives up to 16 MB per response of the database.
