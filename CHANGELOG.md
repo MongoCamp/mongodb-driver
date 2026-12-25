@@ -1,3 +1,14 @@
+## [v4.0.2] - 2026-12-25
+### :sparkles: New Features
+- [`e7765ca`](https://github.com/MongoCamp/mongodb-driver/commit/e7765ca4b991b2e4a33c6d0d61a9f4a9075b1389) - **gridfs**: transfer files in small steps, short names in the JSON schema *(commit by [@claude](https://github.com/claude))*
+
+### :bug: Bug Fixes
+- [`47a7adc`](https://github.com/MongoCamp/mongodb-driver/commit/47a7adc2d87bcbdf2e99e4065b78511c7a4f0384) - **gridfs**: limit the bytes per response for downloads of files with large chunks *(commit by [@claude](https://github.com/claude))*
+
+### :wrench: Chores
+- [`bc315aa`](https://github.com/MongoCamp/mongodb-driver/commit/bc315aaf7140279b20183df4ff735d5b94e47e9d) - set version to 4.0.2 *(commit by [@claude](https://github.com/claude))*
+
+
 ## [v4.0.1] - 2026-12-23
 ### :sparkles: New Features
 - [`884d5ea`](https://github.com/MongoCamp/mongodb-driver/commit/884d5ea48d574bc19b28d32ad646b0d3d9dc8dba) - **lucene**: options for the conversion of a query to a filter *(commit by [@QuadStingray](https://github.com/QuadStingray))*
@@ -1728,3 +1739,4 @@
 [v3.3.7]: https://github.com/MongoCamp/mongodb-driver/compare/v3.3.6...v3.3.7
 [v4.0.0]: https://github.com/MongoCamp/mongodb-driver/compare/v3.3.7...v4.0.0
 [v4.0.1]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.0...v4.0.1
+[v4.0.2]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.1...v4.0.2
