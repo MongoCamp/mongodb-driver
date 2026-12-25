@@ -4,6 +4,7 @@ import better.files.File
 import com.typesafe.scalalogging.LazyLogging
 import dev.mongocamp.driver.mongodb.Converter
 import java.io.OutputStream
+import java.nio.file.Files
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeoutException
 import org.mongodb.scala.bson.ObjectId
@@ -66,7 +67,16 @@ abstract class Base extends LazyLogging {
     source: Observable[ByteBuffer],
     metadata: AnyRef = Document(),
     chunkSizeBytes: Int = gridfsBucket.chunkSizeBytes
-  ): Observable[ObjectId] = {
+  ): Observable[ObjectId] = upload(fileName, GridFSChunkedUpload.BufferSource(source), metadata, chunkSizeBytes)
+
+  /** Uploads a file in the steps described at `upload`. The memory of a step is reserved at once and its chunks are read by one task, which is faster than an
+    * upload of an `Observable`. The file is opened by the first request of a subscriber. Its size is only used to reserve no more memory than needed: a file
+    * that changes during the upload is stored with the content and the length that were read.
+    */
+  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = gridfsBucket.chunkSizeBytes): Observable[ObjectId] =
+    upload(fileName, GridFSChunkedUpload.FileSource(() => file.newInputStream, () => Files.size(file.path)), metadata, chunkSizeBytes)
+
+  private def upload(fileName: String, source: GridFSChunkedUpload.Source, metadata: AnyRef, chunkSizeBytes: Int): Observable[ObjectId] = {
     require(fileName != null, "fileName must not be null")
     require(chunkSizeBytes > 0, "chunkSizeBytes must be positive, was " + chunkSizeBytes)
     val metadataDocument = {
@@ -82,12 +92,9 @@ abstract class Base extends LazyLogging {
       fileName,
       source,
       metadataDocument,
-      chunkSizeBytes
+      chunkSizeBytes,
+      GridFSUploadBudget.Shared
     )
-  }
-
-  def uploadFile(fileName: String, file: File, metadata: AnyRef = Document(), chunkSizeBytes: Int = gridfsBucket.chunkSizeBytes): Observable[ObjectId] = {
-    upload(fileName, GridFSStreamObservable(() => file.newInputStream, chunkSizeBytes), metadata, chunkSizeBytes)
   }
 
   /** The driver sends up to 16 MB of chunks per response of the database, which a slow subscriber keeps in memory. */
