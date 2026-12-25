@@ -14,7 +14,7 @@ import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 import scala.util.control.NonFatal
 
-/** Downloads a file from GridFS with `chunksPerBatch` chunks per response of the database, fewer for chunks larger than 256 KiB (see `batchSizeFor`). The
+/** Downloads a file from GridFS with `chunksPerBatch` chunks per response of the database, fewer for chunks larger than 255 KiB (see `batchSizeFor`). The
   * download of the MongoDB Java driver sets no batch size, so every response has up to 16 MB.
   *
   * Every chunk is published as one buffer, on demand of the subscriber. A missing chunk, a chunk of an unexpected size and a chunk too many end the download
@@ -207,7 +207,7 @@ private[gridfs] class GridFSChunkedDownload(
 
 private[gridfs] object GridFSChunkedDownload {
 
-  /** A response has at most `chunksPerBatch` chunks and not more bytes than that number of chunks of the default size (256 KiB), but at least one chunk. */
+  /** A response has at most `chunksPerBatch` chunks and not more bytes than that number of chunks of the default size (255 KiB), but at least one chunk. */
   def batchSizeFor(chunksPerBatch: Int, chunkSizeBytes: Int): Int =
     math.max(1L, math.min(chunksPerBatch.toLong, chunksPerBatch.toLong * Base.DefaultChunkSize / math.max(1, chunkSizeBytes))).toInt
 }

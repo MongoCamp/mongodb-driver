@@ -12,7 +12,11 @@ Possible Metadata types:
 * Map
 * Scala Case Class
 
-The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file and defaults to the chunk size of the bucket (256 KiB unless changed with `withChunkSizeBytes`).
+The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file and defaults to the chunk size of the bucket (255 KiB unless changed with `withChunkSizeBytes`).
+
+::: info
+Up to 4.0.2 the default chunk size was 256 KiB. Since 4.0.3 it is 255 KiB, the default of MongoDB, because the chunks then fit into smaller network buffers. Every file stores its own chunk size, so existing files are read as before.
+:::
 
 ### From a file
 
@@ -87,7 +91,7 @@ Each of these functions first reads the document in `<bucket>.files` to get the 
 
 `chunksPerBatch` is the number of chunks per response of the database. The default of 4 is about 1 MB with the default chunk size and keeps the memory of parallel downloads small. A file with a small chunk size needs many round trips then, a higher value makes its download faster.
 
-For chunks larger than 256 KiB the number is reduced: a response has at most `chunksPerBatch` × 256 KiB, but at least one chunk. With the default, a file with 1 MB chunks is read one chunk at a time.
+For chunks larger than 255 KiB the number is reduced: a response has at most `chunksPerBatch` × 255 KiB, but at least one chunk. With the default, a file with 1 MB chunks is read one chunk at a time.
 
 The memory of one download is small, the number of parallel downloads is not limited. Limit the parallel transfers in your application and set timeouts for stalled connections: a receiver that does not read on keeps its part of the memory. A download needs a multiple of the chunk size, so avoid chunks of many MB when many downloads run in parallel.
 

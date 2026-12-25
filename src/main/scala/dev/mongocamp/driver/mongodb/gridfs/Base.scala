@@ -21,7 +21,11 @@ import scala.concurrent.duration.Duration
 import scala.concurrent.Await
 
 object Base {
-  val DefaultChunkSize: Int = 1024 * 256
+
+  /** 255 KiB, the default of MongoDB. The chunks of a response or an insert then fit with their other fields into a network buffer of the driver, whose size is
+    * a power of two. With 256 KiB the buffer has to be twice as large.
+    */
+  val DefaultChunkSize: Int = 255 * 1024
 
   /** Chunks per response of the database for downloads without `chunksPerBatch`: about 1 MB with the default chunk size. */
   val DefaultDownloadChunksPerBatch: Int = 4
@@ -105,7 +109,7 @@ abstract class Base extends LazyLogging {
     *
     * @param chunksPerBatch
     *   chunks per response of the database: more chunks need more memory and fewer round trips, which can help for files with a small chunk size. For chunks
-    *   larger than 256 KiB the number is reduced, so that a response has at most `chunksPerBatch` * 256 KiB, but at least one chunk.
+    *   larger than 255 KiB the number is reduced, so that a response has at most `chunksPerBatch` * 255 KiB, but at least one chunk.
     */
   def downloadToObservable(oid: ObjectId, chunksPerBatch: Int = Base.DefaultDownloadChunksPerBatch): Observable[ByteBuffer] =
     downloadToObservable(oid, None, chunksPerBatch)

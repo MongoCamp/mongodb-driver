@@ -93,8 +93,8 @@ class GridFSChunkedDownloadSuite extends munit.FunSuite {
 
   test("large chunks reduce the number of chunks per response") {
     val mb = 1024 * 1024
-    assertEquals(List(1024, 255 * 1024, 256 * 1024, 512 * 1024, mb, 15 * mb).map(GridFSChunkedDownload.batchSizeFor(4, _)), List(4, 4, 4, 2, 1, 1))
-    assertEquals(List(256 * 1024, mb, 15 * mb).map(GridFSChunkedDownload.batchSizeFor(20, _)), List(20, 5, 1))
+    assertEquals(List(1024, 255 * 1024, 256 * 1024, 512 * 1024, mb, 15 * mb).map(GridFSChunkedDownload.batchSizeFor(4, _)), List(4, 4, 3, 1, 1, 1))
+    assertEquals(List(256 * 1024, mb, 15 * mb).map(GridFSChunkedDownload.batchSizeFor(20, _)), List(19, 4, 1))
     withListener {
       (provider, commands) =>
         withFile("large_chunks", provider) {
@@ -108,6 +108,17 @@ class GridFSChunkedDownloadSuite extends munit.FunSuite {
             )
             assertEquals(find.map(_.getNumber("batchSize").intValue()), List(1))
         }
+    }
+  }
+
+  test("a file with the default chunk size of 4.0.2 can be read") {
+    withFile("old_default") {
+      (dao, _) =>
+        val bytes = new Array[Byte](5 * 256 * 1024 + 7)
+        new scala.util.Random(5).nextBytes(bytes)
+        val id = dao.insertOne("old.bin", new ByteArrayInputStream(bytes), chunkSizeBytes = 256 * 1024).result()
+        assertEquals(dao.findById(id).result().getChunkSize, 256 * 1024)
+        assertEquals(download(dao, id).toSeq, bytes.toSeq)
     }
   }
 

@@ -80,13 +80,13 @@ class GridFSDatabaseSuite extends munit.FunSuite with GridfsDatabaseFunctions {
     finally LimitFilesDAO.drop().result(60)
   }
 
-  test("gridfs default chunk size is 256 KiB") {
+  test("gridfs default chunk size is 255 KiB") {
     val file = File(ImageDAOSourcePath + "scala-logo.png")
     try {
       val oid = LimitFilesDAO.insertOne(file.name, file.newInputStream).result()
-      assertEquals(LimitFilesDAO.findById(oid).result().getChunkSize, 1024 * 256)
+      assertEquals(LimitFilesDAO.findById(oid).result().getChunkSize, 261120)
       val oid2 = LimitFilesDAO.uploadFile(file.name, file).result()
-      assertEquals(LimitFilesDAO.findById(oid2).result().getChunkSize, 1024 * 256)
+      assertEquals(LimitFilesDAO.findById(oid2).result().getChunkSize, 261120)
     }
     finally LimitFilesDAO.drop().result(60)
   }
