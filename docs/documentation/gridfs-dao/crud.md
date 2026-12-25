@@ -42,6 +42,14 @@ def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = 
 
 `insertOne(..., stream, ...)` and `uploadFile` with a `chunkSizeBytes` <= 0 throw an `IllegalArgumentException` immediately, before an `Observable` is returned.
 
+### Memory
+
+An upload works in steps: about 2 MB (8 chunks with the default chunk size) are read from the source and stored, then the next part is read. All running uploads of the JVM together hold at most one eighth of the maximum heap in chunks; the system property `dev.mongocamp.mongodb.gridfs.uploadMemoryBytes` (bytes, read once) sets another limit. Uploads wait for each other when the limit is reached. A single buffer of a custom `Observable` is not part of the limit, so publish small buffers.
+
+The document in `<bucket>.files` is written last, so a file is visible only when it is complete. When the source or the database fails, or when the subscription is cancelled, the chunks that are already stored are deleted. The original error is reported, an error of the cleanup is added to it as suppressed exception.
+
+A new bucket gets the index `filename, uploadDate` on `<bucket>.files` and the unique index `files_id, n` on `<bucket>.chunks`. An existing index with the same keys is kept as it is.
+
 ## Find
 
 The find functions return a `GridFSFindObservable`.
@@ -62,14 +70,26 @@ The conversion of a `GridFSFindObservable` to a `List[GridFSFile]` by assignment
 ## Download
 
 ```scala
-def download(oid: ObjectId): GridFSDownloadObservable
+def downloadToObservable(oid: ObjectId, chunksPerBatch: Int = 4): Observable[ByteBuffer]
 def download(id: ObjectId, file: better.files.File): GridFSStreamObserver
+def download(id: ObjectId, file: better.files.File, chunksPerBatch: Int): GridFSStreamObserver
 def download(oid: ObjectId, outputStream: java.io.OutputStream): GridFSStreamObserver
+def download(oid: ObjectId, outputStream: java.io.OutputStream, chunksPerBatch: Int): GridFSStreamObserver
 def downloadFileResult(id: ObjectId, file: better.files.File): Long
 def downloadFileResult(id: ObjectId, file: better.files.File, maxWait: Duration): Long
+def downloadFileResult(id: ObjectId, file: better.files.File, maxWait: Duration, chunksPerBatch: Int): Long
 def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream): Long
 def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration): Long
+def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration, chunksPerBatch: Int): Long
 ```
+
+`chunksPerBatch` is the number of chunks per response of the database. The default of 4 is about 1 MB with the default chunk size and keeps the memory of parallel downloads small. A file with a small chunk size needs many round trips then, a higher value makes its download faster.
+
+A missing chunk (also at the end of the file), a chunk of an unexpected size or a chunk too many ends the download with a `MongoGridFSException` that names the file and the chunk.
+
+::: warning
+`download(oid: ObjectId): GridFSDownloadObservable` is deprecated since 4.0.2, use `downloadToObservable`. It reads the file with the MongoDB driver, which receives up to 16 MB per response of the database.
+:::
 
 `downloadFileResult` and `downloadStreamResult` block the calling thread until the download has finished and return the number of downloaded bytes. The variants without `maxWait` wait without limit; a stalled connection then blocks until it ends (as in 3.3.7), so pass `maxWait` to bound the wait. Stream errors (for example a failing `OutputStream`) are thrown as an exception, the download is cancelled at the first failing write (the subscription is cancelled, so the driver stops sending chunks), and a download that does not finish within `maxWait` throws a `TimeoutException`. On a timeout (or when the waiting thread is interrupted) the download is cancelled: no further write is admitted and the stream is closed, so the content is incomplete. A write that is already running is not interrupted, the stream is closed right after it. The `GridFSStreamObserver` returned by `download(...)` can be cancelled the same way with `cancel()`.
 

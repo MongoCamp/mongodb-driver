@@ -11,6 +11,7 @@ import org.mongodb.scala.model.Filters.equal
 import org.mongodb.scala.model.Updates._
 import org.mongodb.scala.result.UpdateResult
 import org.mongodb.scala.Document
+import org.mongodb.scala.MongoCollection
 import org.mongodb.scala.Observable
 
 abstract class Metadata(provider: DatabaseProvider, bucketName: String) extends Crud {
@@ -18,6 +19,10 @@ abstract class Metadata(provider: DatabaseProvider, bucketName: String) extends 
   def filesCollectionName: String = "%s.%s".format(bucketName, "files")
 
   def chunksCollectionName: String = "%s.%s".format(bucketName, "chunks")
+
+  override protected[gridfs] def filesCollection: MongoCollection[Document] = provider.collection(filesCollectionName)
+
+  override protected[gridfs] def chunksCollection: MongoCollection[Document] = provider.collection(chunksCollectionName)
 
   def updateMetadata(oid: ObjectId, value: Any): Observable[UpdateResult] = {
     val doc: BsonValue = BsonConverter.toBson(value)
