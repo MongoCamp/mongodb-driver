@@ -12,7 +12,11 @@ Possible Metadata types:
 * Map
 * Scala Case Class
 
-The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file and defaults to the chunk size of the bucket (256 KiB unless changed with `withChunkSizeBytes`).
+The metadata is optional and defaults to an empty `Document`. All functions return an `Observable[ObjectId]`. The optional parameter `chunkSizeBytes` sets the chunk size of the uploaded file and defaults to the chunk size of the bucket (255 KiB unless changed with `withChunkSizeBytes`).
+
+::: info
+Up to 4.0.2 the default chunk size was 256 KiB. Since 4.0.3 it is 255 KiB, the default of MongoDB, because the chunks then fit into smaller network buffers. Every file stores its own chunk size, so existing files are read as before.
+:::
 
 ### From a file
 
@@ -38,13 +42,13 @@ ImageFilesDAO.insertOne(filename, stream, metadata)
 def upload(fileName: String, source: Observable[ByteBuffer], metadata: AnyRef = Document(), chunkSizeBytes: Int): Observable[ObjectId]
 ```
 
-`GridFSStreamObservable` wraps an `InputStream` as `Observable[ByteBuffer]`. Its `bufferSize` (default 64 KiB) must be greater than 0, otherwise an `IllegalArgumentException` is thrown when the observable is created. `isPublishing` is `true` while a subscription is active and `false` again after completion, failure or cancellation, so it is not a "completed" flag. The observable can be subscribed more than once: the lazy variant (created from a stream supplier, for example by `uploadFile`) opens a fresh stream for every subscriber, the eager variant (created from an existing stream) signals `onError` to the second subscriber. The stream is read and `onNext` is called on a thread of the shared I/O pool (`mongocamp-gridfs-io-N`), not on the thread that calls `request(n)`, so `request(n)` returns immediately and never blocks on a slow stream. `onNext`, `onComplete` and `onError` run on the pool thread, and none of them starts before `onSubscribe` has returned. `onError` runs elsewhere in two cases: for the second subscriber of the eager variant it is called synchronously in `subscribe`, and when the pool rejects the execution it is called on the thread of `request` or `subscribe`, after `onSubscribe` has returned. A NonFatal exception thrown by `onNext` is signalled as `onError`; a fatal error thrown by `onNext` or `onComplete` does not reach the caller of `request` but the uncaught exception handler of the pool thread (the stream is closed, no `onError` follows). A fatal error thrown by `onSubscribe` cancels the subscription and is rethrown to the caller of `subscribe`. Errors while reading, also fatal ones, are signalled as `onError`. `isPublishing` and the closing of the stream change asynchronously after `request`. Thread locals, MDC and the context class loader of the caller are not transferred to the pool thread, which matters for the `InputStream` and a lazy `open()`.
+`GridFSStreamObservable` wraps an `InputStream` as `Observable[ByteBuffer]`. Its `bufferSize` (default 64 KiB) must be greater than 0, otherwise an `IllegalArgumentException` is thrown when the observable is created. `isPublishing` is `true` while a subscription is active and `false` again after completion, failure or cancellation, so it is not a "completed" flag. The observable can be subscribed more than once: the lazy variant (created from a stream supplier) opens a fresh stream for every subscriber, the eager variant (created from an existing stream) signals `onError` to the second subscriber. The stream is read and `onNext` is called on a thread of the shared I/O pool (`mongocamp-gridfs-io-N`), not on the thread that calls `request(n)`, so `request(n)` returns immediately and never blocks on a slow stream. `onNext`, `onComplete` and `onError` run on the pool thread, and none of them starts before `onSubscribe` has returned. `onError` runs elsewhere in two cases: for the second subscriber of the eager variant it is called synchronously in `subscribe`, and when the pool rejects the execution it is called on the thread of `request` or `subscribe`, after `onSubscribe` has returned. A NonFatal exception thrown by `onNext` is signalled as `onError`; a fatal error thrown by `onNext` or `onComplete` does not reach the caller of `request` but the uncaught exception handler of the pool thread (the stream is closed, no `onError` follows). A fatal error thrown by `onSubscribe` cancels the subscription and is rethrown to the caller of `subscribe`. Errors while reading, also fatal ones, are signalled as `onError`. `isPublishing` and the closing of the stream change asynchronously after `request`. Thread locals, MDC and the context class loader of the caller are not transferred to the pool thread, which matters for the `InputStream` and a lazy `open()`.
 
 `insertOne(..., stream, ...)` and `uploadFile` with a `chunkSizeBytes` <= 0 throw an `IllegalArgumentException` immediately, before an `Observable` is returned.
 
 ### Memory
 
-An upload works in steps: about 2 MB (8 chunks with the default chunk size) are read from the source and stored, then the next part is read. All running uploads of the JVM together hold at most one eighth of the maximum heap in chunks; the system property `dev.mongocamp.mongodb.gridfs.uploadMemoryBytes` (bytes, read once) sets another limit. Uploads wait for each other when the limit is reached. A single buffer of a custom `Observable` is not part of the limit, so publish small buffers.
+An upload works in steps: about 2 MB (8 chunks with the default chunk size) are read from the source and stored, then the next part is read. All running uploads of the JVM together hold at most one eighth of the maximum heap in chunks; the system property `dev.mongocamp.mongodb.gridfs.uploadMemoryBytes` (bytes, read once) sets another limit. Uploads wait for each other when the limit is reached. `uploadFile` reserves the memory of a whole step at once and reads its chunks in one go, so it is the fastest way to store a file. `upload` and `insertOne` reserve chunk by chunk, because their source can be slow. A single buffer of a custom `Observable` is not part of the limit, so publish small buffers.
 
 The document in `<bucket>.files` is written last, so a file is visible only when it is complete. When the source or the database fails, or when the subscription is cancelled, the chunks that are already stored are deleted. The original error is reported, an error of the cleanup is added to it as suppressed exception.
 
@@ -83,13 +87,37 @@ def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWa
 def downloadStreamResult(id: ObjectId, outputStream: java.io.OutputStream, maxWait: Duration, chunksPerBatch: Int): Long
 ```
 
+Each of these functions first reads the document in `<bucket>.files` to get the length and the chunk size, see [Known file information](#known-file-information) to avoid that query.
+
 `chunksPerBatch` is the number of chunks per response of the database. The default of 4 is about 1 MB with the default chunk size and keeps the memory of parallel downloads small. A file with a small chunk size needs many round trips then, a higher value makes its download faster.
 
-For chunks larger than 256 KiB the number is reduced: a response has at most `chunksPerBatch` × 256 KiB, but at least one chunk. With the default, a file with 1 MB chunks is read one chunk at a time.
+For chunks larger than 255 KiB the number is reduced: a response has at most `chunksPerBatch` × 255 KiB, but at least one chunk. With the default, a file with 1 MB chunks is read one chunk at a time.
 
 The memory of one download is small, the number of parallel downloads is not limited. Limit the parallel transfers in your application and set timeouts for stalled connections: a receiver that does not read on keeps its part of the memory. A download needs a multiple of the chunk size, so avoid chunks of many MB when many downloads run in parallel.
 
 A missing chunk (also at the end of the file), a chunk of an unexpected size or a chunk too many ends the download with a `MongoGridFSException` that names the file and the chunk.
+
+### Known file information
+
+When the document in `<bucket>.files` was already read, pass its values as `GridFSFileInfo`. The download then queries only `<bucket>.chunks`, which makes the download of small files faster.
+
+```scala
+def downloadToObservable(file: GridFSFileInfo): Observable[ByteBuffer]
+def downloadToObservable(file: GridFSFileInfo, chunksPerBatch: Int): Observable[ByteBuffer]
+def downloadToObservable(oid: ObjectId, file: Option[GridFSFileInfo], chunksPerBatch: Int): Observable[ByteBuffer]
+```
+
+`download`, `downloadFileResult` and `downloadStreamResult` have the same variants with a `GridFSFileInfo` instead of the `ObjectId`. The variant with an `Option` loads the values itself for `None`. It throws an `IllegalArgumentException` when the `GridFSFileInfo` belongs to another id.
+
+```scala
+GridFSFileInfo.fromFile(file)                                     // a GridFSFile of a find function
+GridFSFileInfo.fromDocument(document)                             // Option, a document of <bucket>.files
+GridFSFileInfo.fromValues(id, length, chunkSize, fileName)        // Option, single values
+```
+
+`fromDocument` and `fromValues` return `None` when the id, the length or the chunk size is missing or invalid.
+
+Every chunk is still checked, so wrong values or a file that was deleted in the meantime end the download with a `MongoGridFSException`. An empty file is not checked: with a length of 0 nothing is queried, so it is not noticed when that file was deleted.
 
 ::: warning
 `download(oid: ObjectId): GridFSDownloadObservable` is deprecated since 4.0.2, use `downloadToObservable`. It reads the file with the MongoDB driver, which receives up to 16 MB per response of the database.

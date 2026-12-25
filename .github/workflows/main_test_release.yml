@@ -22,8 +22,13 @@ jobs:
           cache: sbt
       - name: Set up sbt
         uses: sbt/setup-sbt@v1
-      - name: Check formatting
-        run: sbt --server --batch -Dsbt.server.autostart=false 'scalafmtCheckAll; scalafmtSbtCheck'
+      # fails only when a file cannot be formatted (e.g. a syntax error), the release step formats and commits everything
+      - name: Check that everything can be formatted
+        run: |
+          sbt --server --batch -Dsbt.server.autostart=false 'scalafmtAll; scalafmtSbt'
+          if ! git diff --quiet; then
+            echo "::notice::Not formatted yet, the release formats these files: $(git diff --name-only | tr '\n' ' ')"
+          fi
   test:
     runs-on: ubuntu-latest
     # a normal run takes under 10 minutes; without a reachable MongoDB every test waits for its timeout and the job would run for hours

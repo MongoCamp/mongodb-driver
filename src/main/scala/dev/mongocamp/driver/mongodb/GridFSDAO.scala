@@ -29,7 +29,6 @@ abstract class GridFSDAO(provider: DatabaseProvider, bucketName: String) extends
     val base      = provider.bucket(bucketName)
     val withRead  = readConcernSetting.fold(base)(base.withReadConcern)
     val withWrite = writeConcernSetting.fold(withRead)(withRead.withWriteConcern)
-    // the library default is 256 KiB, not the 255 KiB of the MongoDB driver
     val withChunk = withWrite.withChunkSizeBytes(chunkSizeBytesSetting.getOrElse(gridfs.Base.DefaultChunkSize))
     readPreferenceSetting.fold(withChunk)(withChunk.withReadPreference)
   }
