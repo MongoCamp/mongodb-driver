@@ -188,30 +188,18 @@ class SchemaExplorer {
 
   private val emptyField = SchemaAnalysisField("ROOT", "", List(), -1, -1, ArrayBuffer())
 
-  private def fieldsToJsonSchemaDefinition(map: mutable.Map[String, JsonSchemaDefinition], objectName: String, fields: List[SchemaAnalysisField]): Unit = {
-    map.put(objectName, null)
+  private def fieldsToJsonSchemaDefinition(definitions: JsonSchemaDefinitions, objectName: String, fields: List[SchemaAnalysisField]): Unit = {
     val requiredFields = ArrayBuffer[String]()
     val properties     = mutable.Map[String, Map[String, Any]]()
     fields.distinct.foreach(
       field => {
-        val fieldMap        = mutable.Map[String, Any]()
-        val fieldObjectName = getObjectName(camelCaseObjectName(field.name), map)
         if (field.percentageOfParent == 1.0) {
           requiredFields += field.name
         }
-        // reserve the name: the definitions of the sub fields must not take it before the object definition is written
-        map.put(fieldObjectName, null)
-        schemaOf(field, fieldObjectName, map).foreach(
-          element => fieldMap.put(element._1, element._2)
-        )
-        if (map.get(fieldObjectName).exists(_ == null)) {
-          map.remove(fieldObjectName)
-        }
-        properties.put(field.name, fieldMap.toMap)
+        properties.put(field.name, schemaOf(field, camelCaseObjectName(field.name), definitions))
       }
     )
-    val jsonSchemaDefinition = JsonSchemaDefinition("object", objectName, additionalProperties = false, requiredFields.toList, properties.toMap)
-    map.put(objectName, jsonSchemaDefinition)
+    definitions.put(objectName, JsonSchemaDefinition("object", objectName, additionalProperties = false, requiredFields.toList, properties.toMap))
   }
 
   private[schema] case class JsonSchemaFieldType(
@@ -273,18 +261,14 @@ class SchemaExplorer {
   /** The element field of an array field: the sub field that stands for the array elements. */
   private def elementFieldOf(field: SchemaAnalysisField): Option[SchemaAnalysisField] = field.subFields.find(_.name.equalsIgnoreCase(ArrayElementText))
 
-  /** The JSON schema of one type of a field. Objects are added to the definitions, arrays describe their elements with `itemsSchema`. */
-  private def typeSchema(
-    fieldType: String,
-    field: SchemaAnalysisField,
-    fieldObjectName: String,
-    map: mutable.Map[String, JsonSchemaDefinition]
-  ): Map[String, Any] = {
+  /** The JSON schema of one type of a field. Objects are added to the definitions under a new name for `baseName`, arrays describe their elements with
+    * `itemsSchema`.
+    */
+  private def typeSchema(fieldType: String, field: SchemaAnalysisField, baseName: String, definitions: JsonSchemaDefinitions): Map[String, Any] = {
     if (fieldType.equalsIgnoreCase("array")) {
       // a field that is an object and an array of objects needs two definitions
-      val elementObjectName =
-        if (field.fieldTypes.exists(_.fieldType.equalsIgnoreCase("object"))) getObjectName(s"${fieldObjectName}Item", map) else fieldObjectName
-      val items = itemsSchema(elementFieldOf(field), elementObjectName, map)
+      val elementBaseName = if (field.fieldTypes.exists(_.fieldType.equalsIgnoreCase("object"))) s"${baseName}Item" else baseName
+      val items           = itemsSchema(elementFieldOf(field), elementBaseName, definitions)
       items
         .map(
           i => Map[String, Any]("type" -> "array", "items" -> i)
@@ -292,18 +276,20 @@ class SchemaExplorer {
         .getOrElse(Map[String, Any]("type" -> "array"))
     }
     else if (fieldType.equalsIgnoreCase("object")) {
-      fieldsToJsonSchemaDefinition(map, fieldObjectName, field.subFields.filterNot(_.name.equalsIgnoreCase(ArrayElementText)).toList)
-      Map("$ref" -> s"#/$$defs/$fieldObjectName")
+      // the name is taken before the sub fields are described, so the outer object gets the lower number
+      val objectName = definitions.newName(baseName)
+      fieldsToJsonSchemaDefinition(definitions, objectName, field.subFields.filterNot(_.name.equalsIgnoreCase(ArrayElementText)).toList)
+      Map("$ref" -> s"#/$$defs/$objectName")
     }
     else {
       scalarSchema(fieldType)
     }
   }
 
-  private def typeSchemas(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): List[Map[String, Any]] = {
+  private def typeSchemas(field: SchemaAnalysisField, baseName: String, definitions: JsonSchemaDefinitions): List[Map[String, Any]] = {
     val schemas = field.fieldTypes
       .map(
-        t => typeSchema(t.fieldType, field, fieldObjectName, map)
+        t => typeSchema(t.fieldType, field, baseName, definitions)
       )
       .distinct
     val numbers  = schemas.filter(_.get("type").contains("number"))
@@ -325,50 +311,26 @@ class SchemaExplorer {
   /** The schema of a field or array element: the schema of its only type, otherwise `anyOf` over all its types (several BSON types share one JSON type, `oneOf`
     * would reject a value that matches two). A field without a detected type accepts any value (`{}`).
     */
-  private[schema] def schemaOf(field: SchemaAnalysisField, fieldObjectName: String, map: mutable.Map[String, JsonSchemaDefinition]): Map[String, Any] = {
-    val schemas = typeSchemas(field, fieldObjectName, map)
+  private[schema] def schemaOf(field: SchemaAnalysisField, baseName: String, definitions: JsonSchemaDefinitions): Map[String, Any] = {
+    val schemas = typeSchemas(field, baseName, definitions)
     if (schemas.isEmpty) Map[String, Any]()
     else if (schemas.size == 1) schemas.head
     else Map[String, Any]("anyOf" -> schemas)
   }
 
   /** The `items` schema of an array: the schema of the element type, or `anyOf` over all element types. None if no element was analysed. */
-  private def itemsSchema(
-    elementField: Option[SchemaAnalysisField],
-    objectName: String,
-    map: mutable.Map[String, JsonSchemaDefinition]
-  ): Option[Map[String, Any]] = {
+  private def itemsSchema(elementField: Option[SchemaAnalysisField], baseName: String, definitions: JsonSchemaDefinitions): Option[Map[String, Any]] = {
     elementField.flatMap(
       element =>
         if (element.fieldTypes.isEmpty) None
-        else Some(schemaOf(element, objectName, map))
+        else Some(schemaOf(element, baseName, definitions))
     )
   }
 
-  private def getObjectName(objectName: String, map: mutable.Map[String, JsonSchemaDefinition]): String = {
-    val name = if (map.exists(_._1.equals(objectName))) {
-      val nameCounterString = objectName.split("_").last
-      val count             =
-        try nameCounterString.toLong
-        catch {
-          case nF: NumberFormatException => 0
-        }
-      val nameCounter: Long = if (count.toString.equalsIgnoreCase(nameCounterString)) {
-        count + 1
-      }
-      else {
-        1
-      }
-      getObjectName(s"${objectName}_$nameCounter", map)
-    }
-    else {
-      objectName
-    }
-    name
-  }
-
+  /** The letters of the name in camel case, `Object` when the name has none. */
   private def camelCaseObjectName(objectName: String) = {
-    objectName.split("[^a-zA-Z]").map(_.capitalize).mkString.trim
+    val name = objectName.split("[^a-zA-Z]").map(_.capitalize).mkString
+    if (name.isEmpty) "Object" else name
   }
 
   private def convertToBsonPipeline(pipeline: List[PipelineStage]): Seq[Bson] = {
@@ -466,11 +428,11 @@ class SchemaExplorer {
   }
 
   def detectSchema(dao: MongoDAO[Document], deepth: Int = 10, sample: Option[Int] = None): JsonSchema = {
-    val objectName = camelCaseObjectName(dao.collection.namespace.getCollectionName)
-    val analysis   = analyzeSchema(dao, deepth, sample)
-    val map        = mutable.Map[String, JsonSchemaDefinition]()
-    fieldsToJsonSchemaDefinition(map, objectName, analysis.fields.toList)
-    JsonSchema(objectName, map.toMap)
+    val analysis    = analyzeSchema(dao, deepth, sample)
+    val definitions = new JsonSchemaDefinitions
+    val objectName  = definitions.newName(camelCaseObjectName(dao.collection.namespace.getCollectionName))
+    fieldsToJsonSchemaDefinition(definitions, objectName, analysis.fields.toList)
+    JsonSchema(objectName, definitions.toMap)
   }
 
 }
