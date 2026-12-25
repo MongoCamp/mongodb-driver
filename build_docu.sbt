@@ -16,6 +16,8 @@ commands += Command.command("ci-deploy-docs")(
       val exitCode = "sh ./deploy_ghpages.sh".!
       if (exitCode != 0) {
         state.log.error(s"Documentation deployment failed with exit code $exitCode")
+        // the version is already published, so the release goes on; the annotation makes the failure visible on the page of the GitHub run
+        println(s"::error title=Documentation::The documentation of ${version.value} was not deployed (exit code $exitCode)")
       }
       state
     }
