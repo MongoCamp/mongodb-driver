@@ -110,6 +110,7 @@ Read from `application.conf` (defaults in the library's `reference.conf`).
 | dev.mongocamp.mongodb.transaction.commitMaxWait | maximum wait for one commit attempt in `withTransaction`, a value `<= 0` or an invalid value falls back to the default | 60s           |
 | dev.mongocamp.mongodb.import.batchSize | number of documents `importJsonFile` writes with one bulk write, a value `<= 0` or an invalid value falls back to the default | 1000          |
 | dev.mongocamp.mongodb.gridfs.ioThreads | maximum number of threads of the shared GridFS I/O pool (default: unlimited). A limit can deadlock coupled streams and callbacks that block on a GridFS result. Read once at start. |
+| dev.mongocamp.mongodb.gridfs.uploadMemoryBytes | memory in bytes that the chunks of all running GridFS uploads may use together (default: one eighth of the maximum heap). Read once at start, set it as a JVM system property. |
 
 ### Constructor-only parameters
 

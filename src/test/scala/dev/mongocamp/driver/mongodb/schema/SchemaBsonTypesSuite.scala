@@ -210,7 +210,7 @@ class SchemaBsonTypesSuite extends munit.FunSuite {
 
   test("schemaOf is the empty schema for a field without a detected type") {
     val field = SchemaAnalysisField("f", "f", List(), 1, 1.0, scala.collection.mutable.ArrayBuffer())
-    assertEquals(new SchemaExplorer().schemaOf(field, "F", scala.collection.mutable.Map[String, JsonSchemaDefinition]()), Map[String, Any]())
+    assertEquals(new SchemaExplorer().schemaOf(field, "F", new JsonSchemaDefinitions), Map[String, Any]())
   }
 
   test("toValidatorSchema uses only keywords of a MongoDB $jsonSchema validator") {
