@@ -58,6 +58,7 @@ releaseProcess := {
     releaseStepCommand("ci-deploy-docs"),
     setToMyNextVersion,
     releaseStepCommand("scalafmtAll"),
+    releaseStepCommand("scalafmtSbt"),
     gitAddAllTask,
     commitNextVersion,
     pushChanges
