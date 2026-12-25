@@ -38,6 +38,17 @@ export default defineConfig({
         },
 
     },
+    markdown: {
+        config: (md) => {
+            // the changelog is generated from commit messages: <toString> is no HTML there and [x](a) is no link, both would break the build
+            const validateLink = md.validateLink
+            md.core.ruler.before('normalize', 'generated-changelog', (state) => {
+                const generated = state.env.relativePath === 'changelog.md'
+                state.md.options.html = !generated
+                state.md.validateLink = (url) => validateLink(url) && (!generated || /^https?:/.test(url))
+            })
+        },
+    },
     vite: {
         plugins: [
             Unocss({

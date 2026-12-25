@@ -14,15 +14,22 @@ import org.mongodb.scala.Observer
 import org.mongodb.scala.Subscription
 import scala.util.control.NonFatal
 
-/** Downloads a file from GridFS with `chunksPerBatch` chunks per response of the database, fewer for chunks larger than 256 KiB (see `batchSizeFor`). The
+/** Downloads a file from GridFS with `chunksPerBatch` chunks per response of the database, fewer for chunks larger than 255 KiB (see `batchSizeFor`). The
   * download of the MongoDB Java driver sets no batch size, so every response has up to 16 MB.
   *
   * Every chunk is published as one buffer, on demand of the subscriber. A missing chunk, a chunk of an unexpected size and a chunk too many end the download
   * with a `MongoGridFSException` that names the file and the chunk. A cancel closes the cursor. The download starts with the first request, an observable can
   * be subscribed more than once.
+  *
+  * With a known `file` only the chunks are queried, otherwise `findFile` loads the length and the chunk size first.
   */
-private[gridfs] class GridFSChunkedDownload(id: ObjectId, findFile: Observable[GridFSFile], chunks: MongoCollection[Document], chunksPerBatch: Int)
-    extends Observable[ByteBuffer] {
+private[gridfs] class GridFSChunkedDownload(
+  id: ObjectId,
+  file: Option[GridFSFileInfo],
+  findFile: => Observable[GridFSFile],
+  chunks: MongoCollection[Document],
+  chunksPerBatch: Int
+) extends Observable[ByteBuffer] {
   require(chunksPerBatch > 0, "chunksPerBatch must be positive, was " + chunksPerBatch)
 
   override def subscribe(observer: Observer[? >: ByteBuffer]): Unit = {
@@ -89,12 +96,25 @@ private[gridfs] class GridFSChunkedDownload(id: ObjectId, findFile: Observable[G
         start
       }
       if (start && !terminated.get()) {
-        try findFile.subscribe(new FileObserver)
+        try
+          file match {
+            case Some(info) => readChunks(info)
+            case None       => findFile.subscribe(new FileObserver)
+          }
         catch {
           case NonFatal(t) => fail(t)
         }
       }
     }
+
+    private def readChunks(info: GridFSFileInfo): Unit =
+      if (info.length == 0) complete()
+      else
+        chunks
+          .find(equal("files_id", id))
+          .sort(ascending("n"))
+          .batchSize(GridFSChunkedDownload.batchSizeFor(chunksPerBatch, info.chunkSize))
+          .subscribe(new ChunkObserver(info))
 
     // true for the one call that ends the download
     private def terminate(): Boolean =
@@ -133,28 +153,24 @@ private[gridfs] class GridFSChunkedDownload(id: ObjectId, findFile: Observable[G
 
       override def onComplete(): Unit =
         file match {
-          case _ if terminated.get()       => ()
-          case None                        => fail(new MongoGridFSException(s"File not found: $id"))
+          case _ if terminated.get() => ()
+          case None                  => fail(new MongoGridFSException(s"File not found: $id"))
+          // before the check of the chunk size, which an empty file does not need
           case Some(f) if f.getLength == 0 => complete()
           case Some(f)                     =>
-            try
-              chunks
-                .find(equal("files_id", id))
-                .sort(ascending("n"))
-                .batchSize(GridFSChunkedDownload.batchSizeFor(chunksPerBatch, f.getChunkSize))
-                .subscribe(new ChunkObserver(f))
+            try readChunks(GridFSFileInfo.fromFile(f))
             catch {
               case NonFatal(t) => fail(t)
             }
         }
     }
 
-    private class ChunkObserver(file: GridFSFile) extends Observer[Document] {
-      private val chunkSize      = file.getChunkSize.toLong
-      private val numberOfChunks = (file.getLength + chunkSize - 1) / chunkSize
+    private class ChunkObserver(file: GridFSFileInfo) extends Observer[Document] {
+      private val chunkSize      = file.chunkSize.toLong
+      private val numberOfChunks = (file.length - 1) / chunkSize + 1
       private var next           = 0L
 
-      private def error(message: String): MongoGridFSException = new MongoGridFSException(s"$message (file $id, ${file.getFilename})")
+      private def error(message: String): MongoGridFSException = new MongoGridFSException(s"$message (file $id, ${file.fileName})")
 
       override def onSubscribe(s: Subscription): Unit = register(s, ofChunks = true)
 
@@ -176,7 +192,7 @@ private[gridfs] class GridFSChunkedDownload(id: ObjectId, findFile: Observable[G
         if (next >= numberOfChunks) throw error(s"Unexpected chunk $n, the file has $numberOfChunks chunks")
         if (n != next) throw error(s"Could not find chunk $next, the next one is $n")
         val data     = document.getBinary("data").getData
-        val expected = if (next + 1 == numberOfChunks) file.getLength - next * chunkSize else chunkSize
+        val expected = if (next + 1 == numberOfChunks) file.length - next * chunkSize else chunkSize
         if (data.length != expected) throw error(s"Chunk $n has ${data.length} bytes instead of $expected")
         ByteBuffer.wrap(data)
       }
@@ -191,7 +207,7 @@ private[gridfs] class GridFSChunkedDownload(id: ObjectId, findFile: Observable[G
 
 private[gridfs] object GridFSChunkedDownload {
 
-  /** A response has at most `chunksPerBatch` chunks and not more bytes than that number of chunks of the default size (256 KiB), but at least one chunk. */
+  /** A response has at most `chunksPerBatch` chunks and not more bytes than that number of chunks of the default size (255 KiB), but at least one chunk. */
   def batchSizeFor(chunksPerBatch: Int, chunkSizeBytes: Int): Int =
     math.max(1L, math.min(chunksPerBatch.toLong, chunksPerBatch.toLong * Base.DefaultChunkSize / math.max(1, chunkSizeBytes))).toInt
 }

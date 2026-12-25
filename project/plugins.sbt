@@ -1,3 +1,6 @@
+// fallback for Maven Central, see build.sbt
+resolvers += "Google Maven Central Mirror".at("https://maven-central.storage-download.googleapis.com/maven2/")
+
 addSbtPlugin("org.scalameta" % "sbt-scalafmt" % "2.6.2")
 
 addSbtPlugin("org.scoverage" % "sbt-scoverage" % "2.4.4")
