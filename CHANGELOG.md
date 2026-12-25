@@ -1,3 +1,19 @@
+## [v4.0.3] - 2026-12-25
+### :bug: Bug Fixes
+- [`974135a`](https://github.com/MongoCamp/mongodb-driver/commit/974135a3e3480caa5fe59b41a593eb8ba528aa1f) - **docs**: the changelog no longer breaks the build of the documentation *(commit by [@claude](https://github.com/claude))*
+
+### :zap: Performance Improvements
+- [`41e6835`](https://github.com/MongoCamp/mongodb-driver/commit/41e68351d1060484cc55e10511e2e563e8324ea1) - **gridfs**: download with known file information without a query of the files collection *(commit by [@claude](https://github.com/claude))*
+- [`26f96b0`](https://github.com/MongoCamp/mongodb-driver/commit/26f96b01774112a85bf6c4e0e95da0bf0acb6096) - **gridfs**: uploadFile reads and reserves whole steps *(commit by [@claude](https://github.com/claude))*
+- [`caf49ac`](https://github.com/MongoCamp/mongodb-driver/commit/caf49ac5a8ea9522eb2030516df3b197e042a9c2) - **gridfs**: default chunk size 255 KiB instead of 256 KiB *(commit by [@claude](https://github.com/claude))*
+
+### :wrench: Chores
+- [`268ade0`](https://github.com/MongoCamp/mongodb-driver/commit/268ade058b01c93faf53ca1a97d0a59c04d0eb0c) - set version to 4.0.3 *(commit by [@claude](https://github.com/claude))*
+- [`2dcf581`](https://github.com/MongoCamp/mongodb-driver/commit/2dcf581512f8eedbdc22fdaea7ab571db6827743) - merge main into the branch, keep the version 4.0.3 *(commit by [@claude](https://github.com/claude))*
+- [`b3086ee`](https://github.com/MongoCamp/mongodb-driver/commit/b3086ee35e2375573f7e8f35d074414020ae9e69) - set version to 4.0.3.snapshot *(commit by [@claude](https://github.com/claude))*
+- [`bb22c05`](https://github.com/MongoCamp/mongodb-driver/commit/bb22c05f9cec09782a34cc8204f80bc484dd4d89) - set version to 4.0.3 *(commit by [@claude](https://github.com/claude))*
+
+
 ## [v4.0.2] - 2026-12-25
 ### :sparkles: New Features
 - [`e7765ca`](https://github.com/MongoCamp/mongodb-driver/commit/e7765ca4b991b2e4a33c6d0d61a9f4a9075b1389) - **gridfs**: transfer files in small steps, short names in the JSON schema *(commit by [@claude](https://github.com/claude))*
@@ -1740,3 +1756,4 @@
 [v4.0.0]: https://github.com/MongoCamp/mongodb-driver/compare/v3.3.7...v4.0.0
 [v4.0.1]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.0...v4.0.1
 [v4.0.2]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.1...v4.0.2
+[v4.0.3]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.2...v4.0.3
