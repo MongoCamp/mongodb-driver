@@ -134,6 +134,20 @@ class DatabaseProviderSuite extends BasePersonSuite {
     assert(p.isClosed)
   }
 
+  test("closeForever prevents the creation of a new client") {
+    val p = new CountingProvider
+    try {
+      val dao = p.dao("people")
+      dao.collection
+      p.closeForever()
+      intercept[IllegalStateException](p.client)
+      intercept[IllegalStateException](dao.collection)
+      assertEquals(p.created.get(), 1)
+      p.closeForever()
+    }
+    finally p.closeAll()
+  }
+
   test("provider can be used again after closeClient (characterization)") {
     val p = new CountingProvider
     try {

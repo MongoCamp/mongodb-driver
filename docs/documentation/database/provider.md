@@ -8,7 +8,7 @@ DatabaseProvider gives access to
 * MongoDatabase
 * MongoCollection
 
-The provider is thread-safe: concurrent access creates exactly one MongoClient. `closeClient()` only closes an existing client; the next access after `closeClient()` builds a new client.
+The provider is thread-safe: concurrent access creates exactly one MongoClient. `closeClient()` only closes an existing client; the next access after `closeClient()` builds a new client. `closeForever()` closes the client for good: the next access to `client` throws an `IllegalStateException`.
 
 ## DocumentDAO
 
