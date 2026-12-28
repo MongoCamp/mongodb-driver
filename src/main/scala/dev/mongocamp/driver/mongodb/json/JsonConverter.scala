@@ -41,10 +41,17 @@ class JsonConverter(dropNullValues: Boolean = false, defaultShouldLogAsError: Bo
     decodeResponse
   }
 
+  /** Decodes the json string and throws the `io.circe.Error` of `toObjectRaw` if it is invalid. */
+  def toObjectOrThrow[A](jsonString: String)(implicit decoder: Decoder[A]): A = {
+    toObjectRaw[A](jsonString).fold(error => throw error, identity)
+  }
+
+  @deprecated("returns null for invalid json, use toObjectOrThrow, toObjectOption or toObjectRaw", "4.0.4")
   def toObject[A](jsonString: String)(implicit decoder: Decoder[A]): A = {
     toObjectOption[A](jsonString, defaultShouldLogAsError).getOrElse(null.asInstanceOf[A])
   }
 
+  @deprecated("returns null for invalid json, use toObjectOrThrow, toObjectOption or toObjectRaw", "4.0.4")
   def toObject[A](jsonString: String, shouldLogAsError: Boolean = defaultShouldLogAsError)(implicit decoder: Decoder[A]): A = {
     toObjectOption[A](jsonString, shouldLogAsError).getOrElse(null.asInstanceOf[A])
   }

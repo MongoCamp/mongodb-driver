@@ -10,6 +10,7 @@ import io.circe.DecodingFailure
 import io.circe.ParsingFailure
 import org.bson.types.ObjectId
 import org.typelevel.jawn.IncompleteParseException
+import scala.annotation.nowarn
 
 case class BinaryHolder(name: String, data: Array[Byte])
 
@@ -64,11 +65,11 @@ class JsonConversionSuite extends munit.FunSuite {
   }
 
   test("Convert to Json to List") {
-    assertEquals(jsonConverter.toObject[List[String]]("[]"), List())
-    assertEquals(jsonConverter.toObject[List[String]]("[\"hallo\",\"Welt\"]"), List("hallo", "Welt"))
-    assertEquals(jsonConverter.toObject[List[Int]]("[1,2]"), List(1, 2))
-    assertEquals(jsonConverter.toObject[Array[String]]("[\"hallo\",\"Welt\"]").last, Array("hallo", "Welt").last)
-    assertEquals(jsonConverter.toObject[Array[Int]]("[1,2]").last, Array(1, 2).last)
+    assertEquals(jsonConverter.toObjectOrThrow[List[String]]("[]"), List())
+    assertEquals(jsonConverter.toObjectOrThrow[List[String]]("[\"hallo\",\"Welt\"]"), List("hallo", "Welt"))
+    assertEquals(jsonConverter.toObjectOrThrow[List[Int]]("[1,2]"), List(1, 2))
+    assertEquals(jsonConverter.toObjectOrThrow[Array[String]]("[\"hallo\",\"Welt\"]").last, Array("hallo", "Welt").last)
+    assertEquals(jsonConverter.toObjectOrThrow[Array[Int]]("[1,2]").last, Array(1, 2).last)
   }
 
   test("Try to convert invalid strings") {
@@ -84,13 +85,30 @@ class JsonConversionSuite extends munit.FunSuite {
     )
   }
 
+  test("toObjectOrThrow throws for invalid json") {
+    intercept[ParsingFailure](jsonConverter.toObjectOrThrow[List[String]](""))
+    intercept[DecodingFailure](jsonConverter.toObjectOrThrow[List[String]]("{}"))
+  }
+
+  @nowarn("cat=deprecation")
+  private def deprecatedToObject(json: String): List[String] = jsonConverter.toObject[List[String]](json)
+
+  @nowarn("cat=deprecation")
+  private def deprecatedToObjectWithLogging(json: String): List[String] = jsonConverter.toObject[List[String]](json, shouldLogAsError = true)
+
+  test("deprecated toObject returns null for invalid json") {
+    assertEquals(deprecatedToObject(""), null)
+    assertEquals(deprecatedToObject("{}"), null)
+    assertEquals(deprecatedToObjectWithLogging(""), null)
+  }
+
   test("Convert Json to Case Class") {
-    assertEquals(jsonConverter.toObject[HelloWorld]("{\"name\":\"world\", \"greetings\":\"hello\"}"), HelloWorld("hello", "world"))
+    assertEquals(jsonConverter.toObjectOrThrow[HelloWorld]("{\"name\":\"world\", \"greetings\":\"hello\"}"), HelloWorld("hello", "world"))
   }
 
   test("Convert Json with Strange String List") {
     assertEquals(
-      jsonConverter.toObject[HelloWorld4]("{\"name\": [\"world\", null], \"greetings\":\"hello\"}"),
+      jsonConverter.toObjectOrThrow[HelloWorld4]("{\"name\": [\"world\", null], \"greetings\":\"hello\"}"),
       HelloWorld4("hello", List(Option("world"), None))
     )
   }
