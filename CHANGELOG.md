@@ -1,3 +1,14 @@
+## [v4.0.4] - 2026-12-28
+### :sparkles: New Features
+- [`5f6399d`](https://github.com/MongoCamp/mongodb-driver/commit/5f6399db277855de4dec69da945b37f8143071ff) - **database**: make closeForever of the DatabaseProvider public *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+- [`9fc2cb7`](https://github.com/MongoCamp/mongodb-driver/commit/9fc2cb70b491a58a5196cc4a541c7b90e3631f6e) - **pagination**: paginate with a known total count *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+- [`0a0f020`](https://github.com/MongoCamp/mongodb-driver/commit/0a0f0207b0fdfc4a890ea72373603b21b96b84e8) - **json**: add toObjectOrThrow and deprecate toObject *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+- [`8b2d1cc`](https://github.com/MongoCamp/mongodb-driver/commit/8b2d1cc500c98e8ff1990540e32f972c4e85397d) - **dao**: public read access to the databaseProvider of a DAO *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+
+### :wrench: Chores
+- [`3a93a99`](https://github.com/MongoCamp/mongodb-driver/commit/3a93a993206af46c52fac0d19402b861a49fd1a3) - set version to 4.0.4 *(commit by [@QuadStingray](https://github.com/QuadStingray))*
+
+
 ## [v4.0.3] - 2026-12-25
 ### :bug: Bug Fixes
 - [`974135a`](https://github.com/MongoCamp/mongodb-driver/commit/974135a3e3480caa5fe59b41a593eb8ba528aa1f) - **docs**: the changelog no longer breaks the build of the documentation *(commit by [@claude](https://github.com/claude))*
@@ -1757,3 +1768,4 @@
 [v4.0.1]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.0...v4.0.1
 [v4.0.2]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.1...v4.0.2
 [v4.0.3]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.2...v4.0.3
+[v4.0.4]: https://github.com/MongoCamp/mongodb-driver/compare/v4.0.3...v4.0.4
