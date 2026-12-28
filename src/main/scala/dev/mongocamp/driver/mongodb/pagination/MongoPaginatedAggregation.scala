@@ -22,7 +22,16 @@ case class MongoPaginatedAggregation[A <: Any](
 
   private val AggregationKeyMetaDataTotal = "total"
 
-  def paginate(page: Int, rows: Int): PaginationResult[Document] = {
+  def paginate(page: Int, rows: Int): PaginationResult[Document] = loadPage(page, rows, countResult)
+
+  override def paginate(page: Int, rows: Int, knownCount: Long): PaginationResult[Document] = {
+    if (knownCount < 0) {
+      throw MongoCampPaginationException("knownCount must not be negative.")
+    }
+    loadPage(page, rows, knownCount)
+  }
+
+  private def loadPage(page: Int, rows: Int, totalCount: => Long): PaginationResult[Document] = {
     if (rows <= 0) {
       throw MongoCampPaginationException("rows per page must be greater than 0.")
     }
@@ -39,7 +48,7 @@ case class MongoPaginatedAggregation[A <: Any](
     // documents changed between them can make the count differ from the page.
     val dataPipeline = aggregationPipeline :+ (Map("$skip" -> skip): Bson) :+ (Map("$limit" -> rows): Bson)
     val list         = dao.Raw.findAggregated(dataPipeline, allowDiskUse).resultList(maxWait)
-    val count        = countResult
+    val count        = totalCount
 
     val allPages = Math.ceil(count.toDouble / rows).toInt
     PaginationResult(list, PaginationInfo(count, rows, page, allPages))

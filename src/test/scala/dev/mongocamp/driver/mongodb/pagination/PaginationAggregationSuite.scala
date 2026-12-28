@@ -3,8 +3,11 @@ package dev.mongocamp.driver.mongodb.pagination
 import dev.mongocamp.driver.mongodb._
 import dev.mongocamp.driver.mongodb.bson.BsonConverter
 import dev.mongocamp.driver.mongodb.dao.BasePersonSuite
+import dev.mongocamp.driver.mongodb.exception.MongoCampPaginationException
+import dev.mongocamp.driver.mongodb.model.Person
 import dev.mongocamp.driver.mongodb.test.TestDatabase._
 import dev.mongocamp.driver.mongodb.Aggregate._
+import java.util.concurrent.atomic.AtomicInteger
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.bson.Document
 import org.mongodb.scala.model.Aggregates.filter
@@ -12,6 +15,7 @@ import org.mongodb.scala.model.Aggregates.group
 import org.mongodb.scala.model.Aggregates.sort
 import org.mongodb.scala.model.Filters.and
 import org.mongodb.scala.model.Filters.equal
+import org.mongodb.scala.model.Sorts
 
 class PaginationAggregationSuite extends BasePersonSuite {
 
@@ -73,6 +77,42 @@ class PaginationAggregationSuite extends BasePersonSuite {
 
     assertEquals(list.head("age"), 20)
     assertEquals(list.head("balance"), 8333.0)
+  }
+
+  test("paginate aggregation with a known total count counts only once") {
+    val countCalls = new AtomicInteger(0)
+    // unique sort, so the pages do not overlap
+    val pipeline   = List(filterStage, sort(Sorts.ascending("age", "_id")))
+    val pagination = new MongoPaginatedAggregation[Person](PersonDAO, pipeline, allowDiskUse = true) {
+      override def countResult: Long = {
+        countCalls.incrementAndGet()
+        super.countResult
+      }
+    }
+
+    val total = pagination.countResult
+    val first = pagination.paginate(1, 10, total)
+    val pages = (2L to first.paginationInfo.pagesCount).map(
+      page => pagination.paginate(page.toInt, 10, total)
+    )
+
+    assertEquals(countCalls.get(), 1)
+    val collected = (first +: pages).flatMap(_.databaseObjects).toList
+    assertEquals(collected, PersonDAO.Raw.findAggregated(pipeline, allowDiskUse = true).resultList())
+    assertEquals(first.paginationInfo, MongoPaginatedAggregation(PersonDAO, pipeline, allowDiskUse = true).paginate(1, 10).paginationInfo)
+  }
+
+  test("paginate aggregation with a known total count uses the given count") {
+    val info = MongoPaginatedAggregation(PersonDAO, List(filterStage)).paginate(1, 10, 12345L).paginationInfo
+    assertEquals(info.allCount, 12345L)
+    assertEquals(info.pagesCount, 1235L)
+  }
+
+  test("paginate aggregation with a known total count validates the arguments") {
+    val pagination = MongoPaginatedAggregation(PersonDAO, List(filterStage))
+    intercept[MongoCampPaginationException](pagination.paginate(1, 10, -1L))
+    intercept[MongoCampPaginationException](pagination.paginate(0, 10, 1L))
+    intercept[MongoCampPaginationException](pagination.paginate(1, 0, 1L))
   }
 
   test("aggregation with empty response") {
