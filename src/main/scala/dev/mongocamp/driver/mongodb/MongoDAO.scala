@@ -59,8 +59,8 @@ abstract class MongoDAO[A](provider: DatabaseProvider, collectionName: String)(i
 
   val name: String = provider.guessName(collectionName)
 
-  // used by the relation cache keys, no public API
-  private[mongodb] def relationProvider: DatabaseProvider = provider
+  /** The provider this DAO works on, e.g. to tell apart DAOs with the same collection name on different servers. */
+  def databaseProvider: DatabaseProvider = provider
 
   private[mongodb] def elementClassName: String = ct.runtimeClass.getName
 
