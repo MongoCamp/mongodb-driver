@@ -7,7 +7,7 @@ import dev.mongocamp.driver.mongodb.MongoDAO
 
 case class OneToManyRelationship[A](dao: MongoDAO[A], daoKey: String, useCache: Boolean = false) extends Relationship {
 
-  override def id: String = "OneToMany:%s:%s:%s:%s:%s".format(dao.relationProvider.relationId, dao.databaseName, dao.name, dao.elementClassName, daoKey)
+  override def id: String = "OneToMany:%s:%s:%s:%s:%s".format(dao.databaseProvider.relationId, dao.databaseName, dao.name, dao.elementClassName, daoKey)
 
   def relatedRecords(value: Any): List[A] = {
     if (!useCache) {

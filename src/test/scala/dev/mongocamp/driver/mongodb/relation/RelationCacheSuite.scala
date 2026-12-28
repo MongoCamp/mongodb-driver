@@ -93,7 +93,7 @@ class RelationCacheSuite extends munit.FunSuite {
     assertEquals(a.id, b.id)
     assertEquals(
       a.id,
-      "OneToOne:%s:%s:%s:%s:%s".format(PersonDAO.relationProvider.relationId, PersonDAO.databaseName, PersonDAO.name, PersonDAO.elementClassName, "k")
+      "OneToOne:%s:%s:%s:%s:%s".format(PersonDAO.databaseProvider.relationId, PersonDAO.databaseName, PersonDAO.name, PersonDAO.elementClassName, "k")
     )
     assertNotEquals(a.id, OneToOneRelationship(PersonDAO, "other").id)
   }
@@ -150,7 +150,7 @@ class RelationCacheSuite extends munit.FunSuite {
   test("every provider gets its own relation id that is part of the relation key") {
     val other = DatabaseProvider(MongoConfig("relation_id_test"))
     try {
-      assertNotEquals(other.relationId, PersonDAO.relationProvider.relationId)
+      assertNotEquals(other.relationId, PersonDAO.databaseProvider.relationId)
       val otherDao = new MongoDAO[Document](other, "people") {}
       assert(OneToOneRelationship(otherDao, "id").id.contains(":" + other.relationId + ":"))
       assertNotEquals(OneToOneRelationship(otherDao, "id").id, OneToOneRelationship(PersonDocumentDAO, "id").id)

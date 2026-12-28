@@ -112,16 +112,19 @@ class DatabaseProvider(val config: MongoConfig) extends Serializable {
 
   def isClosed: Boolean = cachedClient == null
 
-  // set by the close of a JDBC connection: a statement that races with the close must not create a client that nobody closes
+  // set by closeForever(), also used by the close of a JDBC connection: a statement that races with the close must not create a client that nobody closes
   @volatile private var closedForever = false
 
-  private[mongodb] def closeForever(): Unit = synchronized {
+  /** Closes the client for good: the next access to `client` (also through DAOs held by the caller) throws an IllegalStateException. Calling it more than once
+    * is safe.
+    */
+  def closeForever(): Unit = synchronized {
     closedForever = true
     closeClient()
   }
 
   /** Closes the client and drops the cached databases and DAOs. This is not final: the next access builds a new client (DAOs and GridFS DAOs held across the
-    * call keep working). A provider that must stay closed is closed by `connection.close()` of the JDBC driver.
+    * call keep working). A provider that must stay closed is closed by `closeForever()`.
     */
   def closeClient(): Unit = synchronized {
     val current = cachedClient

@@ -75,7 +75,7 @@ class StoredParameter(statement: AnyRef) {
   def getBytes(index: Int): Array[Byte] =
     ps.storedParameter(index)
       .flatMap(
-        v => Try(new dev.mongocamp.driver.mongodb.json.JsonConverter().toObject[Array[Byte]](v)).toOption
+        v => Try(new dev.mongocamp.driver.mongodb.json.JsonConverter().toObjectOrThrow[Array[Byte]](v)).toOption
       )
       .orNull
 

@@ -45,7 +45,7 @@ Simply call Raw on your DAO Object.
 
 ## Base Functions
 
-A DAO resolves its collection from the provider on every call, so it keeps working after `provider.closeClient()`: the next operation transparently uses the new client.
+A DAO resolves its collection from the provider on every call, so it keeps working after `provider.closeClient()`: the next operation transparently uses the new client. `dao.databaseProvider` returns the provider a DAO works on, for example to tell apart DAOs with the same collection name on different servers.
 
 ### Drop
 

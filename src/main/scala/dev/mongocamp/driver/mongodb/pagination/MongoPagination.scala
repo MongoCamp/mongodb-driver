@@ -6,6 +6,12 @@ import org.mongodb.scala.Observable
 
 trait MongoPagination[A <: Any] extends ConfigHelper {
   def paginate(page: Int, rows: Int): PaginationResult[A]
+
+  /** Like `paginate(page, rows)`, but the total count is taken from the caller instead of being queried. Implementations without support for it (this default)
+    * count again, both implementations of the driver use it.
+    */
+  def paginate(page: Int, rows: Int, knownCount: Long): PaginationResult[A] = paginate(page, rows)
+
   def countResult: Long
 
   def maxWait: scala.concurrent.duration.Duration

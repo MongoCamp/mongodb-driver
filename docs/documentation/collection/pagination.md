@@ -14,6 +14,12 @@ The Pagination over an aggregation pipeline supports only the response of `Docum
 
 <<< @/../src/test/scala/dev/mongocamp/driver/mongodb/pagination/PaginationFilterSuite.scala#filter-pagination
 
+### Known total count
+
+If you already know the total count, pass it to `paginate(page, rows, knownCount)` and no count query is executed. This works for the aggregation pagination too. The caller is responsible for the count being current. An own implementation of `MongoPagination` that does not override this method still counts on every page.
+
+<<< @/../src/test/scala/dev/mongocamp/driver/mongodb/pagination/PaginationFilterSuite.scala#known-count-pagination
+
 ## Default rows
 
 The default page size is read from the config key `dev.mongocamp.mongodb.pagination.rows`. The default value is `100`.
